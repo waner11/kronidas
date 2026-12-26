@@ -17,5 +17,7 @@ does.
   files would be misread.
 - When trying the window, point `LOCALAPPDATA` (or `XDG_STATE_HOME`) at a scratch folder so your own
   session is left alone.
+- GNOME draws no title bar for Wayland windows and Blood has no way to drag one, so
+  `desktop.blood` sends GNOME through XWayland. Drop that once Blood draws its own.
 - Warp's code is AGPL. Ideas are fine; do not copy or translate its source.
 - `ui.desktop` cannot be used: Blood 0.0.24 refuses it as an outside package on Windows.

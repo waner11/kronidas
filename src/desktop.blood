@@ -1,0 +1,36 @@
+/// Opening the window where Linux desktops will draw a title bar for it.
+namespace trama
+
+extern service DesktopSys {
+    @target(os = "linux") fn setenv(name: std.ffi.CStr, value: std.ffi.CStr, replace: i32) -> i32 = "setenv";
+}
+
+/// On Wayland a program asks the desktop for a title bar. GNOME never gives one, and Blood cannot
+/// draw or drag its own, so there the window goes through X11 (XWayland), which gets GNOME's.
+pub fn needs_x11(desktop: str, wayland: str, display: str) -> bool {
+    if wayland.is_empty() || display.is_empty() { return false }
+    for name in desktop.split(":") { if std.text.eq_ignore_ascii_case(name, "GNOME") { return true } }
+    false
+}
+
+pub fn open_window(w: f32, h: f32) -> ui.Window needs { std.sys.Env, ui.WindowHost, DesktopSys } {
+    let wayland = std.sys.Env.var("WAYLAND_DISPLAY") ?? ""
+    let x11 = std.os.target() is .Linux && needs_x11(std.sys.Env.var("XDG_CURRENT_DESKTOP") ?? "", wayland, std.sys.Env.var("DISPLAY") ?? "")
+    if x11 { set_wayland("") }
+    let sh = open_here(w, h)
+    // Programs started in the terminal still need it.
+    if x11 { set_wayland(wayland) }
+    if sh.is_open() || !x11 { sh } else { open_here(w, h) }
+}
+
+fn open_here(w: f32, h: f32) -> ui.Window needs { ui.WindowHost } {
+    ui.Window.open(w, h, "Trama", ui.tokens.Theme.Dark, ui.SurfaceMode.Standard { start_hidden: true, tabbed: true, min_w_pt: WINDOW_MIN_W, min_h_pt: WINDOW_MIN_H })
+}
+
+fn set_wayland(value: str) needs { DesktopSys } {
+    if !(std.os.target() is .Linux) { return }
+    provide { std.mem.Arena } {
+        let text = std.ffi.CStr.from_str(value) catch { std.Malformed { .. } => { return } }
+        let _ = DesktopSys.setenv(c"WAYLAND_DISPLAY", text, 1)
+    }
+}

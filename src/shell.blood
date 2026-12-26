@@ -60,6 +60,29 @@ pub fn Shell.start(shell: Shell, cwd: str, size: vt.GridSize) -> ui.terminal.Loc
     ui.terminal.LocalSession.spawn_with_env(shell.program, shell.args, cwd, size, env)?
 }
 
+/// Trama's child processes, on Linux. Comparing the list before and after a shell starts finds the
+/// shell, which the terminal session does not name.
+pub fn children() -> Vec<str> needs { std.sys.Fs } {
+    let out: Vec<str> = []
+    if std.os.target() is .Windows { return out }
+    let tasks = try { std.sys.Fs.list("/proc/self/task")? } catch { std.sys.IoError { .. } => { return out } }
+    for task in tasks {
+        let text = try { std.sys.Fs.read_text("/proc/self/task/${task.name}/children")? } catch {
+            std.sys.IoError { .. } => ""
+            std.Malformed { .. } => ""
+        }
+        for pid in text.split(" ") { if !pid.trim().is_empty() { out.push(pid.trim()) } }
+    }
+    out
+}
+
+/// The folder a process is in now, on Linux. Most shells there do not report it themselves.
+pub fn process_folder(pid: str) -> Option<str> needs { std.sys.Fs } {
+    if pid.is_empty() { return .None }
+    let folder = try { std.sys.Fs.read_link("/proc/${pid}/cwd")? } catch { std.sys.IoError { .. } => { return .None } }
+    .Some(folder)
+}
+
 /// The last part of a path written for any system.
 pub fn file_name(path: str) -> str {
     let end = path.len()

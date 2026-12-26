@@ -254,9 +254,12 @@ fn draw_tab(m: Model, t: u64, r: Rect, p: Palette, mut v: ui.View<Command>) {
     }
 }
 
-/// The second line of a vertical tab: the title its program set, and how many panes it holds.
+/// The second line of a vertical tab: the title its program set, and how many panes it holds. Many
+/// Linux shells title themselves after the folder, which the first line says already.
 fn Model.tab_note(m: Model, t: u64) -> str {
-    let title = file_name(m.title_of(m.ws.tabs[t].focused))
+    let focused = m.ws.tabs[t].focused
+    let title = file_name(m.title_of(focused))
+    if title == file_name(m.folder_of(focused)) { title = m.shell_of(focused) }
     let n = m.ws.tabs[t].panes().len()
     if n > 1 { "$n panes · $title" } else { title }
 }

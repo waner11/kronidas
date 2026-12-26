@@ -19,7 +19,14 @@ priv const READS_PER_TURN: u64 = 16
 /// A shell that fails this soon after starting keeps its pane open, so its message can be read.
 priv const EARLY_EXIT: u64 = 3000 * MS
 
-struct Running { id: PaneId, session: ui.terminal.LocalSession, started: u64, failed: bool }
+struct Running {
+    id: PaneId
+    session: ui.terminal.LocalSession
+    /// The shell's process while its folder has to be looked up; empty once it reports its own.
+    pid: str
+    started: u64
+    failed: bool
+}
 
 @derive(Copy, Eq)
 enum Drag {
@@ -63,7 +70,7 @@ struct App {
 pub fn main() -> u8 {
     provide {
         std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemStdio, std.sys.SystemProcess,
-        std.sys.Clock.Live, std.os.Libc, pty.PtySys, ui.WindowHost,
+        std.sys.Clock.Live, std.os.Libc, pty.PtySys, ui.WindowHost, DesktopSys,
     } {
         let args = std.os.args()
         if args.len() > 0 && args[0] == "--version" {
@@ -83,11 +90,11 @@ fn say(text: str) needs { std.sys.Stdio } {
     try { std.sys.Stdio.write_out("$text\n")? } catch { std.sys.IoError { .. } => {} }
 }
 
-fn run(folder: str) -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Stdio, std.sys.Process, std.sys.Clock, std.os.Libc, pty.PtySys, ui.WindowHost } {
+fn run(folder: str) -> u8 needs { DesktopSys, std.sys.Env, std.sys.Fs, std.sys.Stdio, std.sys.Process, std.sys.Clock, std.os.Libc, pty.PtySys, ui.WindowHost } {
     let (store, lock) = Store.open(std.sys.state_dir())
     let saved = store.load() ?? Session {}
     let (w, h) = (saved.width, saved.height)
-    let sh = ui.Window.open(w, h, "Trama", ui.tokens.Theme.Dark, ui.SurfaceMode.Standard { start_hidden: true, tabbed: true, min_w_pt: WINDOW_MIN_W, min_h_pt: WINDOW_MIN_H })
+    let sh = open_window(w, h)
     if !sh.is_open() {
         std.sys.Stdio.eprintln("trama: could not open a window")
         drop_lock(move lock)
@@ -224,8 +231,11 @@ fn App.start_pane(mut app: App, id: PaneId, shell: u64, folder: str) needs { std
     let now = std.sys.Clock.now()
     let ended = false
     try {
+        let before = children()
         let session = app.shells[which].start(cwd, size)?
-        app.running.push(Running { id, session: move session, started: now, failed: false })
+        let pid = ""
+        for child in children() { if !before.contains(child) { pid = child.clone() } }
+        app.running.push(Running { id, session: move session, pid, started: now, failed: false })
     } catch {
         std.sys.IoError { .. } => {
             ended = true
@@ -236,6 +246,15 @@ fn App.start_pane(mut app: App, id: PaneId, shell: u64, folder: str) needs { std
     app.model.panes.push(Pane { id, state: move state, title: app.shells[which].name.clone(), cwd, shell: app.shells[which].name.clone(), ended })
     app.dirty = true
     app.busy_at = now
+}
+
+/// A shell prints its prompt after changing folder, so output is when to look.
+fn App.look_up_folder(mut app: App, i: u64, id: PaneId) needs { std.sys.Fs } {
+    let .Some(folder) = process_folder(app.running[i].pid) else { return }
+    let .Some(p) = app.model.pane(id) else { return }
+    if app.model.panes[p].cwd == folder { return }
+    app.model.panes[p].cwd = folder
+    app.dirty = true
 }
 
 /// Starts the shells of the panes on screen that were waiting to be looked at.
@@ -298,6 +317,7 @@ fn App.pump(mut app: App, now: u64) needs { std.sys.Fs, std.sys.Process, std.sys
             let actions: Vec<ui.terminal.PaneAction> = []
             if app.model.pane(id) is .Some(p) { app.model.panes[p].state.feed_deferred(buffer.view_of(), now, mut actions) }
             app.perform(id, move actions, false)
+            app.look_up_folder(i, id)
         }
         if ended && app.running[i].session.try_wait() is .Some(status) {
             app.shell_ended(id, status, now)
@@ -369,6 +389,7 @@ fn App.perform(mut app: App, id: PaneId, move actions: Vec<ui.terminal.PaneActio
             .CwdChanged(raw) => {
                 if reported_folder(raw, app.host, std.os.target() is .Windows) is .Some(dir) {
                     app.model.panes[p].cwd = dir
+                    if app.running_index(id) is .Some(r) { app.running[r].pid = "" }
                     app.dirty = true
                 }
             }

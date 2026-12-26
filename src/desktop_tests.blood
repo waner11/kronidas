@@ -1,0 +1,7 @@
+namespace trama
+
+test "only GNOME on Wayland is sent through X11" {
+    assert needs_x11("GNOME", "wayland-0", ":0") && needs_x11("ubuntu:GNOME", "wayland-0", ":0")
+    assert !needs_x11("KDE", "wayland-0", ":0") && !needs_x11("sway", "wayland-0", ":0") && !needs_x11("", "wayland-0", ":0")
+    assert !needs_x11("GNOME", "", ":0") && !needs_x11("GNOME", "wayland-0", "")
+}

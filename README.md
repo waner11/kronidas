@@ -7,8 +7,9 @@ A light terminal with vertical and horizontal tabs, tab groups and split panes, 
 
 ![Trama with grouped vertical tabs and split panes](docs/trama.png)
 
-> **Status: 0.1, early.** It runs on Windows x64. The Blood code compiles for Linux and macOS, but
-> nobody has linked or run it there yet.
+> **Status: 0.1, early.** It runs on Windows x64 and on Linux x86-64, under X11 and Wayland. Linux
+> has only been tried on Ubuntu 24.04 in a container without a graphics card. The Blood code compiles
+> for macOS, but nobody has linked or run it there yet.
 
 ## What it does
 
@@ -17,7 +18,8 @@ A light terminal with vertical and horizontal tabs, tab groups and split panes, 
 - Split panes in both directions, with dividers you can drag.
 - Several shells: PowerShell 7, Windows PowerShell, Command Prompt, Git Bash and WSL on Windows;
   your login shell and any of zsh, bash, fish and sh elsewhere.
-- New tabs and panes open in the folder you are in, for shells that report it (PowerShell does).
+- New tabs and panes open in the folder you are in: with any shell on Linux, and elsewhere with
+  shells that report it (PowerShell does).
 - Your tabs, groups, panes, folders, text size and layout come back when you reopen it. Each shell
   starts when you first look at its tab, so remembered tabs cost next to nothing.
 - 10,000 lines of history per pane, plus search, links, copy and paste
@@ -59,7 +61,20 @@ file Trama cannot understand is kept next to it as `session.json.unreadable`.
 You need [Blood 0.0.24](https://blood-lang.org/) and Clang 19 or later. On Windows, also the Visual
 Studio C++ build tools.
 
+On Linux, also `wgpu-native` v29 from its
+[releases](https://github.com/gfx-rs/wgpu-native/releases) in `/usr/local` (the `include` folder, and
+`lib/libwgpu_native.so` followed by `ldconfig`), a Vulkan driver, and these packages, named here as on
+Ubuntu 24.04. Blood looks for Clang as `clang`.
+
 ```sh
+sudo apt install clang-19 lld-19 libwayland-dev libxcb1-dev libxcb-randr0-dev libxkbcommon-dev \
+  libfreetype-dev libharfbuzz-dev libfontconfig-dev mesa-vulkan-drivers
+```
+
+Then, on any system:
+
+```sh
+blood pkg fetch
 blood test
 blood build --release trama.main -o trama      # trama.exe on Windows
 ```
@@ -76,6 +91,7 @@ Blood is pre-alpha and changes without notice, so `package.blood` pins the exact
 | `src/shell.blood` | Finding and starting shells |
 | `src/session.blood` | What is remembered, and checking it when it is read back |
 | `src/store.blood` | The session file and which window may write it |
+| `src/desktop.blood` | Opening the window where a Linux desktop gives it a title bar |
 | `src/view.blood` | Drawing |
 | `src/main.blood` | The window, its input, and the loop that feeds the panes |
 
