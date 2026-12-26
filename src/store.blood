@@ -1,0 +1,77 @@
+/// Where the session lives on disk, and which window may write it.
+namespace trama
+
+pub struct Store {
+    pub path: str
+    /// False when another Trama window already keeps the session, or the folder cannot be used.
+    pub writable: bool
+    /// What the file holds now, so an unchanged session is not written again.
+    priv saved: str
+}
+
+/// Opens the state folder. The returned lock lasts until it is closed or the program ends, however
+/// it ends, and marks this window as the one that keeps the session.
+pub fn Store.open(state_dir: Option<str>) -> (Store, Option<std.os.Fd>) needs { std.sys.Fs } {
+    let none = Store { path: "", writable: false, saved: "" }
+    let .Some(base) = state_dir else { return (move none, .None) }
+    let dir = std.path.join(base, "trama")
+    let made = try {
+        std.sys.Fs.make_dir_all(dir)?
+        true
+    } catch { std.sys.IoError { .. } => false }
+    if !made { return (move none, .None) }
+    let path = std.path.join(dir, "session.json")
+    let lock = take_lock(std.path.join(dir, "lock"))
+    let writable = lock is .Some
+    (Store { path, writable, saved: "" }, move lock)
+}
+
+fn take_lock(path: str) -> Option<std.os.Fd> needs { std.sys.Fs } {
+    let fd = std.sys.Fs.open(path, .ReadWriteCreate) catch { std.sys.IoError { .. } => { return .None } }
+    let mine = try {
+        std.sys.Fs.lock(fd, .ExclusiveNonBlocking)?
+        true
+    } catch { std.sys.IoError { .. } => false }
+    if mine { return .Some(move fd) }
+    drop_lock(.Some(move fd))
+    .None
+}
+
+pub fn drop_lock(move lock: Option<std.os.Fd>) needs { std.sys.Fs } {
+    if move lock is .Some(fd) {
+        std.sys.Fs.close(move fd) catch { std.sys.IoError { .. } => {} }
+    }
+}
+
+/// The last session. A file that cannot be understood is set aside, never overwritten; if even
+/// that fails, this window stops saving rather than destroy it.
+pub fn Store.load(mut store: Store) -> Option<Session> needs { std.sys.Fs } {
+    if store.path.is_empty() || !file_exists(store.path) { return .None }
+    let text = try { std.sys.Fs.read_text(store.path)? } catch {
+        // It may be fine and only out of reach right now, so leave it alone.
+        std.sys.IoError { .. } => {
+            store.writable = false
+            return .None
+        }
+        std.Malformed { .. } => ""
+    }
+    if Session.parse(text) is .Some(s) {
+        store.saved = text
+        return .Some(s)
+    }
+    if store.writable {
+        try { std.sys.Fs.rename(store.path, "${store.path}.unreadable")? } catch { std.sys.IoError { .. } => store.writable = false }
+    }
+    .None
+}
+
+/// Writes the session if it changed. The file is replaced in one step, so it is always whole.
+pub fn Store.save(mut store: Store, s: Session) needs { std.sys.Fs } {
+    if !store.writable { return }
+    let text = std.json.encode(s)
+    if text == store.saved { return }
+    try {
+        std.sys.Fs.write(store.path, std.bytes.of_str(text))?
+        store.saved = text
+    } catch { std.sys.IoError { .. } => {} }
+}

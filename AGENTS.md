@@ -12,5 +12,10 @@ does.
   Blood changes often and that is where an upgrade hurts.
 - Output from a program must never read the clipboard, open a link or run a command. Only a key or
   a click may.
+- `session.json` is not trusted: `session.blood` checks every number and index, and shells are matched
+  by name, never run from the file. Never save terminal output. Change `SESSION_VERSION` when old
+  files would be misread.
+- When trying the window, point `LOCALAPPDATA` (or `XDG_STATE_HOME`) at a scratch folder so your own
+  session is left alone.
 - Warp's code is AGPL. Ideas are fine; do not copy or translate its source.
 - `ui.desktop` cannot be used: Blood 0.0.24 refuses it as an outside package on Windows.

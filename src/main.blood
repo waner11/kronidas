@@ -3,9 +3,17 @@ namespace trama
 
 pub const VERSION: str = "0.1.0"
 
-priv const FONT_PT: f32 = 14.0
+pub const FONT_PT: f32 = 14.0
+pub const FONT_MIN: f32 = 8.0
+pub const FONT_MAX: f32 = 32.0
+pub const WINDOW_W: f32 = 1180.0
+pub const WINDOW_H: f32 = 740.0
+pub const WINDOW_MIN_W: f32 = 480.0
+pub const WINDOW_MIN_H: f32 = 300.0
 priv const SCROLLBACK: u64 = 10000
 priv const MS: u64 = 1000000
+/// How long changes settle before the session is written.
+priv const SAVE_AFTER: u64 = 1000 * MS
 /// Most shell output handled before the window gets a turn, so a flood cannot freeze it.
 priv const READS_PER_TURN: u64 = 16
 /// A shell that fails this soon after starting keeps its pane open, so its message can be read.
@@ -47,6 +55,9 @@ struct App {
     title: str
     /// The tab the strip last scrolled to, so the wheel can still look elsewhere.
     shown: Option<(TabId, Strip)>
+    store: Store
+    /// When the oldest change not yet saved happened.
+    unsaved: Option<u64>
 }
 
 pub fn main() -> u8 {
@@ -73,17 +84,25 @@ fn say(text: str) needs { std.sys.Stdio } {
 }
 
 fn run(folder: str) -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Stdio, std.sys.Process, std.sys.Clock, std.os.Libc, pty.PtySys, ui.WindowHost } {
-    let (w, h): (f32, f32) = (1180.0, 740.0)
-    let sh = ui.Window.open(w, h, "Trama", ui.tokens.Theme.Dark, ui.SurfaceMode.Standard { start_hidden: true, tabbed: true, min_w_pt: 480.0, min_h_pt: 300.0 })
+    let (store, lock) = Store.open(std.sys.state_dir())
+    let saved = store.load() ?? Session {}
+    let (w, h) = (saved.width, saved.height)
+    let sh = ui.Window.open(w, h, "Trama", ui.tokens.Theme.Dark, ui.SurfaceMode.Standard { start_hidden: true, tabbed: true, min_w_pt: WINDOW_MIN_W, min_h_pt: WINDOW_MIN_H })
     if !sh.is_open() {
         std.sys.Stdio.eprintln("trama: could not open a window")
+        drop_lock(move lock)
         return 1
     }
     let windows = std.os.target() is .Windows
     let home = std.sys.Env.var(if windows { "USERPROFILE" } else { "HOME" }) ?? "."
     let scene = ui.Scene.open<Command>(1024, w, h)
     scene.prefer(.Instant)
-    let model = Model { ws: Workspace.new(), panes: [], strip: .Vertical, side_w: SIDE_W, scroll: 0, w, h, menu: .None, rename: .None, drop: .None, commands: [] }
+    // Only the window that keeps the session reopens its tabs; another one starts clean.
+    let reopened = if store.writable { saved.open() } else { Option<Opened>.None }
+    let fresh = reopened is .None
+    let opened = move reopened ?? Opened { ws: Workspace.new(), waiting: [] }
+    let strip: Strip = if saved.horizontal { .Horizontal } else { .Vertical }
+    let model = Model { ws: move opened.ws, panes: [], waiting: move opened.waiting, strip, side_w: saved.side_width, scroll: 0, w, h, menu: .None, rename: .None, drop: .None, commands: [] }
     let app = App {
         model: move model
         running: []
@@ -92,7 +111,7 @@ fn run(folder: str) -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Stdio, std.sy
         tracker: ui.terminal.InputTracker.new()
         mac: std.os.target_os() == 1
         host: try { std.sys.Env.hostname()? } catch { std.sys.IoError { .. } => "" }
-        font_pt: FONT_PT
+        font_pt: saved.font
         scale: 1.0
         bold: ui.FACE_MONO
         italic: ui.FACE_MONO
@@ -104,13 +123,19 @@ fn run(folder: str) -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Stdio, std.sy
         busy_at: std.sys.Clock.now()
         title: ""
         shown: .None
+        store: move store
+        unsaved: .None
         home
         sh: move sh
     }
     app.bind_fonts()
     app.scale = app.window_scale()
-    let first = app.model.ws.tabs[0].focused
-    app.start_pane(first, 0, if folder.is_empty() { app.home } else { folder })
+    if fresh {
+        app.start_pane(app.model.ws.tabs[0].focused, 0, if folder.is_empty() { app.home } else { folder })
+    } else if !folder.is_empty() {
+        let (_, pane) = app.model.ws.add_tab(.None)
+        app.start_pane(pane, 0, folder)
+    }
     app.frame(std.sys.Clock.now())
     app.sh.set_visible(true)
     let events = [ui.engine.HostEvent { kind: 0, mods: 0, a: 0, b: 0, t_ns: 0 }; 64]
@@ -125,14 +150,22 @@ fn run(folder: str) -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Stdio, std.sy
         if quit { break }
         app.pump(std.sys.Clock.now())
         app.frame(std.sys.Clock.now())
+        if app.unsaved is .Some(since) && std.sys.Clock.now() - since > SAVE_AFTER { app.save() }
     }
+    app.save()
     for r in move app.running {
         let Running { session, .. } = move r
         let _ = ui.terminal.LocalSession.kill_and_close(move session)
     }
     app.scene.close()
     app.sh.close()
+    drop_lock(move lock)
     0
+}
+
+fn App.save(mut app: App) needs { std.sys.Fs } {
+    app.unsaved = .None
+    app.store.save(Session.of(app.model, app.font_pt))
 }
 
 // Fonts and sizes.
@@ -200,9 +233,20 @@ fn App.start_pane(mut app: App, id: PaneId, shell: u64, folder: str) needs { std
             state.feed(std.bytes.of_str("Could not start ${app.shells[which].program}.\r\nPress Enter to close this pane."), now, mut ignored)
         }
     }
-    app.model.panes.push(Pane { id, state: move state, title: app.shells[which].name.clone(), cwd, ended })
+    app.model.panes.push(Pane { id, state: move state, title: app.shells[which].name.clone(), cwd, shell: app.shells[which].name.clone(), ended })
     app.dirty = true
     app.busy_at = now
+}
+
+/// Starts the shells of the panes on screen that were waiting to be looked at.
+fn App.start_waiting(mut app: App) needs { std.sys.Fs, std.sys.Clock, std.os.Libc, pty.PtySys, ui.WindowHost } {
+    for pane in app.model.ws.tabs[app.model.ws.active].panes() {
+        let .Some(i) = app.model.waiting_index(pane) else { continue }
+        let .Some(w) = app.model.waiting.try_remove(i) else { continue }
+        let shell: u64 = 0
+        for k in 0..app.shells.len() { if app.shells[k].name == w.shell { shell = k } }
+        app.start_pane(pane, shell, w.folder)
+    }
 }
 
 fn App.running_index(app: App, id: PaneId) -> Option<u64> {
@@ -222,6 +266,7 @@ fn App.drop_pane(mut app: App, id: PaneId) needs { std.os.Libc, pty.PtySys, ui.W
         app.model.panes[i].state.release_gpu_media(mut app.sh)
         let _ = app.model.panes.try_remove(i)
     }
+    if app.model.waiting_index(id) is .Some(i) { let _ = app.model.waiting.try_remove(i) }
     if app.drag == .Pane(id) { app.drag = .None }
     app.dirty = true
 }
@@ -423,7 +468,7 @@ fn App.command(mut app: App, c: Command) needs { std.sys.Fs, std.sys.Process, st
         }
         .Focus(side) => { if app.model.layout().neighbour(focused, side) is .Some(pane) { app.focus_pane(pane) } }
         .Zoom(step) => {
-            app.font_pt = if step == 0 { FONT_PT } else { std.f32.min(32.0, std.f32.max(8.0, app.font_pt + step.to_f32())) }
+            app.font_pt = if step == 0 { FONT_PT } else { std.f32.min(FONT_MAX, std.f32.max(FONT_MIN, app.font_pt + step.to_f32())) }
             app.apply_metrics()
         }
         .CloseMenu => {}
@@ -732,6 +777,8 @@ fn App.fit_panes(mut app: App, now: u64) needs { std.sys.Fs, std.sys.Process, st
 fn App.frame(mut app: App, now: u64) needs { std.sys.Fs, std.sys.Process, std.sys.Clock, std.os.Libc, pty.PtySys, ui.WindowHost } {
     if app.model.ws.tabs.len() == 0 { return }
     if app.dirty {
+        app.start_waiting()
+        if app.unsaved is .None { app.unsaved = .Some(now) }
         let most = strip_entries(app.model.ws).len()
         if app.model.scroll >= most { app.model.scroll = if most > 0 { most - 1 } else { 0 } }
         let now_shown = (app.model.ws.tabs[app.model.ws.active].id, app.model.strip)

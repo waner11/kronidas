@@ -1,0 +1,74 @@
+namespace trama
+
+priv fn model(ws: Workspace) -> Model {
+    let waiting: Vec<Waiting> = []
+    for i in 0..ws.tabs.len() {
+        for pane in ws.tabs[i].panes() { waiting.push(Waiting { id: pane, folder: "/work/${pane.raw}", shell: "bash" }) }
+    }
+    with_panes(ws, move waiting)
+}
+
+priv fn with_panes(ws: Workspace, move waiting: Vec<Waiting>) -> Model {
+    Model { ws: ws.clone(), panes: [], waiting: move waiting, strip: .Horizontal, side_w: 300.0, scroll: 0, w: 900.0, h: 600.0, menu: .None, rename: .None, drop: .None, commands: [] }
+}
+
+test "a window comes back as it was" {
+    let ws = Workspace.new()
+    let a = ws.tabs[0].focused
+    let .Some(b) = ws.split(a, .Row) else { fail NotFound {} }
+    let _ = ws.split(b, .Column)
+    let (two, _) = ws.add_tab(.None)
+    let (three, _) = ws.add_tab(.None)
+    let .Some(g) = ws.group_tab(two) else { fail NotFound {} }
+    ws.set_group(three, .Some(g))
+    ws.groups[0].name = "api \"ñ\""
+    ws.groups[0].collapsed = true
+    ws.tabs[0].name = "código"
+    ws.active = 2
+    let before = model(ws)
+    let text = std.json.encode(Session.of(before, 16.0))
+    let .Some(s) = Session.parse(text) else { fail NotFound {} }
+    assert s.horizontal && s.side_width == 300.0 && s.font == 16.0 && s.width == 900.0
+    let .Some(o) = s.open() else { fail NotFound {} }
+    assert o.ws.tabs.len() == 3 && o.ws.active == 2 && o.ws.groups.len() == 1
+    assert o.ws.groups[0].name == "api \"ñ\"" && o.ws.groups[0].collapsed && o.ws.tabs[0].name == "código"
+    assert o.waiting.len() == 5
+    let after = with_panes(o.ws, o.waiting.clone())
+    assert std.json.encode(Session.of(after, 16.0).tabs[1]) == std.json.encode(Session.of(before, 16.0).tabs[1])
+    let area = Rect { x: 0.0, y: 0.0, w: 401.0, h: 301.0 }
+    let (old, new) = (before.ws.tabs[0].layout(area), after.ws.tabs[0].layout(area))
+    for i in 0..3u64 {
+        assert old.panes[i].rect == new.panes[i].rect
+        assert before.folder_of(old.panes[i].pane) == after.folder_of(new.panes[i].pane)
+    }
+}
+
+test "damaged or unknown files are refused" {
+    assert Session.parse("") is .None && Session.parse("{\"version\":1") is .None
+    assert Session.parse("[]") is .None && Session.parse("{\"version\":2}") is .None && Session.parse("{}") is .None
+}
+
+test "numbers outside what a window can use are pulled back" {
+    let .Some(s) = Session.parse("{\"version\":1,\"side_width\":-5,\"font\":900,\"width\":1,\"height\":99999999}") else { fail NotFound {} }
+    assert s.side_width == SIDE_MIN_W && s.font == FONT_MAX && s.width == WINDOW_MIN_W && s.height == 8000.0
+    assert s.open() is .None
+}
+
+test "tabs that loop or point nowhere are left out and the rest open" {
+    let good = "{\"nodes\":[{\"folder\":\"/a\"}],\"focused\":7,\"group\":9}"
+    let loops = "{\"nodes\":[{\"kind\":\"row\",\"first\":0,\"second\":0}]}"
+    let outside = "{\"nodes\":[{\"kind\":\"row\",\"first\":1,\"second\":5},{}]}"
+    let odd = "{\"nodes\":[{\"kind\":\"circle\"}]}"
+    let .Some(s) = Session.parse("{\"version\":1,\"active\":50,\"groups\":[{\"color\":77}],\"tabs\":[$loops,$outside,$odd,{},$good]}") else { fail NotFound {} }
+    let .Some(o) = s.open() else { fail NotFound {} }
+    assert o.ws.tabs.len() == 1 && o.ws.groups.len() == 0 && o.ws.active == 0
+    assert o.ws.tabs[0].group is .None && o.ws.focused_pane() == .Some(o.waiting[0].id)
+}
+
+test "panes made after reopening never reuse an id" {
+    let s = Session.of(model(Workspace.new()), 14.0)
+    let .Some(o) = s.open() else { fail NotFound {} }
+    let old = o.waiting[0].id
+    let (_, pane) = o.ws.add_tab(.None)
+    assert pane != old && o.ws.tabs[0].id != o.ws.tabs[1].id
+}

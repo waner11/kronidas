@@ -1,0 +1,133 @@
+/// What Trama remembers between runs: tabs, groups, panes, their folders and the window's look.
+/// Never what was on the screen. A saved file is only trusted as far as `Session.open` checks it.
+namespace trama
+
+pub const SESSION_VERSION: u64 = 1
+/// More cells than any window could show; a longer list is a damaged file.
+priv const MAX_NODES: u64 = 512
+
+@derive(std.Json)
+pub struct SavedNode {
+    /// `pane`, `row` or `column`.
+    pub kind: str = "pane"
+    pub ratio: f32 = 0.5
+    pub first: u64 = 0
+    pub second: u64 = 0
+    pub folder: str = ""
+    pub shell: str = ""
+}
+
+@derive(std.Json)
+pub struct SavedTab {
+    pub name: str = ""
+    /// One past the group's place in `Session.groups`, or 0 for no group.
+    pub group: u64 = 0
+    pub root: u64 = 0
+    pub focused: u64 = 0
+    pub nodes: Vec<SavedNode> = []
+}
+
+@derive(std.Json)
+pub struct SavedGroup { pub name: str = "", pub color: u64 = 0, pub collapsed: bool = false }
+
+@derive(std.Json)
+pub struct Session {
+    pub version: u64 = 0
+    pub horizontal: bool = false
+    pub side_width: f32 = SIDE_W
+    pub font: f32 = FONT_PT
+    pub width: f32 = WINDOW_W
+    pub height: f32 = WINDOW_H
+    pub active: u64 = 0
+    pub groups: Vec<SavedGroup> = []
+    pub tabs: Vec<SavedTab> = []
+}
+
+/// A pane whose shell has not started yet, because nobody has looked at its tab.
+pub struct Waiting { pub id: PaneId, pub folder: str, pub shell: str }
+
+pub struct Opened { pub ws: Workspace, pub waiting: Vec<Waiting> }
+
+/// Everything worth remembering about a window.
+pub fn Session.of(m: Model, font: f32) -> Session {
+    let s = Session { version: SESSION_VERSION, horizontal: m.strip == .Horizontal, side_width: m.side_w, font, width: m.w, height: m.h, active: m.ws.active }
+    for i in 0..m.ws.groups.len() {
+        s.groups.push(SavedGroup { name: m.ws.groups[i].name.clone(), color: m.ws.groups[i].color, collapsed: m.ws.groups[i].collapsed })
+    }
+    for i in 0..m.ws.tabs.len() {
+        let t = SavedTab { name: m.ws.tabs[i].name.clone(), root: m.ws.tabs[i].root, focused: m.ws.tabs[i].leaf_index(m.ws.tabs[i].focused) ?? 0 }
+        if m.ws.tabs[i].group is .Some(g) && m.ws.group_index(g) is .Some(at) { t.group = at + 1 }
+        for k in 0..m.ws.tabs[i].nodes.len() {
+            t.nodes.push(match m.ws.tabs[i].nodes[k] {
+                .Leaf { pane } => SavedNode { folder: m.folder_of(pane), shell: m.shell_of(pane) }
+                .Split { dir, ratio, first, second } => SavedNode { kind: if dir == .Row { "row" } else { "column" }, ratio, first, second }
+            })
+        }
+        s.tabs.push(move t)
+    }
+    move s
+}
+
+/// Reads a saved file, or `.None` when it is damaged or from a version this one does not know.
+pub fn Session.parse(text: str) -> Option<Session> {
+    let s = try { std.json.decode<Session>(text)? } catch { std.json.Bad { .. } => { return .None } }
+    if s.version != SESSION_VERSION { return .None }
+    s.side_width = within(s.side_width, SIDE_MIN_W, SIDE_MAX_W, SIDE_W)
+    s.font = within(s.font, FONT_MIN, FONT_MAX, FONT_PT)
+    s.width = within(s.width, WINDOW_MIN_W, 8000.0, WINDOW_W)
+    s.height = within(s.height, WINDOW_MIN_H, 8000.0, WINDOW_H)
+    .Some(s)
+}
+
+fn within(x: f32, low: f32, high: f32, usual: f32) -> f32 {
+    if !std.f32.is_finite(x) { usual } else { std.f32.min(high, std.f32.max(low, x)) }
+}
+
+/// Rebuilds the tabs. A tab whose panes do not form a tree is left out; `.None` means that no tab
+/// was usable, so the caller opens a new one.
+pub fn Session.open(s: Session) -> Option<Opened> {
+    let ws = Workspace { tabs: [], groups: [], active: 0, next_id: 1 }
+    let waiting: Vec<Waiting> = []
+    for i in 0..s.groups.len() {
+        let id = GroupId { raw: ws.fresh() }
+        ws.groups.push(Group { id, name: s.groups[i].name.clone(), color: s.groups[i].color % GROUP_COLORS, collapsed: s.groups[i].collapsed })
+    }
+    let active: Option<TabId> = .None
+    for i in 0..s.tabs.len() {
+        let id = TabId { raw: ws.fresh() }
+        let made: Vec<Waiting> = []
+        let nodes: Vec<Node> = []
+        let focused: Option<PaneId> = .None
+        let budget = s.tabs[i].nodes.len()
+        if budget > MAX_NODES { continue }
+        let .Some(root) = open_node(s.tabs[i], s.tabs[i].root, mut budget, mut ws, mut nodes, mut made, mut focused) else { continue }
+        let g = s.tabs[i].group
+        let group: Option<GroupId> = if g > 0 && g <= s.groups.len() { .Some(ws.groups[g - 1].id) } else { .None }
+        ws.tabs.push(Tab { id, group, name: s.tabs[i].name.clone(), nodes: move nodes, root, focused: focused ?? made[0].id })
+        for w in move made { waiting.push(move w) }
+        if i == s.active || active is .None { active = .Some(id) }
+    }
+    if ws.tabs.len() == 0 { return .None }
+    ws.settle(active)
+    .Some(Opened { ws: move ws, waiting: move waiting })
+}
+
+/// Copies one cell and what it holds. Each cell spends one unit of `budget`, so a file whose
+/// cells point back at each other runs out instead of looping.
+fn open_node(t: SavedTab, at: u64, mut budget: u64, mut ws: Workspace, mut nodes: Vec<Node>, mut made: Vec<Waiting>, mut focused: Option<PaneId>) -> Option<u64> {
+    if at >= t.nodes.len() || budget == 0 { return .None }
+    budget -= 1
+    if t.nodes[at].kind == "pane" {
+        let pane = PaneId { raw: ws.fresh() }
+        if at == t.focused { focused = .Some(pane) }
+        made.push(Waiting { id: pane, folder: t.nodes[at].folder.clone(), shell: t.nodes[at].shell.clone() })
+        nodes.push(Node.Leaf { pane })
+        return .Some(nodes.len() - 1)
+    }
+    if t.nodes[at].kind != "row" && t.nodes[at].kind != "column" { return .None }
+    let .Some(first) = open_node(t, t.nodes[at].first, mut budget, mut ws, mut nodes, mut made, mut focused) else { return .None }
+    let .Some(second) = open_node(t, t.nodes[at].second, mut budget, mut ws, mut nodes, mut made, mut focused) else { return .None }
+    let dir: SplitDir = if t.nodes[at].kind == "row" { .Row } else { .Column }
+    nodes.push(Node.Split { dir, ratio: within(t.nodes[at].ratio, MIN_RATIO, 1.0 - MIN_RATIO, 0.5), first, second })
+    .Some(nodes.len() - 1)
+}

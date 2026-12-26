@@ -18,10 +18,12 @@ A light terminal with vertical and horizontal tabs, tab groups and split panes, 
 - Several shells: PowerShell 7, Windows PowerShell, Command Prompt, Git Bash and WSL on Windows;
   your login shell and any of zsh, bash, fish and sh elsewhere.
 - New tabs and panes open in the folder you are in, for shells that report it (PowerShell does).
+- Your tabs, groups, panes, folders, text size and layout come back when you reopen it. Each shell
+  starts when you first look at its tab, so remembered tabs cost next to nothing.
 - 10,000 lines of history per pane, plus search, links, copy and paste
   from Blood's terminal packages.
 
-There are no settings yet, tabs are not restored after closing, and there are no command blocks.
+There are no settings yet, and there are no command blocks.
 
 ## Use
 
@@ -40,7 +42,17 @@ There are no settings yet, tabs are not restored after closing, and there are no
 
 Right-click a tab or a group for everything else, and right-click **+** to pick a shell.
 
-`trama FOLDER` starts in a folder. `TRAMA_SHELL` names the shell to start first.
+`trama FOLDER` adds a tab in that folder. `TRAMA_SHELL` names the shell to start first.
+
+## What is remembered
+
+One file, `trama/session.json`, in `%LOCALAPPDATA%` on Windows and in `$XDG_STATE_HOME` or
+`~/.local/state` elsewhere. It holds tab and group names, folders, shell names and the window's
+look. It never holds what was on the screen or what you typed, and running programs do not come
+back. Delete it to start over.
+
+The first window keeps the session. Others opened beside it start clean and are not remembered. A
+file Trama cannot understand is kept next to it as `session.json.unreadable`.
 
 ## Build
 
@@ -62,6 +74,8 @@ Blood is pre-alpha and changes without notice, so `package.blood` pins the exact
 | `src/layout.blood` | Every rectangle: panes, dividers, the tab strip and drop targets |
 | `src/command.blood` | What a person can ask for, and its shortcuts |
 | `src/shell.blood` | Finding and starting shells |
+| `src/session.blood` | What is remembered, and checking it when it is read back |
+| `src/store.blood` | The session file and which window may write it |
 | `src/view.blood` | Drawing |
 | `src/main.blood` | The window, its input, and the loop that feeds the panes |
 
