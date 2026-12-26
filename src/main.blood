@@ -1,0 +1,797 @@
+/// The program: one window, one thread, and a loop that moves bytes between shells and panes.
+namespace trama
+
+pub const VERSION: str = "0.1.0"
+
+priv const FONT_PT: f32 = 14.0
+priv const SCROLLBACK: u64 = 10000
+priv const MS: u64 = 1000000
+/// Most shell output handled before the window gets a turn, so a flood cannot freeze it.
+priv const READS_PER_TURN: u64 = 16
+/// A shell that fails this soon after starting keeps its pane open, so its message can be read.
+priv const EARLY_EXIT: u64 = 3000 * MS
+
+struct Running { id: PaneId, session: ui.terminal.LocalSession, started: u64, failed: bool }
+
+@derive(Copy, Eq)
+enum Drag {
+    None
+    Side
+    Divider(Divider)
+    /// A press on a tab or group; `moved` once it has gone far enough to be a drag.
+    Entry { slot: Slot, x: f32, y: f32, moved: bool }
+    /// A press inside a pane, which keeps the pointer until release.
+    Pane(PaneId)
+}
+
+struct App {
+    model: Model
+    running: Vec<Running>
+    shells: Vec<Shell>
+    sh: ui.Window
+    scene: ui.Scene<Command>
+    tracker: ui.terminal.InputTracker
+    mac: bool
+    home: str
+    host: str
+    font_pt: f32
+    scale: f32
+    bold: u8
+    italic: u8
+    drag: Drag
+    x: f32
+    y: f32
+    dirty: bool
+    presented: u64
+    busy_at: u64
+    title: str
+    /// The tab the strip last scrolled to, so the wheel can still look elsewhere.
+    shown: Option<(TabId, Strip)>
+}
+
+pub fn main() -> u8 {
+    provide {
+        std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemStdio, std.sys.SystemProcess,
+        std.sys.Clock.Live, std.os.Libc, pty.PtySys, ui.WindowHost,
+    } {
+        let args = std.os.args()
+        if args.len() > 0 && args[0] == "--version" {
+            say("trama $VERSION")
+            return 0
+        }
+        if args.len() > 0 && args[0].starts_with("-") {
+            say("trama $VERSION\n\nusage: trama [FOLDER]\n\nTRAMA_SHELL names the shell to start instead of the usual one.")
+            return if args[0] == "--help" { 0 } else { 2 }
+        }
+        std.sys.Process.ignore_sigpipe()
+        run(if args.len() > 0 { args[0].clone() } else { "" })
+    }
+}
+
+fn say(text: str) needs { std.sys.Stdio } {
+    try { std.sys.Stdio.write_out("$text\n")? } catch { std.sys.IoError { .. } => {} }
+}
+
+fn run(folder: str) -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Stdio, std.sys.Process, std.sys.Clock, std.os.Libc, pty.PtySys, ui.WindowHost } {
+    let (w, h): (f32, f32) = (1180.0, 740.0)
+    let sh = ui.Window.open(w, h, "Trama", ui.tokens.Theme.Dark, ui.SurfaceMode.Standard { start_hidden: true, tabbed: true, min_w_pt: 480.0, min_h_pt: 300.0 })
+    if !sh.is_open() {
+        std.sys.Stdio.eprintln("trama: could not open a window")
+        return 1
+    }
+    let windows = std.os.target() is .Windows
+    let home = std.sys.Env.var(if windows { "USERPROFILE" } else { "HOME" }) ?? "."
+    let scene = ui.Scene.open<Command>(1024, w, h)
+    scene.prefer(.Instant)
+    let model = Model { ws: Workspace.new(), panes: [], strip: .Vertical, side_w: SIDE_W, scroll: 0, w, h, menu: .None, rename: .None, drop: .None, commands: [] }
+    let app = App {
+        model: move model
+        running: []
+        shells: find_shells()
+        scene: move scene
+        tracker: ui.terminal.InputTracker.new()
+        mac: std.os.target_os() == 1
+        host: try { std.sys.Env.hostname()? } catch { std.sys.IoError { .. } => "" }
+        font_pt: FONT_PT
+        scale: 1.0
+        bold: ui.FACE_MONO
+        italic: ui.FACE_MONO
+        drag: .None
+        x: 0.0
+        y: 0.0
+        dirty: true
+        presented: 0
+        busy_at: std.sys.Clock.now()
+        title: ""
+        shown: .None
+        home
+        sh: move sh
+    }
+    app.bind_fonts()
+    app.scale = app.window_scale()
+    let first = app.model.ws.tabs[0].focused
+    app.start_pane(first, 0, if folder.is_empty() { app.home } else { folder })
+    app.frame(std.sys.Clock.now())
+    app.sh.set_visible(true)
+    let events = [ui.engine.HostEvent { kind: 0, mods: 0, a: 0, b: 0, t_ns: 0 }; 64]
+    while app.sh.is_open() && app.model.ws.tabs.len() > 0 {
+        let n = app.sh.poll(app.wait_ms(std.sys.Clock.now()), mut events)
+        let quit = false
+        for i in 0..n {
+            if events[i].kind == ui.engine.EV_QUIT { quit = true }
+            app.event(ui.engine.HostEvent { t_ns: std.sys.Clock.now(), ..events[i] })
+            if app.model.ws.tabs.len() == 0 { break }
+        }
+        if quit { break }
+        app.pump(std.sys.Clock.now())
+        app.frame(std.sys.Clock.now())
+    }
+    for r in move app.running {
+        let Running { session, .. } = move r
+        let _ = ui.terminal.LocalSession.kill_and_close(move session)
+    }
+    app.scene.close()
+    app.sh.close()
+    0
+}
+
+// Fonts and sizes.
+
+fn App.bind_fonts(mut app: App) needs { ui.WindowHost } {
+    for name in ["Cascadia Mono", "Consolas", "SF Mono", "Menlo", "DejaVu Sans Mono"] {
+        if app.sh.font(ui.FACE_USER, name, 3) {
+            app.bold = ui.FACE_USER
+            break
+        }
+    }
+    let slot = ui.FACE_USER + 1
+    for name in ["Cascadia-Mono-Italic", "CascadiaMono-Italic", "Consolas-Italic", "SFMono-RegularItalic", "Menlo-Italic", "DejaVuSansMono-Oblique"] {
+        if app.sh.font(slot, name, 0) {
+            app.italic = slot
+            break
+        }
+    }
+}
+
+fn App.window_scale(app: App) -> f32 needs { ui.WindowHost } {
+    let backing: f32 = if app.sh.window_display() is .Some(d) && d.scale > 0.0 { d.scale } else { 1.0 }
+    let zoom = app.sh.ui_scale()
+    if zoom > 0.0 { backing * zoom } else { backing }
+}
+
+fn App.metrics(app: App) -> ui.terminal.CellMetrics needs { ui.WindowHost } {
+    let base = ui.terminal.CellMetrics.default_mono()
+    let ten = app.sh.measure_text("MMMMMMMMMM", app.font_pt, ui.FACE_MONO, "")
+    let cell_w = if ten > 20.0 { ten / 10.0 } else { base.cell_w }
+    if app.sh.font_metrics(app.font_pt, ui.FACE_MONO) is .Some(f) && f.valid() {
+        return ui.terminal.CellMetrics { cell_w, cell_h: std.f32.max(8.0, f.line_h() * 1.12), ascent: f.ascent, descent: f.descent, scale_factor: app.scale, ..base }
+    }
+    ui.terminal.CellMetrics { cell_w, scale_factor: app.scale, ..base }
+}
+
+fn App.apply_metrics(mut app: App) needs { ui.WindowHost } {
+    let m = app.metrics()
+    for i in 0..app.model.panes.len() { app.model.panes[i].state.set_metrics(m, app.font_pt) }
+}
+
+// Panes and their shells.
+
+fn App.start_pane(mut app: App, id: PaneId, shell: u64, folder: str) needs { std.sys.Fs, std.sys.Clock, std.os.Libc, pty.PtySys, ui.WindowHost } {
+    let cwd = start_folder(folder, app.home)
+    let m = app.metrics()
+    let area = app.model.layout().rect_of(id) ?? app.model.content()
+    let size = m.grid_for(area.w, area.h)
+    let state = ui.terminal.PaneState.with_scrollback(size.rows, size.cols, .Dark, SCROLLBACK, ui.terminal.HostPlatform.current())
+    state.set_metrics(m, app.font_pt)
+    state.bold_face = app.bold
+    state.italic_face = app.italic
+    state.bold_italic_face = app.bold
+    state.color_emoji_icons = app.sh.has_cap(ui.CAP_ICONS)
+    let which = if shell < app.shells.len() { shell } else { 0 }
+    let now = std.sys.Clock.now()
+    let ended = false
+    try {
+        let session = app.shells[which].start(cwd, size)?
+        app.running.push(Running { id, session: move session, started: now, failed: false })
+    } catch {
+        std.sys.IoError { .. } => {
+            ended = true
+            let ignored: Vec<ui.terminal.PaneAction> = []
+            state.feed(std.bytes.of_str("Could not start ${app.shells[which].program}.\r\nPress Enter to close this pane."), now, mut ignored)
+        }
+    }
+    app.model.panes.push(Pane { id, state: move state, title: app.shells[which].name.clone(), cwd, ended })
+    app.dirty = true
+    app.busy_at = now
+}
+
+fn App.running_index(app: App, id: PaneId) -> Option<u64> {
+    for i in 0..app.running.len() { if app.running[i].id == id { return .Some(i) } }
+    .None
+}
+
+/// Ends a pane's shell, if it still runs, and forgets its screen.
+fn App.drop_pane(mut app: App, id: PaneId) needs { std.os.Libc, pty.PtySys, ui.WindowHost } {
+    if app.running_index(id) is .Some(i) {
+        if app.running.try_remove(i) is .Some(r) {
+            let Running { session, .. } = move r
+            let _ = ui.terminal.LocalSession.kill_and_close(move session)
+        }
+    }
+    if app.model.pane(id) is .Some(i) {
+        app.model.panes[i].state.release_gpu_media(mut app.sh)
+        let _ = app.model.panes.try_remove(i)
+    }
+    if app.drag == .Pane(id) { app.drag = .None }
+    app.dirty = true
+}
+
+/// Reads every shell once round and closes the panes whose shell has ended.
+fn App.pump(mut app: App, now: u64) needs { std.sys.Fs, std.sys.Process, std.sys.Clock, std.os.Libc, pty.PtySys, ui.WindowHost } {
+    let i: u64 = 0
+    let buffer = std.bytes.Bytes.new()
+    while i < app.running.len() {
+        let id = app.running[i].id
+        let ended = false
+        try {
+            if app.running[i].session.has_pending_tx() { let _ = app.running[i].session.flush_tx()? }
+        } catch { std.sys.IoError { .. } => app.running[i].session.clear_tx() }
+        buffer.clear()
+        for _n in 0..READS_PER_TURN {
+            let got = try { app.running[i].session.poll_read(mut buffer)? } catch { std.sys.IoError { .. } => ui.terminal.PollRead.Eof }
+            match got {
+                .Ready(_) => {}
+                .Pending => break
+                .Eof => {
+                    ended = true
+                    break
+                }
+            }
+        }
+        if buffer.len() > 0 {
+            app.busy_at = now
+            let actions: Vec<ui.terminal.PaneAction> = []
+            if app.model.pane(id) is .Some(p) { app.model.panes[p].state.feed_deferred(buffer.view_of(), now, mut actions) }
+            app.perform(id, move actions, false)
+        }
+        if ended && app.running[i].session.try_wait() is .Some(status) {
+            app.shell_ended(id, status, now)
+            continue
+        }
+        i += 1
+    }
+    let k: u64 = 0
+    while k < app.model.panes.len() {
+        let id = app.model.panes[k].id
+        if app.model.panes[k].state.next_tick_deadline_ns(now) is .Some(due) && due <= now {
+            let actions: Vec<ui.terminal.PaneAction> = []
+            app.model.panes[k].state.tick(now, mut actions)
+            app.perform(id, move actions, false)
+        }
+        k += 1
+    }
+}
+
+fn App.shell_ended(mut app: App, id: PaneId, status: pty.ExitStatus, now: u64) needs { std.os.Libc, pty.PtySys, ui.WindowHost } {
+    let early = false
+    if app.running_index(id) is .Some(i) {
+        if app.running.try_remove(i) is .Some(r) {
+            let Running { session, started, .. } = move r
+            early = now - started < EARLY_EXIT
+            let _ = ui.terminal.LocalSession.close(move session)
+        }
+    }
+    if early && !status.is_success() && app.model.pane(id) is .Some(p) {
+        let ignored: Vec<ui.terminal.PaneAction> = []
+        app.model.panes[p].ended = true
+        app.model.panes[p].state.feed(std.bytes.of_str("\r\n[The shell ended with code ${status.code() ?? 1}. Press Enter to close this pane.]"), now, mut ignored)
+        return
+    }
+    let _ = app.model.ws.close_pane(id)
+    app.drop_pane(id)
+}
+
+fn App.send(mut app: App, id: PaneId, bytes: [u8]) needs { std.os.Libc, pty.PtySys } {
+    let .Some(i) = app.running_index(id) else { return }
+    try { let _ = app.running[i].session.send(bytes)? } catch { std.sys.IoError { .. } => {} }
+}
+
+/// Does what a pane asked for. Only a person's own key or click may read the clipboard: output
+/// from a program must never be able to.
+fn App.perform(mut app: App, id: PaneId, move actions: Vec<ui.terminal.PaneAction>, by_user: bool) needs { std.sys.Fs, std.sys.Process, std.sys.Clock, std.os.Libc, pty.PtySys, ui.WindowHost } {
+    for action in move actions {
+        let .Some(p) = app.model.pane(id) else { return }
+        match move action {
+            .SendBytes(bytes) => app.send(id, bytes.view_of())
+            .ResizePty { size, pixels } => {
+                if app.running_index(id) is .Some(i) {
+                    try { app.running[i].session.resize(size, pixels)? } catch { std.sys.IoError { .. } => {} }
+                }
+            }
+            .CopyText(text) => { let _ = app.sh.clipboard_write(text) }
+            .RequestPaste => {
+                if by_user && app.sh.clipboard_read() is .Some(text) && !text.is_empty() {
+                    let more: Vec<ui.terminal.PaneAction> = []
+                    app.model.panes[p].state.handle_input(.Paste(text), std.sys.Clock.now(), mut more)
+                    app.perform(id, move more, false)
+                }
+            }
+            .OpenLink(target) => { if by_user && target is .Url(url) { open_url(url) } }
+            .TitleChanged(title) => {
+                app.model.panes[p].title = title
+                app.dirty = true
+            }
+            .CwdChanged(raw) => {
+                if reported_folder(raw, app.host, std.os.target() is .Windows) is .Some(dir) {
+                    app.model.panes[p].cwd = dir
+                    app.dirty = true
+                }
+            }
+            .Bell | .OscExt(_) | .TmuxControl(_) => {}
+        }
+    }
+}
+
+/// Opens a web address with the system's own opener. The address is always a separate argument,
+/// never part of a command line a shell would read.
+fn open_url(url: str) needs { std.sys.Process } {
+    if !ui.terminal.is_safe_uri_scheme(url) || !(url.starts_with("https://") || url.starts_with("http://")) { return }
+    let os = std.os.target_os()
+    let cmd = std.sys.command(if os == 1 { "open" } else if std.os.target() is .Windows { "rundll32.exe" } else { "sh" })
+    if std.os.target() is .Windows {
+        std.sys.arg(mut cmd, "url.dll,FileProtocolHandler")
+    } else if os != 1 {
+        for a in ["-c", "xdg-open \"$$1\" >/dev/null 2>&1 &", "sh"] { std.sys.arg(mut cmd, a) }
+    }
+    std.sys.arg(mut cmd, url)
+    try { let _ = std.sys.Process.run_status(cmd)? } catch { std.sys.IoError { .. } => {} }
+}
+
+// Commands.
+
+fn on_command(mut m: Model, move c: Command, move cmds: ui.Cmds<Command>) -> ui.Cmds<Command> {
+    m.commands.push(c)
+    move cmds
+}
+
+fn App.run_queued(mut app: App) needs { std.sys.Fs, std.sys.Process, std.sys.Clock, std.os.Libc, pty.PtySys, ui.WindowHost } {
+    let queued = std.mem.replace(mut app.model.commands, Vec.new<Command>())
+    for c in queued { app.command(c) }
+}
+
+fn App.command(mut app: App, c: Command) needs { std.sys.Fs, std.sys.Process, std.sys.Clock, std.os.Libc, pty.PtySys, ui.WindowHost } {
+    app.dirty = true
+    app.model.menu = .None
+    let active = app.model.ws.tabs[app.model.ws.active].id
+    let focused = app.model.ws.tabs[app.model.ws.active].focused
+    let cwd = if app.model.pane(focused) is .Some(p) && !app.model.panes[p].cwd.is_empty() { app.model.panes[p].cwd.clone() } else { app.home.clone() }
+    match c {
+        .NewTab => {
+            let (_, pane) = app.model.ws.add_tab(.None)
+            app.start_pane(pane, 0, cwd)
+        }
+        .NewTabWith(shell) => {
+            let (_, pane) = app.model.ws.add_tab(.None)
+            app.start_pane(pane, shell, cwd)
+        }
+        .NewTabIn(group) => {
+            let (_, pane) = app.model.ws.add_tab(.Some(group))
+            app.start_pane(pane, 0, cwd)
+        }
+        .ShellMenu => {
+            let items: Vec<MenuItem> = []
+            for i in 0..app.shells.len() { items.push(MenuItem { label: app.shells[i].name.clone(), command: .NewTabWith(i) }) }
+            app.model.menu = .Some(Menu { x: app.x, y: app.y, items: move items })
+        }
+        .ToggleStrip => {
+            app.model.strip = if app.model.strip == .Vertical { .Horizontal } else { .Vertical }
+            app.model.scroll = 0
+        }
+        .SelectTab(id) => app.model.ws.select(id)
+        .SelectIndex(i) => { if i < app.model.ws.tabs.len() { app.model.ws.select(app.model.ws.tabs[i].id) } }
+        .CycleTab(forward) => app.model.ws.cycle(forward)
+        .CloseTab(id) => { for pane in app.model.ws.close_tab(id) { app.drop_pane(pane) } }
+        .RenameTab(id) => {
+            let name = if app.model.ws.tab_index(id) is .Some(i) { app.model.ws.tabs[i].name.clone() } else { "" }
+            app.model.rename = .Some(Rename { target: .Tab(id), text: name })
+        }
+        .RenameGroup(id) => {
+            let name = if app.model.ws.group_index(id) is .Some(i) { app.model.ws.groups[i].name.clone() } else { "" }
+            app.model.rename = .Some(Rename { target: .Group(id), text: name })
+        }
+        .RenameActive => app.command(.RenameTab(active))
+        .GroupTab(id) => { if app.model.ws.group_tab(id) is .Some(g) { app.command(.RenameGroup(g)) } }
+        .GroupActive => app.command(.GroupTab(active))
+        .MoveToGroup(id, g) => app.model.ws.set_group(id, .Some(g))
+        .LeaveGroup(id) => app.model.ws.set_group(id, .None)
+        .ToggleGroup(g) => app.model.ws.toggle_group(g)
+        .RecolorGroup(g) => { if app.model.ws.group_index(g) is .Some(i) { app.model.ws.groups[i].color = (app.model.ws.groups[i].color + 1) % GROUP_COLORS } }
+        .DissolveGroup(g) => app.model.ws.dissolve(g)
+        .CloseGroup(g) => {
+            let ids: Vec<TabId> = []
+            for i in 0..app.model.ws.tabs.len() { if app.model.ws.tabs[i].group == .Some(g) { ids.push(app.model.ws.tabs[i].id) } }
+            for id in ids { for pane in app.model.ws.close_tab(id) { app.drop_pane(pane) } }
+        }
+        .ClosePane => {
+            let _ = app.model.ws.close_pane(focused)
+            app.drop_pane(focused)
+        }
+        .Split(dir) => { if app.model.ws.split(focused, dir) is .Some(pane) { app.start_pane(pane, 0, cwd) } }
+        .SplitTab(id, dir) => {
+            app.model.ws.select(id)
+            app.command(.Split(dir))
+        }
+        .Focus(side) => { if app.model.layout().neighbour(focused, side) is .Some(pane) { app.focus_pane(pane) } }
+        .Zoom(step) => {
+            app.font_pt = if step == 0 { FONT_PT } else { std.f32.min(32.0, std.f32.max(8.0, app.font_pt + step.to_f32())) }
+            app.apply_metrics()
+        }
+        .CloseMenu => {}
+    }
+}
+
+fn App.focus_pane(mut app: App, pane: PaneId) {
+    if app.model.ws.tab_of_pane(pane) is .Some(t) {
+        app.model.ws.tabs[t].focused = pane
+        app.dirty = true
+    }
+}
+
+fn menu_for(ws: Workspace, slot: Slot) -> Vec<MenuItem> {
+    let items: Vec<MenuItem> = []
+    match slot {
+        .Tab(id) => {
+            items.push(MenuItem { label: "Rename tab", command: .RenameTab(id) })
+            items.push(MenuItem { label: "New group with tab", command: .GroupTab(id) })
+            let mine: Option<GroupId> = if ws.tab_index(id) is .Some(i) { ws.tabs[i].group } else { .None }
+            for i in 0..ws.groups.len() {
+                if mine == .Some(ws.groups[i].id) { continue }
+                let name = if ws.groups[i].name.is_empty() { "group ${i + 1}" } else { ws.groups[i].name.clone() }
+                items.push(MenuItem { label: "Move to $name", command: .MoveToGroup(id, ws.groups[i].id) })
+            }
+            if mine is .Some { items.push(MenuItem { label: "Remove from group", command: .LeaveGroup(id) }) }
+            items.push(MenuItem { label: "Split right", command: .SplitTab(id, .Row) })
+            items.push(MenuItem { label: "Split down", command: .SplitTab(id, .Column) })
+            items.push(MenuItem { label: "Close tab", command: .CloseTab(id) })
+        }
+        .Group(id) => {
+            items.push(MenuItem { label: "New tab in group", command: .NewTabIn(id) })
+            items.push(MenuItem { label: "Rename group", command: .RenameGroup(id) })
+            items.push(MenuItem { label: "Change color", command: .RecolorGroup(id) })
+            items.push(MenuItem { label: "Ungroup", command: .DissolveGroup(id) })
+            items.push(MenuItem { label: "Close group and its tabs", command: .CloseGroup(id) })
+        }
+        .NewTab | .NewGroup | .ToggleStrip => {}
+    }
+    move items
+}
+
+// Input.
+
+fn App.event(mut app: App, ev: ui.engine.HostEvent) needs { std.sys.Fs, std.sys.Process, std.sys.Clock, std.os.Libc, pty.PtySys, ui.WindowHost } {
+    app.busy_at = ev.t_ns
+    let kind = ev.kind
+    if kind == ui.engine.EV_RESIZE {
+        app.model.w = ev.a.to_f32() / 16.0
+        app.model.h = ev.b.to_f32() / 16.0
+        app.dirty = true
+        let scale = app.window_scale()
+        if scale != app.scale {
+            app.scale = scale
+            app.apply_metrics()
+        }
+        app.scene_input(ev)
+    } else if kind == ui.engine.EV_FOCUS || kind == ui.engine.EV_BLUR {
+        app.drag = .None
+        app.model.drop = .None
+        app.scene_input(ev)
+        app.to_focused(ev)
+    } else if kind == ui.engine.EV_MOVE || kind == ui.engine.EV_DOWN || kind == ui.engine.EV_UP {
+        app.x = ev.a.to_f32() / 16.0
+        app.y = ev.b.to_f32() / 16.0
+        if kind == ui.engine.EV_MOVE { app.pointer_move(ev) } else if kind == ui.engine.EV_DOWN { app.pointer_down(ev) } else { app.pointer_up(ev) }
+    } else if kind == ui.engine.EV_SCROLL {
+        app.wheel(ev)
+    } else if kind == ui.engine.EV_KEY {
+        app.key(ev)
+    } else if kind == ui.engine.EV_TEXT || kind == ui.engine.EV_COMMIT || kind == ui.engine.EV_PREEDIT {
+        if app.model.rename is .Some(r) {
+            let text = if kind == ui.engine.EV_TEXT { if ev.b >= 32 && ev.b != 127 { std.text.from_scalar(ev.b.to_u32()) } else { "" } } else if kind == ui.engine.EV_COMMIT { app.staged_text(kind) } else { "" }
+            app.model.rename = .Some(Rename { target: r.target, text: "${r.text}$text" })
+            app.dirty = true
+        } else {
+            app.to_focused(ev)
+        }
+    } else {
+        if kind == ui.engine.EV_A11Y_ACTION { app.scene_input(ev) }
+        app.to_focused(ev)
+    }
+}
+
+fn App.scene_input(mut app: App, ev: ui.engine.HostEvent) needs { std.sys.Fs, std.sys.Process, std.sys.Clock, std.os.Libc, pty.PtySys, ui.WindowHost } {
+    if ev.input(app.x, app.y) is .Some(input) {
+        app.scene.input_with(mut app.model, input, draw, on_command)
+        app.dirty = true
+        app.run_queued()
+    }
+}
+
+fn App.staged_text(app: App, kind: u32) -> str needs { ui.WindowHost } {
+    let room = [0u8; 4096]
+    let n = if kind == ui.engine.EV_PREEDIT { app.sh.ime_preedit(mut room) } else { app.sh.ime_commit(mut room) }
+    let out = std.bytes.Bytes.new()
+    for i in 0..n { out.push_byte(room[i]) }
+    out.into_str_lossy()
+}
+
+/// Hands an event to a pane, with pointer positions made relative to it.
+fn App.to_pane(mut app: App, id: PaneId, ev: ui.engine.HostEvent) needs { std.sys.Fs, std.sys.Process, std.sys.Clock, std.os.Libc, pty.PtySys, ui.WindowHost } {
+    let .Some(p) = app.model.pane(id) else { return }
+    let r = app.model.layout().rect_of(id) ?? app.model.content()
+    let pointer = ev.kind == ui.engine.EV_MOVE || ev.kind == ui.engine.EV_DOWN || ev.kind == ui.engine.EV_UP
+    let local = if pointer { ui.engine.HostEvent { a: ev.a - (r.x * 16.0).to_i32(), b: ev.b - (r.y * 16.0).to_i32(), ..ev } } else { ev }
+    let text = if ev.kind == ui.engine.EV_COMMIT || ev.kind == ui.engine.EV_PREEDIT { app.staged_text(ev.kind) } else { "" }
+    let context = ui.terminal.InputContext { overlay_open: !(app.model.panes[p].state.overlay is .None), has_selection: app.model.panes[p].state.selection is .Some }
+    let (metrics, size) = (app.model.panes[p].state.metrics, app.model.panes[p].state.term.size())
+    let input = ui.terminal.translate_host_event(local, metrics, size, app.x - r.x, app.y - r.y, context, text, mut app.tracker)
+    if input is .Some(i) {
+        let actions: Vec<ui.terminal.PaneAction> = []
+        app.model.panes[p].state.handle_input(i, ev.t_ns, mut actions)
+        app.perform(id, move actions, true)
+    }
+}
+
+fn App.to_focused(mut app: App, ev: ui.engine.HostEvent) needs { std.sys.Fs, std.sys.Process, std.sys.Clock, std.os.Libc, pty.PtySys, ui.WindowHost } {
+    if app.model.ws.focused_pane() is .Some(id) { app.to_pane(id, ev) }
+}
+
+fn App.key(mut app: App, ev: ui.engine.HostEvent) needs { std.sys.Fs, std.sys.Process, std.sys.Clock, std.os.Libc, pty.PtySys, ui.WindowHost } {
+    if app.model.rename is .Some(r) {
+        if ev.a == ui.engine.HOST_KEY_ENTER { app.finish_rename() }
+        else if ev.a == ui.engine.HOST_KEY_ESCAPE { app.model.rename = .None }
+        else if ev.a == ui.engine.HOST_KEY_BACKSPACE || ev.a == 8 { app.model.rename = .Some(Rename { target: r.target, text: without_last(r.text) }) }
+        else if ev.a == ui.engine.HOST_KEY_SPACE { app.model.rename = .Some(Rename { target: r.target, text: "${r.text} " }) }
+        app.dirty = true
+        return
+    }
+    if app.model.menu is .Some && ev.a == ui.engine.HOST_KEY_ESCAPE {
+        app.command(.CloseMenu)
+        return
+    }
+    let mods = ui.terminal.mods_from_host_for(ev.mods, ui.terminal.HostPlatform.current())
+    if shortcut(ev.a, mods, app.mac) is .Some(c) {
+        // Alt+arrows only mean "move between panes" when there is somewhere to go.
+        let alone = app.model.layout().panes.len() < 2
+        if !(alone && c is .Focus(_)) {
+            let held = (ev.mods & ui.engine.MOD_REPEAT) != 0
+            if !held || c is (.CycleTab(_) | .Focus(_) | .Zoom(_)) { app.command(c) }
+            return
+        }
+    }
+    let .Some(id) = app.model.ws.focused_pane() else { return }
+    if app.model.pane(id) is .Some(p) && app.model.panes[p].ended && ev.a == ui.engine.HOST_KEY_ENTER {
+        app.command(.ClosePane)
+        return
+    }
+    app.to_pane(id, ev)
+}
+
+/// Drops the last character, however many bytes it takes.
+fn without_last(text: str) -> str {
+    let end = text.len()
+    while end > 0 {
+        end -= 1
+        if text.byte(end) & 0xC0 != 0x80 { break }
+    }
+    text[0..end].clone()
+}
+
+fn App.finish_rename(mut app: App) {
+    let .Some(r) = std.mem.replace(mut app.model.rename, .None) else { return }
+    app.dirty = true
+    match r.target {
+        .Tab(id) => { if app.model.ws.tab_index(id) is .Some(i) { app.model.ws.tabs[i].name = r.text.trim() } }
+        .Group(id) => { if app.model.ws.group_index(id) is .Some(i) { app.model.ws.groups[i].name = r.text.trim() } }
+    }
+}
+
+fn App.pointer_down(mut app: App, ev: ui.engine.HostEvent) needs { std.sys.Fs, std.sys.Process, std.sys.Clock, std.os.Libc, pty.PtySys, ui.WindowHost } {
+    app.finish_rename()
+    let button = ui.engine.button_from_mods(ev.mods)
+    if app.model.menu is .Some {
+        if button == .Left { app.scene_input(ev) } else { app.command(.CloseMenu) }
+        return
+    }
+    let l = app.model.layout()
+    if button == .Left {
+        if app.model.strip == .Vertical && std.f32.abs(app.x - app.model.side_w) < DIVIDER_GRAB {
+            app.drag = .Side
+            return
+        }
+        if l.divider_at(app.x, app.y) is .Some(d) {
+            app.drag = .Divider(d)
+            return
+        }
+    }
+    if l.pane_at(app.x, app.y) is .Some(at) {
+        app.focus_pane(at.pane)
+        app.drag = .Pane(at.pane)
+        app.to_pane(at.pane, ev)
+        return
+    }
+    let slot = slot_at(app.model.slots(), app.x, app.y)
+    if button == .Left {
+        if slot is .Some(s) && s.slot is (.Tab(_) | .Group(_)) { app.drag = .Entry { slot: s.slot, x: app.x, y: app.y, moved: false } }
+        app.scene_input(ev)
+    } else if slot is .Some(s) {
+        if button == .Middle {
+            if s.slot is .Tab(id) { app.command(.CloseTab(id)) }
+        } else if s.slot is .NewTab {
+            app.command(.ShellMenu)
+        } else {
+            let items = menu_for(app.model.ws, s.slot)
+            if items.len() > 0 {
+                app.model.menu = .Some(Menu { x: app.x, y: app.y, items: move items })
+                app.dirty = true
+            }
+        }
+    }
+}
+
+fn App.pointer_move(mut app: App, ev: ui.engine.HostEvent) needs { std.sys.Fs, std.sys.Process, std.sys.Clock, std.os.Libc, pty.PtySys, ui.WindowHost } {
+    match app.drag {
+        .Side => {
+            app.model.side_w = std.f32.min(SIDE_MAX_W, std.f32.max(SIDE_MIN_W, app.x))
+            app.dirty = true
+        }
+        .Divider(d) => {
+            app.model.ws.tabs[app.model.ws.active].drag_divider(d, app.x, app.y)
+            app.dirty = true
+        }
+        .Entry { slot, x, y, moved } => {
+            if moved || std.f32.abs(app.x - x) + std.f32.abs(app.y - y) > 6.0 {
+                app.drag = .Entry { slot, x, y, moved: true }
+                app.model.drop = drop_at(app.model.ws, app.model.slots(), app.model.strip, app.x, app.y)
+                app.dirty = true
+            }
+        }
+        .Pane(id) => app.to_pane(id, ev)
+        .None => {
+            let l = app.model.layout()
+            let edge = app.model.strip == .Vertical && std.f32.abs(app.x - app.model.side_w) < DIVIDER_GRAB
+            let bar = l.divider_at(app.x, app.y)
+            let cursor: ui.PointerCursor = if app.model.menu is .Some { .Default } else if edge { .ResizeEW } else if bar is .Some(d) { if d.dir == .Row { .ResizeEW } else { .ResizeNS } } else { .Default }
+            let _ = app.sh.set_cursor(cursor)
+            app.scene_input(ev)
+            if app.model.menu is .None && l.pane_at(app.x, app.y) is .Some(at) { app.to_pane(at.pane, ev) }
+        }
+    }
+}
+
+fn App.pointer_up(mut app: App, ev: ui.engine.HostEvent) needs { std.sys.Fs, std.sys.Process, std.sys.Clock, std.os.Libc, pty.PtySys, ui.WindowHost } {
+    let drag = app.drag
+    app.drag = .None
+    match drag {
+        .Pane(id) => app.to_pane(id, ev)
+        .Side | .Divider(_) => {}
+        .Entry { slot, moved, .. } => {
+            let drop = app.model.drop
+            app.model.drop = .None
+            if !moved {
+                app.scene_input(ev)
+                return
+            }
+            // The press was a drag: cancel it so the release does not also count as a click.
+            app.scene.input_with(mut app.model, ui.Input.Cancel, draw, on_command)
+            app.dirty = true
+            if drop is .Some(d) {
+                match slot {
+                    .Tab(id) => app.model.ws.move_tab(id, d.before, d.group)
+                    .Group(g) => app.model.ws.move_group(g, d.before)
+                    .NewTab | .NewGroup | .ToggleStrip => {}
+                }
+            }
+        }
+        .None => app.scene_input(ev)
+    }
+}
+
+fn App.wheel(mut app: App, ev: ui.engine.HostEvent) needs { std.sys.Fs, std.sys.Process, std.sys.Clock, std.os.Libc, pty.PtySys, ui.WindowHost } {
+    if app.model.menu is .Some { return }
+    if app.model.layout().pane_at(app.x, app.y) is .Some(at) {
+        app.to_pane(at.pane, ev)
+        return
+    }
+    let last = strip_entries(app.model.ws).len()
+    let shown: u64 = app.model.slots().len() - 3
+    if ev.b < 0 && app.model.scroll + shown < last { app.model.scroll += 1 }
+    if ev.b > 0 && app.model.scroll > 0 { app.model.scroll -= 1 }
+    app.dirty = true
+}
+
+// Frames and waiting.
+
+/// Gives every visible pane its size and the keyboard focus it should show.
+fn App.fit_panes(mut app: App, now: u64) needs { std.sys.Fs, std.sys.Process, std.sys.Clock, std.os.Libc, pty.PtySys, ui.WindowHost } {
+    let l = app.model.layout()
+    let focused = app.model.ws.focused_pane()
+    for i in 0..l.panes.len() {
+        let id = l.panes[i].pane
+        let .Some(p) = app.model.pane(id) else { continue }
+        let actions: Vec<ui.terminal.PaneAction> = []
+        let want = app.model.panes[p].state.metrics.grid_for(l.panes[i].rect.w, l.panes[i].rect.h)
+        if want != app.model.panes[p].state.term.size() {
+            app.model.panes[p].state.handle_input(.Resize { width_pt: l.panes[i].rect.w, height_pt: l.panes[i].rect.h }, now, mut actions)
+        }
+        let on = focused == .Some(id)
+        if app.model.panes[p].state.focused != on { app.model.panes[p].state.handle_input(.Focus(on), now, mut actions) }
+        app.perform(id, move actions, false)
+    }
+}
+
+fn App.frame(mut app: App, now: u64) needs { std.sys.Fs, std.sys.Process, std.sys.Clock, std.os.Libc, pty.PtySys, ui.WindowHost } {
+    if app.model.ws.tabs.len() == 0 { return }
+    if app.dirty {
+        let most = strip_entries(app.model.ws).len()
+        if app.model.scroll >= most { app.model.scroll = if most > 0 { most - 1 } else { 0 } }
+        let now_shown = (app.model.ws.tabs[app.model.ws.active].id, app.model.strip)
+        if app.shown != .Some(now_shown) {
+            app.model.scroll = scroll_to_active(app.model.ws, app.model.strip, app.model.side_w, app.model.w, app.model.h, app.model.scroll)
+            app.shown = .Some(now_shown)
+        }
+        app.fit_panes(now)
+        let title = "${app.model.tab_label(app.model.ws.tabs[app.model.ws.active])} - Trama"
+        if title != app.title {
+            let _ = app.sh.set_title(title)
+            app.title = title
+        }
+    }
+    let l = app.model.layout()
+    let changed = app.dirty
+    for i in 0..l.panes.len() {
+        let .Some(p) = app.model.pane(l.panes[i].pane) else { continue }
+        if app.model.panes[p].state.has_pending_snapshot() { app.model.panes[p].state.flush_snapshot() }
+        if app.model.panes[p].state.has_pending_media_sync() { app.model.panes[p].state.sync_gpu_media(mut app.sh) }
+        if app.model.panes[p].state.dirty { changed = true }
+    }
+    if !changed && !app.sh.has_pending_submit() && !app.scene.wants_frame() { return }
+    if !app.dirty && app.presented > 0 && now - app.presented < 8 * MS { return }
+    app.dirty = false
+    for i in 0..l.panes.len() { if app.model.pane(l.panes[i].pane) is .Some(p) { app.model.panes[p].state.dirty = false } }
+    app.scene.invalidate()
+    let kind = app.scene.step_host_with(app.model, mut app.sh, draw)
+    let _ = app.sh.present(mut app.scene, kind, app.scene.wants_frame())
+    app.presented = now
+    for i in 0..l.panes.len() { if app.model.pane(l.panes[i].pane) is .Some(p) { app.model.panes[p].state.mark_presented() } }
+    if app.sh.has_cap(ui.CAP_A11Y) { let _ = app.sh.flush_a11y() }
+    app.place_ime(l)
+}
+
+/// Tells the system where typed accents and candidate lists should appear.
+fn App.place_ime(mut app: App, l: TabLayout) needs { ui.WindowHost } {
+    if !app.sh.has_cap(ui.CAP_IME) { return }
+    if app.model.ws.focused_pane() is .Some(id) && app.model.pane(id) is .Some(p) && l.rect_of(id) is .Some(r) {
+        if app.model.panes[p].state.snap.cursor is .Visible { row, col, .. } {
+            let m = app.model.panes[p].state.metrics
+            let _ = app.sh.set_ime_cursor(ui.ImeCursor.at(ui.Rect.new(r.x + m.pad_x + col.to_f32() * m.cell_w, r.y + m.pad_y + row.to_f32() * m.cell_h, m.cell_w, m.cell_h), 0, 0))
+            return
+        }
+    }
+    let _ = app.sh.set_ime_cursor(ui.ImeCursor.inactive())
+}
+
+/// How long the window may sleep. Shells are polled, so this is short while anything happens and
+/// longer once the terminal has been quiet for a while.
+fn App.wait_ms(app: App, now: u64) -> u64 needs { ui.WindowHost } {
+    if app.dirty { return 0 }
+    let quiet = now - app.busy_at
+    let wait: u64 = if quiet < 300 * MS { 4 } else if quiet < 3000 * MS { 15 } else { 30 }
+    if app.scene.wants_frame() || app.sh.has_pending_submit() { wait = 8 }
+    for i in 0..app.model.panes.len() {
+        if app.model.panes[i].state.next_tick_deadline_ns(now) is .Some(due) {
+            let left = if due > now { (due - now) / MS + 1 } else { 0 }
+            if left < wait { wait = left }
+        }
+    }
+    wait
+}

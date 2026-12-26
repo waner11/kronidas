@@ -1,0 +1,111 @@
+/// Which shells this computer has, and how to start each one inside a pane.
+namespace trama
+
+pub struct Shell {
+    pub name: str
+    pub program: str
+    pub args: Vec<str>
+    /// PowerShell can load the hook that reports its folder and marks each command.
+    pub power_shell: bool
+}
+
+priv const HOOK_ENV: str = "TRAMA_SHELL_HOOK"
+/// Runs the hook from the environment: no file on disk, and no execution policy to loosen.
+priv const HOOK_COMMAND: str = ". ([scriptblock]::Create($$env:TRAMA_SHELL_HOOK)); Remove-Item Env:TRAMA_SHELL_HOOK"
+
+fn power_shell(name: str, program: str) -> Shell {
+    Shell { name: name.clone(), program: program.clone(), args: ["-NoLogo", "-NoExit", "-Command", HOOK_COMMAND], power_shell: true }
+}
+
+/// Installed shells, the preferred one first. `TRAMA_SHELL` names a program to put ahead of all.
+pub fn find_shells() -> Vec<Shell> needs { std.sys.Env, std.sys.Fs } {
+    let out: Vec<Shell> = []
+    if std.sys.Env.var("TRAMA_SHELL") is .Some(own) && !own.is_empty() { out.push(shell_for(own)) }
+    if std.os.target() is .Windows {
+        if on_path("pwsh.exe") { out.push(power_shell("PowerShell 7", "pwsh.exe")) }
+        out.push(power_shell("Windows PowerShell", "powershell.exe"))
+        out.push(Shell { name: "Command Prompt", program: "cmd.exe", args: [], power_shell: false })
+        let git = "${std.sys.Env.var("ProgramFiles") ?? "C:\\Program Files"}\\Git\\bin\\bash.exe"
+        if file_exists(git) { out.push(Shell { name: "Git Bash", program: git, args: ["-i", "-l"], power_shell: false }) }
+        if on_path("wsl.exe") { out.push(Shell { name: "WSL", program: "wsl.exe", args: [], power_shell: false }) }
+    } else {
+        let login = std.sys.Env.var("SHELL") ?? ""
+        if !login.is_empty() { out.push(shell_for(login)) }
+        for path in ["/bin/zsh", "/bin/bash", "/usr/bin/fish", "/opt/homebrew/bin/fish", "/bin/sh"] {
+            if path != login && file_exists(path) { out.push(shell_for(path)) }
+        }
+    }
+    move out
+}
+
+/// The entry for a program the user named, with the arguments that make it interactive.
+pub fn shell_for(program: str) -> Shell {
+    let base = file_name(program)
+    let lower = std.text.ascii_lower_str(base)
+    if lower == "pwsh" || lower == "pwsh.exe" || lower == "powershell.exe" { return power_shell(base, program) }
+    let args: Vec<str> = if lower == "cmd.exe" || lower == "wsl.exe" { [] } else if std.os.target_os() == 1 { ["-l", "-i"] } else { ["-i"] }
+    Shell { name: base, program: program.clone(), args: move args, power_shell: false }
+}
+
+/// `folder` in full when it exists, and `home` when it is gone or was never there.
+pub fn start_folder(folder: str, home: str) -> str needs { std.sys.Fs } {
+    if folder.is_empty() || !file_exists(folder) { return home.clone() }
+    let full = try { std.sys.Fs.resolve(folder)? } catch { std.sys.IoError { .. } => folder.clone() }
+    if full.starts_with("\\\\?\\") { full[4..full.len()].clone() } else { full }
+}
+
+pub fn Shell.start(shell: Shell, cwd: str, size: vt.GridSize) -> ui.terminal.LocalSession needs { pty.PtySys, std.os.Libc } fails { std.sys.IoError } {
+    let env: Vec<(str, str)> = [("TERM_PROGRAM", "Trama"), ("TERM_PROGRAM_VERSION", VERSION)]
+    if shell.power_shell { env.push((HOOK_ENV, ui.terminal.shell_integration_script(.PowerShell))) }
+    ui.terminal.LocalSession.spawn_with_env(shell.program, shell.args, cwd, size, env)?
+}
+
+/// The last part of a path written for any system.
+pub fn file_name(path: str) -> str {
+    let end = path.len()
+    while end > 1 && (path.byte(end - 1) == '/' || path.byte(end - 1) == '\\') { end -= 1 }
+    let i = end
+    while i > 0 && path.byte(i - 1) != '/' && path.byte(i - 1) != '\\' { i -= 1 }
+    if i >= end { path.clone() } else { path[i..end].clone() }
+}
+
+fn file_exists(path: str) -> bool needs { std.sys.Fs } {
+    try { std.sys.Fs.exists(path)? } catch { std.sys.IoError { .. } => false }
+}
+
+fn on_path(program: str) -> bool needs { std.sys.Env, std.sys.Fs } {
+    for dir in (std.sys.Env.var("PATH") ?? "").split(";") {
+        if !dir.is_empty() && file_exists("${dir}\\${program}") { return true }
+    }
+    false
+}
+
+/// The folder in a shell's report: a plain path (OSC 9;9) or a `file://` URL (OSC 7). A URL from
+/// another machine, such as one sent over SSH, is refused because the folder is not here.
+pub fn reported_folder(raw: str, host: str, windows: bool) -> Option<str> {
+    for i in 0..raw.len() { if raw.byte(i) < 32 || raw.byte(i) == 127 { return .None } }
+    if !raw.starts_with("file://") { return if raw.is_empty() { .None } else { .Some(raw.clone()) } }
+    let rest = raw[7..raw.len()].clone()
+    let slash = rest.find("/") catch { NotFound { .. } => { return .None } }
+    let from = rest[0..slash].clone()
+    if !from.is_empty() && from != "localhost" && !std.text.eq_ignore_ascii_case(from, host) { return .None }
+    let out = std.bytes.Bytes.new()
+    let i = slash
+    while i < rest.len() {
+        if rest.byte(i) == '%' && i + 2 < rest.len() {
+            let (hi, lo) = (hex(rest.byte(i + 1)), hex(rest.byte(i + 2)))
+            if hi > 15 || lo > 15 { return .None }
+            out.push_byte(hi * 16 + lo)
+            i += 3
+        } else {
+            out.push_byte(rest.byte(i))
+            i += 1
+        }
+    }
+    let path = out.to_str() catch { std.Malformed { .. } => { return .None } }
+    if windows && path.len() > 2 && path.byte(2) == ':' { .Some(path[1..path.len()].clone()) } else { .Some(path) }
+}
+
+fn hex(b: u8) -> u8 {
+    if b >= '0' && b <= '9' { b - '0' } else if b >= 'a' && b <= 'f' { b - 'a' + 10 } else if b >= 'A' && b <= 'F' { b - 'A' + 10 } else { 255 }
+}

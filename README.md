@@ -1,0 +1,70 @@
+# Trama
+
+A light terminal with vertical and horizontal tabs, tab groups and split panes, written in
+[Blood](https://blood-lang.org/).
+
+*Trama* is Spanish for the weft: the threads that cross the warp to make cloth.
+
+![Trama with grouped vertical tabs and split panes](docs/trama.png)
+
+> **Status: 0.1, early.** It runs on Windows x64. The Blood code compiles for Linux and macOS, but
+> nobody has linked or run it there yet.
+
+## What it does
+
+- Tabs in a sidebar or along the top; switch at any time.
+- Named, colored groups that fold. Drag tabs and whole groups to rearrange them.
+- Split panes in both directions, with dividers you can drag.
+- Several shells: PowerShell 7, Windows PowerShell, Command Prompt, Git Bash and WSL on Windows;
+  your login shell and any of zsh, bash, fish and sh elsewhere.
+- New tabs and panes open in the folder you are in, for shells that report it (PowerShell does).
+- 10,000 lines of history per pane, plus search, links, copy and paste
+  from Blood's terminal packages.
+
+There are no settings yet, tabs are not restored after closing, and there are no command blocks.
+
+## Use
+
+| Action | Windows and Linux | macOS |
+|---|---|---|
+| New tab / close pane | Ctrl+Shift+T / Ctrl+Shift+W | Cmd+T / Cmd+W |
+| Split right / down | Ctrl+Shift+D / Ctrl+Shift+E | Cmd+D / Cmd+Shift+D |
+| Move between panes | Alt+arrows | Cmd+Option+arrows |
+| Next / previous tab | Ctrl+Tab / Ctrl+Shift+Tab | the same |
+| Go to tab 1 to 9 | Ctrl+1 to Ctrl+9 | Cmd+1 to Cmd+9 |
+| Put the tab in a new group | Ctrl+Shift+G | Cmd+G |
+| Rename the tab | Ctrl+Shift+R | Cmd+R |
+| Sidebar or top bar | Ctrl+Shift+B | Cmd+B |
+| Copy / paste / find | Ctrl+Shift+C / V / F | Cmd+C / V / F |
+| Text size | Ctrl and + - 0 | Cmd and + - 0 |
+
+Right-click a tab or a group for everything else, and right-click **+** to pick a shell.
+
+`trama FOLDER` starts in a folder. `TRAMA_SHELL` names the shell to start first.
+
+## Build
+
+You need [Blood 0.0.24](https://blood-lang.org/) and Clang 19 or later. On Windows, also the Visual
+Studio C++ build tools.
+
+```sh
+blood test
+blood build --release trama.main -o trama      # trama.exe on Windows
+```
+
+Blood is pre-alpha and changes without notice, so `package.blood` pins the exact version.
+
+## How it is put together
+
+| File | Job |
+|---|---|
+| `src/workspace.blood` | Tabs, groups and split panes as plain data |
+| `src/layout.blood` | Every rectangle: panes, dividers, the tab strip and drop targets |
+| `src/command.blood` | What a person can ask for, and its shortcuts |
+| `src/shell.blood` | Finding and starting shells |
+| `src/view.blood` | Drawing |
+| `src/main.blood` | The window, its input, and the loop that feeds the panes |
+
+## License
+
+MIT. See [LICENSE](LICENSE) and [THIRD_PARTY.md](THIRD_PARTY.md).

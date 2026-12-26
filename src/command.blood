@@ -1,0 +1,67 @@
+/// Everything the user can ask for, whichever way they ask: a click, a menu or a shortcut.
+namespace trama
+
+@derive(Copy, Eq, Show)
+pub enum Command {
+    NewTab
+    NewTabWith(u64)
+    NewTabIn(GroupId)
+    ShellMenu
+    ToggleStrip
+    SelectTab(TabId)
+    SelectIndex(u64)
+    CycleTab(bool)
+    CloseTab(TabId)
+    RenameTab(TabId)
+    GroupTab(TabId)
+    MoveToGroup(TabId, GroupId)
+    LeaveGroup(TabId)
+    ToggleGroup(GroupId)
+    RenameGroup(GroupId)
+    RecolorGroup(GroupId)
+    DissolveGroup(GroupId)
+    CloseGroup(GroupId)
+    GroupActive
+    RenameActive
+    ClosePane
+    Split(SplitDir)
+    SplitTab(TabId, SplitDir)
+    Focus(Side)
+    Zoom(i32)
+    CloseMenu
+}
+
+/// The shortcut for a key press, if there is one. `key` is lowercase and unshifted where the
+/// system reports it that way. Outside macOS the shell owns Ctrl+letter, so Trama takes
+/// Ctrl+Shift+letter; on macOS it takes Cmd.
+pub fn shortcut(key: i32, mods: vt.KeyMods, mac: bool) -> Option<Command> {
+    let code = if key >= key_of('A') && key <= key_of('Z') { key + 32 } else if mods.ctrl && key >= 1 && key <= 26 && key != 9 && key != 13 { key + 96 } else { key }
+    if mods.ctrl && !mods.alt && !mods.super_key && code == ui.engine.HOST_KEY_TAB { return .Some(.CycleTab(!mods.shift)) }
+    let plain = if mac { mods.super_key && !mods.ctrl && !mods.alt } else { mods.ctrl && !mods.alt && !mods.super_key }
+    let main = plain && (mac || mods.shift)
+    let arrows = if mac { mods.super_key && mods.alt } else { mods.alt && !mods.ctrl && !mods.shift && !mods.super_key }
+    if arrows {
+        if code == ui.engine.HOST_KEY_LEFT { return .Some(.Focus(.Left)) }
+        if code == ui.engine.HOST_KEY_RIGHT { return .Some(.Focus(.Right)) }
+        if code == ui.engine.HOST_KEY_UP { return .Some(.Focus(.Up)) }
+        if code == ui.engine.HOST_KEY_DOWN { return .Some(.Focus(.Down)) }
+    }
+    if plain && !mods.shift {
+        if code >= key_of('1') && code <= key_of('9') { return .Some(.SelectIndex((code - key_of('1')).to_u64())) }
+        if code == key_of('0') { return .Some(.Zoom(0)) }
+        if code == key_of('-') { return .Some(.Zoom(-1)) }
+    }
+    if plain && (code == key_of('=') || code == key_of('+')) { return .Some(.Zoom(1)) }
+    if !main { return .None }
+    if code == key_of('t') { return .Some(.NewTab) }
+    if code == key_of('w') { return .Some(.ClosePane) }
+    if code == key_of('d') { return .Some(.Split(if mac && mods.shift { .Column } else { .Row })) }
+    if code == key_of('e') && !mac { return .Some(.Split(.Column)) }
+    if code == key_of('g') { return .Some(.GroupActive) }
+    if code == key_of('b') { return .Some(.ToggleStrip) }
+    if code == key_of('r') { return .Some(.RenameActive) }
+    .None
+}
+
+/// A typed character as the key code the window reports.
+pub fn key_of(c: u8) -> i32 { c.to_i32() }

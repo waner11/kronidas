@@ -1,0 +1,200 @@
+namespace trama
+
+fn order(ws: Workspace) -> Vec<u64> {
+    let out: Vec<u64> = []
+    for i in 0..ws.tabs.len() { out.push(ws.tabs[i].id.raw) }
+    move out
+}
+
+fn four_tabs() -> (Workspace, Vec<TabId>) {
+    let ws = Workspace.new()
+    let ids: Vec<TabId> = [ws.tabs[0].id]
+    for _i in 0..3u64 { ids.push(ws.add_tab(.None).0) }
+    (move ws, move ids)
+}
+
+test "a new workspace has one selected tab with one focused pane" {
+    let ws = Workspace.new()
+    assert ws.tabs.len() == 1 && ws.active == 0
+    assert ws.focused_pane() == .Some(ws.tabs[0].focused)
+}
+
+test "a new tab opens after the active one and is selected" {
+    let (ws, ids) = four_tabs()
+    ws.select(ids[0])
+    let (made, _) = ws.add_tab(.None)
+    assert ws.tabs[1].id == made && ws.active == 1
+}
+
+test "a new tab beside a group opens after the whole group" {
+    let (ws, ids) = four_tabs()
+    let .Some(g) = ws.group_tab(ids[0]) else { fail NotFound {} }
+    ws.set_group(ids[1], .Some(g))
+    ws.select(ids[0])
+    let (made, _) = ws.add_tab(.None)
+    assert ws.tabs[2].id == made && ws.tabs[2].group is .None
+}
+
+test "grouping distant tabs puts them together and keeps the selection" {
+    let (ws, ids) = four_tabs()
+    let .Some(g) = ws.group_tab(ids[0]) else { fail NotFound {} }
+    ws.select(ids[3])
+    ws.set_group(ids[3], .Some(g))
+    assert order(ws) == [ids[0].raw, ids[3].raw, ids[1].raw, ids[2].raw]
+    assert ws.tabs[ws.active].id == ids[3]
+}
+
+test "taking a tab out of a group leaves it right after the group" {
+    let (ws, ids) = four_tabs()
+    let .Some(g) = ws.group_tab(ids[0]) else { fail NotFound {} }
+    ws.set_group(ids[1], .Some(g))
+    ws.set_group(ids[0], .None)
+    assert order(ws) == [ids[1].raw, ids[0].raw, ids[2].raw, ids[3].raw]
+    assert ws.group_size(g) == 1
+}
+
+test "a tab dropped inside a group without joining it cannot split the group" {
+    let (ws, ids) = four_tabs()
+    let .Some(g) = ws.group_tab(ids[0]) else { fail NotFound {} }
+    ws.set_group(ids[1], .Some(g))
+    ws.move_tab(ids[3], .Some(ids[1]), .None)
+    assert order(ws) == [ids[0].raw, ids[1].raw, ids[3].raw, ids[2].raw]
+}
+
+test "a group disappears with its last tab and dissolving keeps the tabs" {
+    let (ws, ids) = four_tabs()
+    let _ = ws.group_tab(ids[1])
+    let _ = ws.close_tab(ids[1])
+    assert ws.groups.len() == 0 && ws.tabs.len() == 3
+    let .Some(g) = ws.group_tab(ids[2]) else { fail NotFound {} }
+    ws.dissolve(g)
+    assert ws.groups.len() == 0 && ws.tabs.len() == 3
+}
+
+test "a group moves as one block" {
+    let (ws, ids) = four_tabs()
+    let .Some(g) = ws.group_tab(ids[0]) else { fail NotFound {} }
+    ws.set_group(ids[1], .Some(g))
+    ws.move_group(g, .None)
+    assert order(ws) == [ids[2].raw, ids[3].raw, ids[0].raw, ids[1].raw]
+}
+
+test "closing the selected tab selects a neighbour, and the last one leaves none" {
+    let (ws, ids) = four_tabs()
+    ws.select(ids[3])
+    let _ = ws.close_tab(ids[3])
+    assert ws.tabs[ws.active].id == ids[2]
+    ws.select(ids[1])
+    let _ = ws.close_tab(ids[0])
+    assert ws.tabs[ws.active].id == ids[1]
+    let _ = ws.close_tab(ids[1])
+    let _ = ws.close_tab(ids[2])
+    assert ws.focused_pane() is .None
+}
+
+test "selecting a tab opens its folded group and cycling wraps" {
+    let (ws, ids) = four_tabs()
+    let .Some(g) = ws.group_tab(ids[0]) else { fail NotFound {} }
+    ws.toggle_group(g)
+    ws.select(ids[3])
+    assert ws.groups[0].collapsed
+    ws.cycle(true)
+    assert ws.tabs[ws.active].id == ids[0] && !ws.groups[0].collapsed
+    ws.cycle(false)
+    assert ws.tabs[ws.active].id == ids[3]
+}
+
+test "splits nest, and closing panes gives the room back" {
+    let ws = Workspace.new()
+    let a = ws.tabs[0].focused
+    let .Some(b) = ws.split(a, .Row) else { fail NotFound {} }
+    let .Some(c) = ws.split(b, .Column) else { fail NotFound {} }
+    let area = Rect { x: 0.0, y: 0.0, w: 201.0, h: 101.0 }
+    let l = ws.tabs[0].layout(area)
+    assert l.rect_of(a) == .Some(Rect { x: 0.0, y: 0.0, w: 100.0, h: 101.0 })
+    assert l.rect_of(b) == .Some(Rect { x: 101.0, y: 0.0, w: 100.0, h: 50.0 })
+    assert l.rect_of(c) == .Some(Rect { x: 101.0, y: 51.0, w: 100.0, h: 50.0 })
+    assert l.neighbour(a, .Right) == .Some(b)
+    assert l.neighbour(c, .Up) == .Some(b) && l.neighbour(c, .Left) == .Some(a)
+    assert l.neighbour(a, .Left) is .None
+    assert ws.close_pane(b)
+    assert ws.tabs[0].nodes.len() == 3
+    assert ws.tabs[0].layout(area).rect_of(c) == .Some(Rect { x: 101.0, y: 0.0, w: 100.0, h: 101.0 })
+    assert ws.close_pane(a) && ws.close_pane(c)
+    assert ws.tabs.len() == 0
+}
+
+test "closing the focused pane moves the focus to one still open" {
+    let ws = Workspace.new()
+    let a = ws.tabs[0].focused
+    let .Some(b) = ws.split(a, .Row) else { fail NotFound {} }
+    assert ws.close_pane(b)
+    assert ws.focused_pane() == .Some(a)
+}
+
+test "a divider follows the pointer and never closes a pane" {
+    let ws = Workspace.new()
+    let _ = ws.split(ws.tabs[0].focused, .Row)
+    let area = Rect { x: 50.0, y: 0.0, w: 101.0, h: 40.0 }
+    let .Some(d) = ws.tabs[0].layout(area).divider_at(102.0, 10.0) else { fail NotFound {} }
+    ws.tabs[0].drag_divider(d, 0.0, 10.0)
+    assert ws.tabs[0].layout(area).panes[0].rect.w == 10.0
+}
+
+test "the strip lists headers and hides folded tabs in both orientations" {
+    let (ws, ids) = four_tabs()
+    let .Some(g) = ws.group_tab(ids[1]) else { fail NotFound {} }
+    ws.set_group(ids[2], .Some(g))
+    assert strip_entries(ws) == [.Tab(ids[0]), .Group(g), .Tab(ids[1]), .Tab(ids[2]), .Tab(ids[3])]
+    ws.toggle_group(g)
+    assert strip_entries(ws) == [.Tab(ids[0]), .Group(g), .Tab(ids[3])]
+    assert strip_slots(ws, .Vertical, 230.0, 1000.0, 700.0, 0).len() == 6
+    assert strip_slots(ws, .Horizontal, 230.0, 1000.0, 700.0, 0).len() == 6
+}
+
+test "strip pieces never overlap or leave the strip, even when crowded" {
+    let ws = Workspace.new()
+    for i in 0..30u64 {
+        let (id, _) = ws.add_tab(.None)
+        if i % 4 == 0 { let _ = ws.group_tab(id) }
+    }
+    for strip in [Strip.Vertical, Strip.Horizontal] {
+        let slots = strip_slots(ws, strip, 230.0, 900.0, 600.0, 0)
+        for i in 0..slots.len() {
+            let a = slots[i].rect
+            assert a.x >= 0.0 && a.y >= 0.0 && a.x + a.w <= 900.0 && a.y + a.h <= 600.0
+            for k in (i + 1)..slots.len() {
+                let b = slots[k].rect
+                assert a.x + a.w <= b.x || b.x + b.w <= a.x || a.y + a.h <= b.y || b.y + b.h <= a.y
+            }
+        }
+    }
+}
+
+test "dropping on a header joins the group, and below everything leaves groups" {
+    let (ws, ids) = four_tabs()
+    let .Some(g) = ws.group_tab(ids[1]) else { fail NotFound {} }
+    let slots = strip_slots(ws, .Vertical, 230.0, 1000.0, 700.0, 0)
+    let head = Rect { x: 0.0, y: 0.0, w: 0.0, h: 0.0 }
+    for i in 0..slots.len() { if slots[i].slot == .Group(g) { head = slots[i].rect } }
+    let .Some(d) = drop_at(ws, slots, .Vertical, head.x + 5.0, head.y + 5.0) else { fail NotFound {} }
+    ws.move_tab(ids[3], d.before, d.group)
+    assert ws.group_size(g) == 2 && ws.tabs[1].id == ids[3]
+    let .Some(end) = drop_at(ws, slots, .Vertical, 40.0, 690.0) else { fail NotFound {} }
+    assert end.before is .None && end.group is .None
+}
+
+
+test "the strip scrolls just enough to show the active tab" {
+    let ws = Workspace.new()
+    let first = ws.tabs[0].id
+    for _i in 0..39u64 { let _ = ws.add_tab(.None) }
+    for strip in [Strip.Vertical, Strip.Horizontal] {
+        ws.select(ws.tabs[39].id)
+        let at = scroll_to_active(ws, strip, 230.0, 900.0, 600.0, 0)
+        assert at > 0 && at < 39
+        assert scroll_to_active(ws, strip, 230.0, 900.0, 600.0, at) == at
+        ws.select(first)
+        assert scroll_to_active(ws, strip, 230.0, 900.0, 600.0, at) == 0
+    }
+}

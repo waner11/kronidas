@@ -1,0 +1,335 @@
+/// The window's contents as plain data: groups of tabs, and each tab's tree of split panes.
+/// Nothing here draws, reads a clock or talks to a shell, so every rule is tested directly.
+namespace trama
+
+@derive(Copy, Eq, Hash, Show) pub struct TabId { pub raw: u64 }
+@derive(Copy, Eq, Hash, Show) pub struct GroupId { pub raw: u64 }
+@derive(Copy, Eq, Hash, Show) pub struct PaneId { pub raw: u64 }
+
+/// `Row` puts the two halves side by side; `Column` stacks them.
+@derive(Copy, Eq, Show) pub enum SplitDir { Row, Column }
+@derive(Copy, Eq, Show) pub enum Side { Left, Right, Up, Down }
+
+/// One cell of a tab's split tree; children are indices into `Tab.nodes`.
+@derive(Copy, Eq, Show)
+pub enum Node {
+    Leaf { pub pane: PaneId }
+    Split { pub dir: SplitDir, pub ratio: f32, pub first: u64, pub second: u64 }
+}
+
+pub struct Tab {
+    pub id: TabId
+    pub group: Option<GroupId>
+    /// The name the user typed; empty follows the focused pane's title.
+    pub name: str
+    pub nodes: Vec<Node>
+    pub root: u64
+    pub focused: PaneId
+}
+
+pub struct Group {
+    pub id: GroupId
+    pub name: str
+    pub color: u64
+    pub collapsed: bool
+}
+
+/// Tabs are kept in display order, and the tabs of a group are always next to each other.
+pub struct Workspace {
+    pub tabs: Vec<Tab>
+    pub groups: Vec<Group>
+    pub active: u64
+    priv next_id: u64
+}
+
+pub const GROUP_COLORS: u64 = 8
+pub const MIN_RATIO: f32 = 0.1
+
+/// A workspace with one tab holding one pane.
+pub fn Workspace.new() -> Workspace {
+    let ws = Workspace { tabs: [], groups: [], active: 0, next_id: 1 }
+    let _ = ws.add_tab(.None)
+    move ws
+}
+
+fn Workspace.fresh(mut ws: Workspace) -> u64 {
+    let id = ws.next_id
+    ws.next_id += 1
+    id
+}
+
+pub fn Workspace.tab_index(ws: Workspace, id: TabId) -> Option<u64> {
+    for i in 0..ws.tabs.len() { if ws.tabs[i].id == id { return .Some(i) } }
+    .None
+}
+
+pub fn Workspace.group_index(ws: Workspace, id: GroupId) -> Option<u64> {
+    for i in 0..ws.groups.len() { if ws.groups[i].id == id { return .Some(i) } }
+    .None
+}
+
+pub fn Workspace.tab_of_pane(ws: Workspace, pane: PaneId) -> Option<u64> {
+    for i in 0..ws.tabs.len() { if ws.tabs[i].leaf_index(pane) is .Some { return .Some(i) } }
+    .None
+}
+
+/// The pane that receives the keyboard, or `.None` once every tab is closed.
+pub fn Workspace.focused_pane(ws: Workspace) -> Option<PaneId> {
+    if ws.active < ws.tabs.len() { .Some(ws.tabs[ws.active].focused) } else { .None }
+}
+
+pub fn Workspace.group_size(ws: Workspace, id: GroupId) -> u64 {
+    let n: u64 = 0
+    for i in 0..ws.tabs.len() { if ws.tabs[i].group == .Some(id) { n += 1 } }
+    n
+}
+
+/// Opens a tab at the end of `group`, or right after the active tab's group when `.None`, and
+/// selects it.
+pub fn Workspace.add_tab(mut ws: Workspace, group: Option<GroupId>) -> (TabId, PaneId) {
+    let id = TabId { raw: ws.fresh() }
+    let pane = PaneId { raw: ws.fresh() }
+    let at = ws.tabs.len()
+    let anchor: Option<GroupId> = if group is .Some { group } else if ws.active < ws.tabs.len() { ws.tabs[ws.active].group } else { .None }
+    if anchor is .Some(g) {
+        for i in 0..ws.tabs.len() { if ws.tabs[i].group == .Some(g) { at = i + 1 } }
+    } else if ws.active < ws.tabs.len() {
+        at = ws.active + 1
+    }
+    let tab = Tab { id, group, name: "", nodes: [Node.Leaf { pane }], root: 0, focused: pane }
+    ws.put(at, move tab)
+    ws.normalize()
+    ws.select(id)
+    (id, pane)
+}
+
+/// Selects a tab, opening its group if it was folded.
+pub fn Workspace.select(mut ws: Workspace, id: TabId) {
+    let .Some(i) = ws.tab_index(id) else { return }
+    ws.active = i
+    if ws.tabs[i].group is .Some(g) {
+        if ws.group_index(g) is .Some(gi) { ws.groups[gi].collapsed = false }
+    }
+}
+
+/// Moves the selection by `step` tabs in display order, wrapping at both ends.
+pub fn Workspace.cycle(mut ws: Workspace, forward: bool) {
+    let n = ws.tabs.len()
+    if n < 2 { return }
+    let next = if forward { (ws.active + 1) % n } else { (ws.active + n - 1) % n }
+    ws.select(ws.tabs[next].id)
+}
+
+/// Closes a tab and returns the panes whose shells must end.
+pub fn Workspace.close_tab(mut ws: Workspace, id: TabId) -> Vec<PaneId> {
+    let .Some(i) = ws.tab_index(id) else { return [] }
+    let panes = ws.tabs[i].panes()
+    let _ = ws.tabs.try_remove(i)
+    if ws.active > i || (ws.active == i && ws.active == ws.tabs.len() && i > 0) { ws.active -= 1 }
+    ws.prune_groups()
+    if ws.active < ws.tabs.len() { ws.select(ws.tabs[ws.active].id) }
+    move panes
+}
+
+/// Closes one pane, and its tab when it was the last one there. Returns false if it is not open.
+pub fn Workspace.close_pane(mut ws: Workspace, pane: PaneId) -> bool {
+    let .Some(t) = ws.tab_of_pane(pane) else { return false }
+    if ws.tabs[t].nodes.len() == 1 {
+        let _ = ws.close_tab(ws.tabs[t].id)
+    } else {
+        ws.tabs[t].remove_leaf(pane)
+    }
+    true
+}
+
+/// Splits `pane` in two and focuses the new half.
+pub fn Workspace.split(mut ws: Workspace, pane: PaneId, dir: SplitDir) -> Option<PaneId> {
+    let .Some(t) = ws.tab_of_pane(pane) else { return .None }
+    let .Some(at) = ws.tabs[t].leaf_index(pane) else { return .None }
+    let made = PaneId { raw: ws.fresh() }
+    let first = ws.tabs[t].nodes.len()
+    ws.tabs[t].nodes.push(Node.Leaf { pane })
+    ws.tabs[t].nodes.push(Node.Leaf { pane: made })
+    ws.tabs[t].nodes[at] = Node.Split { dir, ratio: 0.5, first, second: first + 1 }
+    ws.tabs[t].focused = made
+    .Some(made)
+}
+
+/// Makes a new group holding `tab`.
+pub fn Workspace.group_tab(mut ws: Workspace, tab: TabId) -> Option<GroupId> {
+    if ws.tab_index(tab) is .None { return .None }
+    let id = GroupId { raw: ws.fresh() }
+    let color = ws.free_color()
+    ws.groups.push(Group { id, name: "", color, collapsed: false })
+    ws.set_group(tab, .Some(id))
+    .Some(id)
+}
+
+/// The first colour no open group uses, so neighbours are easy to tell apart.
+fn Workspace.free_color(ws: Workspace) -> u64 {
+    for c in 0..GROUP_COLORS {
+        let used = false
+        for i in 0..ws.groups.len() { if ws.groups[i].color == c { used = true } }
+        if !used { return c }
+    }
+    ws.groups.len() % GROUP_COLORS
+}
+
+/// Puts a tab at the end of a group, or takes it out and leaves it just after the group.
+pub fn Workspace.set_group(mut ws: Workspace, tab: TabId, group: Option<GroupId>) {
+    if group is .Some(g) && ws.group_index(g) is .None { return }
+    let .Some(i) = ws.tab_index(tab) else { return }
+    let old = ws.tabs[i].group
+    if old == group { return }
+    let anchor: Option<GroupId> = if group is .Some { group } else { old }
+    let before: Option<TabId> = .None
+    let seen = false
+    for k in 0..ws.tabs.len() {
+        if ws.tabs[k].group == anchor && ws.tabs[k].id != tab {
+            seen = true
+            before = .None
+        } else if seen && before is .None && ws.tabs[k].id != tab {
+            before = .Some(ws.tabs[k].id)
+        }
+    }
+    if seen {
+        ws.move_tab(tab, before, group)
+    } else {
+        ws.tabs[i].group = group
+        ws.settle(ws.active_id())
+    }
+}
+
+/// Moves a tab in front of `before` (or to the end) and into `group`.
+pub fn Workspace.move_tab(mut ws: Workspace, tab: TabId, before: Option<TabId>, group: Option<GroupId>) {
+    if before == .Some(tab) { return }
+    let .Some(i) = ws.tab_index(tab) else { return }
+    let keep = ws.active_id()
+    let .Some(moved) = ws.tabs.try_remove(i) else { return }
+    moved.group = group
+    let at = ws.tabs.len()
+    if before is .Some(b) { at = ws.tab_index(b) ?? at }
+    ws.put(at, move moved)
+    ws.settle(keep)
+}
+
+/// Moves a whole group in front of `before`, or to the end.
+pub fn Workspace.move_group(mut ws: Workspace, group: GroupId, before: Option<TabId>) {
+    let keep = ws.active_id()
+    let ids: Vec<TabId> = []
+    for i in 0..ws.tabs.len() { if ws.tabs[i].group == .Some(group) { ids.push(ws.tabs[i].id) } }
+    if before is .Some(b) && ids.contains(b) { return }
+    for id in ids {
+        let .Some(i) = ws.tab_index(id) else { continue }
+        let .Some(tab) = ws.tabs.try_remove(i) else { continue }
+        let at = ws.tabs.len()
+        if before is .Some(b) { at = ws.tab_index(b) ?? at }
+        ws.put(at, move tab)
+    }
+    ws.settle(keep)
+}
+
+/// Removes a group and keeps its tabs where they were.
+pub fn Workspace.dissolve(mut ws: Workspace, group: GroupId) {
+    for i in 0..ws.tabs.len() { if ws.tabs[i].group == .Some(group) { ws.tabs[i].group = .None } }
+    ws.prune_groups()
+}
+
+pub fn Workspace.toggle_group(mut ws: Workspace, group: GroupId) {
+    if ws.group_index(group) is .Some(i) { ws.groups[i].collapsed = !ws.groups[i].collapsed }
+}
+
+fn Workspace.active_id(ws: Workspace) -> Option<TabId> {
+    if ws.active < ws.tabs.len() { .Some(ws.tabs[ws.active].id) } else { .None }
+}
+
+/// Restores every rule after tabs moved: groups together, none empty, same tab selected.
+fn Workspace.settle(mut ws: Workspace, active: Option<TabId>) {
+    ws.normalize()
+    ws.prune_groups()
+    if active is .Some(id) { ws.active = ws.tab_index(id) ?? 0 }
+}
+
+/// Pulls the tabs of each group next to the group's first tab, keeping every other order.
+fn Workspace.normalize(mut ws: Workspace) {
+    let order: Vec<TabId> = []
+    for i in 0..ws.tabs.len() {
+        if order.contains(ws.tabs[i].id) { continue }
+        order.push(ws.tabs[i].id)
+        if ws.tabs[i].group is .Some(g) {
+            for k in (i + 1)..ws.tabs.len() { if ws.tabs[k].group == .Some(g) { order.push(ws.tabs[k].id) } }
+        }
+    }
+    for at in 0..order.len() {
+        let from = ws.tab_index(order[at]) ?? at
+        if from != at {
+            if ws.tabs.try_remove(from) is .Some(tab) { ws.put(at, move tab) }
+        }
+    }
+}
+
+fn Workspace.prune_groups(mut ws: Workspace) {
+    let i = ws.groups.len()
+    while i > 0 {
+        i -= 1
+        if ws.group_size(ws.groups[i].id) == 0 { let _ = ws.groups.try_remove(i) }
+    }
+}
+
+pub fn Tab.leaf_index(t: Tab, pane: PaneId) -> Option<u64> {
+    for i in 0..t.nodes.len() { if t.nodes[i] == (Node.Leaf { pane }) { return .Some(i) } }
+    .None
+}
+
+pub fn Tab.panes(t: Tab) -> Vec<PaneId> {
+    let out: Vec<PaneId> = []
+    for i in 0..t.nodes.len() { if t.nodes[i] is .Leaf { pane } { out.push(pane) } }
+    move out
+}
+
+/// Takes a leaf out, gives its room to its sibling and drops the two unused cells.
+fn Tab.remove_leaf(mut t: Tab, pane: PaneId) {
+    let .Some(leaf) = t.leaf_index(pane) else { return }
+    for i in 0..t.nodes.len() {
+        let .Split { first, second, .. } = t.nodes[i] else { continue }
+        if first != leaf && second != leaf { continue }
+        let sibling = if first == leaf { second } else { first }
+        t.nodes[i] = t.nodes[sibling]
+        break
+    }
+    let kept: Vec<Node> = []
+    t.root = copy_tree(t.nodes, t.root, mut kept)
+    t.nodes = move kept
+    if t.focused == pane { t.focused = first_leaf(t) }
+}
+
+fn copy_tree(from: Vec<Node>, at: u64, mut into: Vec<Node>) -> u64 {
+    match from[at] {
+        .Leaf { pane } => {
+            into.push(Node.Leaf { pane })
+            into.len() - 1
+        }
+        .Split { dir, ratio, first, second } => {
+            let a = copy_tree(from, first, mut into)
+            let b = copy_tree(from, second, mut into)
+            into.push(Node.Split { dir, ratio, first: a, second: b })
+            into.len() - 1
+        }
+    }
+}
+
+fn first_leaf(t: Tab) -> PaneId {
+    let at = t.root
+    loop {
+        match t.nodes[at] {
+            .Leaf { pane } => { return pane }
+            .Split { first, .. } => { at = first }
+        }
+    }
+}
+
+/// Inserts a tab at `at`, or at the end when that is past it.
+fn Workspace.put(mut ws: Workspace, at: u64, move tab: Tab) {
+    let i = if at < ws.tabs.len() { at } else { ws.tabs.len() }
+    ws.tabs.insert(i, move tab) catch { NotFound { .. } => {} }
+}

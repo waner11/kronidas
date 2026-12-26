@@ -1,0 +1,258 @@
+/// Where everything goes, in points: split panes, their dividers, and the tab strip in both
+/// orientations. Drawing and pointer hits read the same rectangles, so they cannot disagree.
+namespace trama
+
+@derive(Copy, Eq, Show)
+pub struct Rect { pub x: f32, pub y: f32, pub w: f32, pub h: f32 }
+
+pub fn Rect.contains(r: Rect, x: f32, y: f32) -> bool {
+    x >= r.x && x < r.x + r.w && y >= r.y && y < r.y + r.h
+}
+
+@derive(Copy, Eq, Show) pub struct PaneRect { pub pane: PaneId, pub rect: Rect }
+/// `node` is the split this bar resizes, and `span` the room its two halves share.
+@derive(Copy, Eq, Show) pub struct Divider { pub node: u64, pub dir: SplitDir, pub rect: Rect, pub span: Rect }
+
+pub struct TabLayout { pub panes: Vec<PaneRect>, pub dividers: Vec<Divider> }
+
+pub const DIVIDER: f32 = 1.0
+/// How far from a divider's centre a press still grabs it.
+pub const DIVIDER_GRAB: f32 = 4.0
+
+pub fn Tab.layout(t: Tab, bounds: Rect) -> TabLayout {
+    let out = TabLayout { panes: [], dividers: [] }
+    place_node(t, t.root, bounds, mut out)
+    move out
+}
+
+fn place_node(t: Tab, at: u64, r: Rect, mut out: TabLayout) {
+    match t.nodes[at] {
+        .Leaf { pane } => out.panes.push(PaneRect { pane, rect: r })
+        .Split { dir, ratio, first, second } => {
+            let total = if dir == .Row { r.w } else { r.h }
+            let room = std.f32.max(0.0, total - DIVIDER)
+            let a = std.f32.floor(room * ratio)
+            let b = room - a
+            let (ra, bar, rb) = if dir == .Row {
+                (Rect { w: a, ..r }, Rect { x: r.x + a, w: DIVIDER, ..r }, Rect { x: r.x + a + DIVIDER, w: b, ..r })
+            } else {
+                (Rect { h: a, ..r }, Rect { y: r.y + a, h: DIVIDER, ..r }, Rect { y: r.y + a + DIVIDER, h: b, ..r })
+            }
+            out.dividers.push(Divider { node: at, dir, rect: bar, span: r })
+            place_node(t, first, ra, mut out)
+            place_node(t, second, rb, mut out)
+        }
+    }
+}
+
+pub fn TabLayout.pane_at(l: TabLayout, x: f32, y: f32) -> Option<PaneRect> {
+    for i in 0..l.panes.len() { if l.panes[i].rect.contains(x, y) { return .Some(l.panes[i]) } }
+    .None
+}
+
+pub fn TabLayout.rect_of(l: TabLayout, pane: PaneId) -> Option<Rect> {
+    for i in 0..l.panes.len() { if l.panes[i].pane == pane { return .Some(l.panes[i].rect) } }
+    .None
+}
+
+pub fn TabLayout.divider_at(l: TabLayout, x: f32, y: f32) -> Option<Divider> {
+    for i in 0..l.dividers.len() {
+        let r = l.dividers[i].rect
+        let wide = if l.dividers[i].dir == .Row {
+            Rect { x: r.x - DIVIDER_GRAB, w: r.w + DIVIDER_GRAB * 2.0, ..r }
+        } else {
+            Rect { y: r.y - DIVIDER_GRAB, h: r.h + DIVIDER_GRAB * 2.0, ..r }
+        }
+        if wide.contains(x, y) { return .Some(l.dividers[i]) }
+    }
+    .None
+}
+
+/// Moves a divider under the pointer, keeping both halves usable.
+pub fn Tab.drag_divider(mut t: Tab, d: Divider, x: f32, y: f32) {
+    let .Split { dir, first, second, .. } = t.nodes[d.node] else { return }
+    let raw = if dir == .Row { (x - d.span.x) / std.f32.max(1.0, d.span.w) } else { (y - d.span.y) / std.f32.max(1.0, d.span.h) }
+    let ratio = std.f32.min(1.0 - MIN_RATIO, std.f32.max(MIN_RATIO, raw))
+    t.nodes[d.node] = Node.Split { dir, ratio, first, second }
+}
+
+/// The closest pane on one side of `from`, for moving the focus with the keyboard.
+pub fn TabLayout.neighbour(l: TabLayout, from: PaneId, side: Side) -> Option<PaneId> {
+    let .Some(r) = l.rect_of(from) else { return .None }
+    let best: Option<PaneId> = .None
+    let best_cost: f32 = 1.0e9
+    for i in 0..l.panes.len() {
+        let o = l.panes[i].rect
+        if l.panes[i].pane == from { continue }
+        let (gap, drift) = match side {
+            .Left => (r.x - (o.x + o.w), overlap_miss(r.y, r.h, o.y, o.h))
+            .Right => (o.x - (r.x + r.w), overlap_miss(r.y, r.h, o.y, o.h))
+            .Up => (r.y - (o.y + o.h), overlap_miss(r.x, r.w, o.x, o.w))
+            .Down => (o.y - (r.y + r.h), overlap_miss(r.x, r.w, o.x, o.w))
+        }
+        if gap < 0.0 { continue }
+        let cost = gap + drift
+        if cost < best_cost {
+            best_cost = cost
+            best = .Some(l.panes[i].pane)
+        }
+    }
+    best
+}
+
+/// Zero-ish when the two spans share room; large when they do not touch.
+fn overlap_miss(a: f32, a_len: f32, b: f32, b_len: f32) -> f32 {
+    let shared = std.f32.min(a + a_len, b + b_len) - std.f32.max(a, b)
+    if shared > 0.0 { std.f32.abs(a - b) * 0.01 } else { 10000.0 }
+}
+
+@derive(Copy, Eq, Show) pub enum Strip { Vertical, Horizontal }
+
+/// What a piece of the tab strip stands for.
+@derive(Copy, Eq, Show)
+pub enum Slot {
+    NewTab
+    NewGroup
+    ToggleStrip
+    Group(GroupId)
+    Tab(TabId)
+}
+
+@derive(Copy, Eq, Show) pub struct SlotRect { pub slot: Slot, pub rect: Rect }
+
+pub const BAR_H: f32 = 38.0
+pub const HEAD_H: f32 = 40.0
+pub const BUTTON: f32 = 28.0
+pub const GROUP_H: f32 = 28.0
+pub const TAB_H: f32 = 44.0
+pub const TAB_W: f32 = 190.0
+pub const TAB_MIN_W: f32 = 84.0
+pub const GROUP_W: f32 = 116.0
+pub const SIDE_W: f32 = 230.0
+pub const SIDE_MIN_W: f32 = 160.0
+pub const SIDE_MAX_W: f32 = 420.0
+
+/// The room left for the panes.
+pub fn content_rect(strip: Strip, side_w: f32, w: f32, h: f32) -> Rect {
+    match strip {
+        .Vertical => Rect { x: side_w, y: 0.0, w: std.f32.max(1.0, w - side_w), h }
+        .Horizontal => Rect { x: 0.0, y: BAR_H, w, h: std.f32.max(1.0, h - BAR_H) }
+    }
+}
+
+/// Every visible piece of the strip. `scroll` hides that many leading rows or tabs.
+pub fn strip_slots(ws: Workspace, strip: Strip, side_w: f32, w: f32, h: f32, scroll: u64) -> Vec<SlotRect> {
+    let out: Vec<SlotRect> = []
+    let right = if strip == .Vertical { side_w - 8.0 } else { w - 8.0 }
+    let top = if strip == .Vertical { (HEAD_H - BUTTON) / 2.0 } else { (BAR_H - BUTTON) / 2.0 }
+    let tools = [Slot.ToggleStrip, Slot.NewGroup, Slot.NewTab]
+    for i in 0..3 {
+        let x = right - (i.to_f32() + 1.0) * BUTTON - i.to_f32() * 2.0
+        out.push(SlotRect { slot: tools[i], rect: Rect { x, y: top, w: BUTTON, h: BUTTON } })
+    }
+    let entries = strip_entries(ws)
+    if strip == .Vertical {
+        let y = HEAD_H
+        for i in scroll..entries.len() {
+            let tall = if entries[i] is .Group { GROUP_H } else { TAB_H }
+            if y + tall > h { break }
+            let inset: f32 = if entries[i] is .Tab(id) && in_group(ws, id) { 16.0 } else { 6.0 }
+            out.push(SlotRect { slot: entries[i], rect: Rect { x: inset, y, w: side_w - inset - 6.0, h: tall - 2.0 } })
+            y += tall
+        }
+    } else {
+        let limit = w - 8.0 - 3.0 * (BUTTON + 2.0) - 8.0
+        let heads: u64 = 0
+        for i in 0..entries.len() { if entries[i] is .Group { heads += 1 } }
+        let tabs = entries.len() - heads
+        let share = (limit - 6.0 - heads.to_f32() * (GROUP_W + 3.0)) / std.f32.max(1.0, tabs.to_f32()) - 3.0
+        let tab_w = std.f32.min(TAB_W, std.f32.max(TAB_MIN_W, share))
+        let x: f32 = 6.0
+        for i in scroll..entries.len() {
+            let wide = if entries[i] is .Group { GROUP_W } else { tab_w }
+            if x + wide > limit { break }
+            out.push(SlotRect { slot: entries[i], rect: Rect { x, y: 5.0, w: wide, h: BAR_H - 10.0 } })
+            x += wide + 3.0
+        }
+    }
+    move out
+}
+
+/// Group headers and tabs in display order, leaving out the tabs of folded groups.
+pub fn strip_entries(ws: Workspace) -> Vec<Slot> {
+    let out: Vec<Slot> = []
+    let last: Option<GroupId> = .None
+    for i in 0..ws.tabs.len() {
+        let g = ws.tabs[i].group
+        if g != last && g is .Some(id) { out.push(Slot.Group(id)) }
+        last = g
+        let folded = if g is .Some(id) && ws.group_index(id) is .Some(gi) { ws.groups[gi].collapsed } else { false }
+        if !folded { out.push(Slot.Tab(ws.tabs[i].id)) }
+    }
+    move out
+}
+
+/// The nearest scroll position that shows the active tab, leaving `scroll` alone when it already does.
+pub fn scroll_to_active(ws: Workspace, strip: Strip, side_w: f32, w: f32, h: f32, scroll: u64) -> u64 {
+    if ws.active >= ws.tabs.len() { return 0 }
+    let want = Slot.Tab(ws.tabs[ws.active].id)
+    let entries = strip_entries(ws)
+    let at = scroll
+    for i in 0..entries.len() { if entries[i] == want && i < at { return i } }
+    while at + 1 < entries.len() {
+        let slots = strip_slots(ws, strip, side_w, w, h, at)
+        for i in 0..slots.len() { if slots[i].slot == want { return at } }
+        at += 1
+    }
+    at
+}
+
+fn in_group(ws: Workspace, id: TabId) -> bool {
+    if ws.tab_index(id) is .Some(i) { ws.tabs[i].group is .Some } else { false }
+}
+
+pub fn slot_at(slots: Vec<SlotRect>, x: f32, y: f32) -> Option<SlotRect> {
+    for i in 0..slots.len() { if slots[i].rect.contains(x, y) { return .Some(slots[i]) } }
+    .None
+}
+
+/// Where a dragged tab would land: in front of a tab, and in which group.
+@derive(Copy, Eq, Show)
+pub struct Drop { pub before: Option<TabId>, pub group: Option<GroupId>, pub mark: Rect }
+
+/// Reads a drop point. Over a tab, the nearer edge decides; over a group's header the tab joins
+/// that group; past the last entry it goes to the end, outside any group.
+pub fn drop_at(ws: Workspace, slots: Vec<SlotRect>, strip: Strip, x: f32, y: f32) -> Option<Drop> {
+    let last: Option<SlotRect> = .None
+    for i in 0..slots.len() {
+        let s = slots[i]
+        if !(s.slot is (.Tab | .Group)) { continue }
+        last = .Some(s)
+        if !s.rect.contains(x, y) { continue }
+        match s.slot {
+            .Group(g) => {
+                let first: Option<TabId> = .None
+                for k in 0..ws.tabs.len() { if first is .None && ws.tabs[k].group == .Some(g) { first = .Some(ws.tabs[k].id) } }
+                return .Some(Drop { before: first, group: .Some(g), mark: edge(s.rect, strip, true) })
+            }
+            .Tab(id) => {
+                let .Some(at) = ws.tab_index(id) else { return .None }
+                let after = if strip == .Vertical { y > s.rect.y + s.rect.h / 2.0 } else { x > s.rect.x + s.rect.w / 2.0 }
+                let before: Option<TabId> = if !after { .Some(id) } else if at + 1 < ws.tabs.len() { .Some(ws.tabs[at + 1].id) } else { .None }
+                return .Some(Drop { before, group: ws.tabs[at].group, mark: edge(s.rect, strip, after) })
+            }
+            .NewTab | .NewGroup | .ToggleStrip => {}
+        }
+    }
+    let .Some(s) = last else { return .None }
+    let past = if strip == .Vertical { y > s.rect.y + s.rect.h } else { x > s.rect.x + s.rect.w && y < BAR_H }
+    if past { .Some(Drop { before: .None, group: .None, mark: edge(s.rect, strip, true) }) } else { .None }
+}
+
+fn edge(r: Rect, strip: Strip, after: bool) -> Rect {
+    if strip == .Vertical {
+        Rect { y: if after { r.y + r.h } else { r.y - 2.0 }, h: 2.0, ..r }
+    } else {
+        Rect { x: if after { r.x + r.w } else { r.x - 2.0 }, w: 2.0, ..r }
+    }
+}

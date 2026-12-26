@@ -1,0 +1,265 @@
+/// Draws a `Model`. Positions come from `layout.blood`; this file only decides how things look.
+namespace trama
+
+pub struct Pane {
+    pub id: PaneId
+    pub state: ui.terminal.PaneState
+    pub title: str
+    pub cwd: str
+    /// Set once the shell has ended and the pane only shows its last output.
+    pub ended: bool
+}
+
+@derive(Copy, Eq, Show) pub enum RenameTarget { Tab(TabId), Group(GroupId) }
+pub struct Rename { pub target: RenameTarget, pub text: str }
+pub struct MenuItem { pub label: str, pub command: Command }
+pub struct Menu { pub x: f32, pub y: f32, pub items: Vec<MenuItem> }
+
+pub struct Model {
+    pub ws: Workspace
+    pub panes: Vec<Pane>
+    pub strip: Strip
+    pub side_w: f32
+    pub scroll: u64
+    pub w: f32
+    pub h: f32
+    pub menu: Option<Menu>
+    pub rename: Option<Rename>
+    pub drop: Option<Drop>
+    pub commands: Vec<Command>
+}
+
+pub const MENU_W: f32 = 220.0
+pub const MENU_ROW: f32 = 30.0
+
+pub fn Model.pane(m: Model, id: PaneId) -> Option<u64> {
+    for i in 0..m.panes.len() { if m.panes[i].id == id { return .Some(i) } }
+    .None
+}
+
+pub fn Model.slots(m: Model) -> Vec<SlotRect> { strip_slots(m.ws, m.strip, m.side_w, m.w, m.h, m.scroll) }
+
+pub fn Model.content(m: Model) -> Rect { content_rect(m.strip, m.side_w, m.w, m.h) }
+
+/// The visible panes and dividers, or nothing when no tab is open.
+pub fn Model.layout(m: Model) -> TabLayout {
+    if m.ws.active < m.ws.tabs.len() { m.ws.tabs[m.ws.active].layout(m.content()) } else { TabLayout { panes: [], dividers: [] } }
+}
+
+/// The name shown for a tab: what the user typed, else its folder, else the shell's title.
+pub fn Model.tab_label(m: Model, tab: Tab) -> str {
+    if !tab.name.is_empty() { return tab.name.clone() }
+    let .Some(i) = m.pane(tab.focused) else { return "Terminal" }
+    if !m.panes[i].cwd.is_empty() { return file_name(m.panes[i].cwd) }
+    file_name(m.panes[i].title)
+}
+
+pub fn Model.group_label(m: Model, at: u64) -> str {
+    if m.ws.groups[at].name.is_empty() { "Group" } else { m.ws.groups[at].name.clone() }
+}
+
+/// Keeps a menu inside the window.
+pub fn Menu.rect(menu: Menu, w: f32, h: f32) -> Rect {
+    let tall = menu.items.len().to_f32() * MENU_ROW + 10.0
+    Rect { x: std.f32.max(0.0, std.f32.min(menu.x, w - MENU_W - 4.0)), y: std.f32.max(0.0, std.f32.min(menu.y, h - tall - 4.0)), w: MENU_W, h: tall }
+}
+
+priv struct Palette { ground: ui.Color, strip: ui.Color, raised: ui.Color, hover: ui.Color, line: ui.Color, text: ui.Color, muted: ui.Color, accent: ui.Color }
+
+fn palette() -> Palette {
+    let t = ui.terminal.Theme.dark()
+    let (bg, fg) = (ui.terminal.srgb_to_ui(t.bg, 1.0), ui.terminal.srgb_to_ui(t.fg, 1.0))
+    Palette {
+        ground: bg
+        strip: ui.Color.over_srgb(bg, fg, 0.035)
+        raised: ui.Color.over_srgb(bg, fg, 0.13)
+        hover: ui.Color.over_srgb(bg, fg, 0.08)
+        line: ui.Color.over_srgb(bg, fg, 0.12)
+        text: fg
+        muted: ui.Color.over_srgb(bg, fg, 0.55)
+        accent: ui.Color.from_rgb(0x5EC8B5, 1.0)
+    }
+}
+
+pub fn group_color(i: u64) -> ui.Color {
+    let all = [0x6FA8F5u32, 0x5EC8B5, 0xE7B65C, 0xE5787F, 0xB98CEB, 0x7FCB72, 0xE58FC0, 0x9AA5B8]
+    ui.Color.from_rgb(all[i % GROUP_COLORS], 1.0)
+}
+
+/// Puts `body` in a box at exactly `r`.
+fn place(mut v: ui.View<Command>, name: str, ix: u64, r: Rect, style: ui.StyleId, body: |mut ui.View<Command>| -> ()) {
+    v.col_at(name, ix, ui.Box { h: .Fill, pad: ui.Insets { left: r.x, top: r.y, right: 0.0, bottom: 0.0 } }) { mut v =>
+        v.stack("at", ui.Box { w: .Fixed { pt: r.w }, h: .Fixed { pt: r.h }, style }) { mut v => body(mut v) }
+    }
+}
+
+fn fill(mut v: ui.View<Command>, name: str, ix: u64, r: Rect, color: ui.Color, radius: f32) {
+    let st = v.style(ui.Style { bg: .Some(color), radius })
+    place(mut v, name, ix, r, st) { mut _v => {} }
+}
+
+/// One line of text cut to `width`, centred on the height it is given.
+fn line(mut v: ui.View<Command>, key: str, text: str, size: f32, face: u8, color: ui.Color, width: f32, height: f32) {
+    let cells = std.f32.max(1.0, width / (size * 0.54)).to_u64()
+    let st = v.style(ui.Style { color: .Some(color), font: ui.Font.sized(size, face) })
+    v.row(key, ui.Box { w: .Fixed { pt: width }, h: .Fixed { pt: height }, align: .Center }) { mut v =>
+        v.text("t", ui.tokens.fit(text, cells, .Right), st)
+    }
+}
+
+pub fn draw(m: Model, mut v: ui.View<Command>) {
+    let p = palette()
+    let ground = v.style(ui.Style { bg: .Some(p.ground), clip_children: true })
+    v.stack("root", ui.Box { h: .Fill, style: ground }) { mut v =>
+        draw_panes(m, p, mut v)
+        draw_strip(m, p, mut v)
+        if m.drop is .Some(d) { fill(mut v, "drop", 0, d.mark, p.accent, 1.0) }
+        if m.menu is .Some(menu) { draw_menu(menu, m.w, m.h, p, mut v) }
+    }
+}
+
+fn draw_panes(m: Model, p: Palette, mut v: ui.View<Command>) {
+    let l = m.layout()
+    let clip = v.style(ui.Style { clip_children: true })
+    for i in 0..l.panes.len() {
+        let .Some(at) = m.pane(l.panes[i].pane) else { continue }
+        place(mut v, "pane", l.panes[i].pane.raw, l.panes[i].rect, clip) { mut v => ui.terminal.view_pane(m.panes[at].state, mut v) }
+    }
+    for i in 0..l.dividers.len() { fill(mut v, "divider", i, l.dividers[i].rect, p.line, 0.0) }
+}
+
+fn draw_strip(m: Model, p: Palette, mut v: ui.View<Command>) {
+    let (area, edge) = match m.strip {
+        .Vertical => (Rect { x: 0.0, y: 0.0, w: m.side_w, h: m.h }, Rect { x: m.side_w - 1.0, y: 0.0, w: 1.0, h: m.h })
+        .Horizontal => (Rect { x: 0.0, y: 0.0, w: m.w, h: BAR_H }, Rect { x: 0.0, y: BAR_H - 1.0, w: m.w, h: 1.0 })
+    }
+    fill(mut v, "strip", 0, area, p.strip, 0.0)
+    fill(mut v, "strip_edge", 0, edge, p.line, 0.0)
+    if m.strip == .Vertical {
+        place(mut v, "brand", 0, Rect { x: 14.0, y: 0.0, w: 80.0, h: HEAD_H }, ui.StyleId.none()) { mut v =>
+            line(mut v, "name", "Trama", 13.0, ui.FACE_SEMIBOLD, p.muted, 80.0, HEAD_H)
+        }
+    }
+    let slots = m.slots()
+    for i in 0..slots.len() {
+        let r = slots[i].rect
+        match slots[i].slot {
+            .NewTab => tool(mut v, 0, r, p, .NewTab)
+            .NewGroup => tool(mut v, 1, r, p, .GroupActive)
+            .ToggleStrip => tool(mut v, 2, r, p, .ToggleStrip)
+            .Group(id) => { if m.ws.group_index(id) is .Some(g) { draw_group(m, g, r, p, mut v) } }
+            .Tab(id) => { if m.ws.tab_index(id) is .Some(t) { draw_tab(m, t, r, p, mut v) } }
+        }
+    }
+}
+
+/// A square button whose picture is made of plain bars, so it needs no icon font.
+fn tool(mut v: ui.View<Command>, ix: u64, r: Rect, p: Palette, command: Command) {
+    let st = v.style(ui.Style { radius: 6.0, hover_bg: .Some(p.hover), pressed_bg: .Some(p.raised) })
+    place(mut v, "tool", ix, r, st) { mut v =>
+        v.on_click(command)
+        let c = r.w / 2.0
+        match command {
+            .NewTab => {
+                fill(mut v, "bar", 0, Rect { x: c - 5.5, y: c - 0.75, w: 11.0, h: 1.5 }, p.text, 0.0)
+                fill(mut v, "bar", 1, Rect { x: c - 0.75, y: c - 5.5, w: 1.5, h: 11.0 }, p.text, 0.0)
+            }
+            .GroupActive => {
+                fill(mut v, "bar", 0, Rect { x: c - 6.0, y: c - 5.0, w: 3.0, h: 10.0 }, p.accent, 1.0)
+                for i in 0..3u64 { fill(mut v, "bar", i + 1, Rect { x: c - 1.0, y: c - 5.0 + i.to_f32() * 4.0, w: 7.0, h: 2.0 }, p.text, 0.0) }
+            }
+            _ => {
+                let edge = v.style(ui.Style { border_w: 1.2, border: .Some(p.text), radius: 2.0 })
+                place(mut v, "frame", 0, Rect { x: c - 6.5, y: c - 5.5, w: 13.0, h: 11.0 }, edge) { mut _v => {} }
+                fill(mut v, "bar", 0, Rect { x: c - 2.5, y: c - 5.0, w: 1.2, h: 10.0 }, p.text, 0.0)
+            }
+        }
+    }
+}
+
+fn draw_group(m: Model, g: u64, r: Rect, p: Palette, mut v: ui.View<Command>) {
+    let id = m.ws.groups[g].id
+    let color = group_color(m.ws.groups[g].color)
+    let st = v.style(ui.Style { radius: 6.0, bg: if m.strip == .Horizontal { .Some(ui.Color.with_alpha(color, 0.16)) } else { .None }, hover_bg: .Some(ui.Color.with_alpha(color, 0.24)) })
+    let editing = m.editing(.Group(id))
+    place(mut v, "group", id.raw, r, st) { mut v =>
+        v.on_click(.ToggleGroup(id))
+        fill(mut v, "dot", 0, Rect { x: 10.0, y: r.h / 2.0 - 4.0, w: 8.0, h: 8.0 }, color, 4.0)
+        place(mut v, "label", 0, Rect { x: 26.0, y: 0.0, w: r.w - 54.0, h: r.h }, ui.StyleId.none()) { mut v =>
+            line(mut v, "name", editing ?? m.group_label(g), 12.0, ui.FACE_SEMIBOLD, p.text, r.w - 54.0, r.h)
+        }
+        let note = if m.ws.groups[g].collapsed { "+${m.ws.group_size(id)}" } else { "${m.ws.group_size(id)}" }
+        place(mut v, "count", 0, Rect { x: r.w - 26.0, y: 0.0, w: 22.0, h: r.h }, ui.StyleId.none()) { mut v =>
+            line(mut v, "n", note, 11.0, ui.FACE_REGULAR, p.muted, 22.0, r.h)
+        }
+    }
+}
+
+fn draw_tab(m: Model, t: u64, r: Rect, p: Palette, mut v: ui.View<Command>) {
+    let id = m.ws.tabs[t].id
+    let on = t == m.ws.active
+    let st = v.style(ui.Style { radius: 7.0, bg: if on { .Some(p.raised) } else { .None }, hover_bg: .Some(if on { p.raised } else { p.hover }) })
+    let color: Option<ui.Color> = if m.ws.tabs[t].group is .Some(g) && m.ws.group_index(g) is .Some(gi) { .Some(group_color(m.ws.groups[gi].color)) } else { .None }
+    let editing = m.editing(.Tab(id))
+    let width = r.w - 40.0
+    place(mut v, "tab", id.raw, r, st) { mut v =>
+        v.on_click(.SelectTab(id))
+        if color is .Some(c) {
+            let bar = if m.strip == .Vertical { Rect { x: 0.0, y: 8.0, w: 3.0, h: r.h - 16.0 } } else { Rect { x: 8.0, y: r.h - 2.0, w: r.w - 16.0, h: 2.0 } }
+            fill(mut v, "bar", 0, bar, c, 1.5)
+        }
+        let ink = if on { p.text } else { ui.Color.mix_srgb(p.muted, p.text, 0.5) }
+        let name = editing ?? m.tab_label(m.ws.tabs[t])
+        if m.strip == .Vertical {
+            place(mut v, "name", 0, Rect { x: 12.0, y: 4.0, w: width, h: 19.0 }, ui.StyleId.none()) { mut v =>
+                line(mut v, "l", name, 13.0, if on { ui.FACE_MEDIUM } else { ui.FACE_REGULAR }, ink, width, 19.0)
+            }
+            place(mut v, "note", 0, Rect { x: 12.0, y: 22.0, w: width, h: 16.0 }, ui.StyleId.none()) { mut v =>
+                line(mut v, "l", m.tab_note(t), 11.0, ui.FACE_REGULAR, p.muted, width, 16.0)
+            }
+        } else {
+            place(mut v, "name", 0, Rect { x: 12.0, y: 0.0, w: width, h: r.h }, ui.StyleId.none()) { mut v =>
+                line(mut v, "l", name, 12.5, ui.FACE_REGULAR, ink, width, r.h)
+            }
+        }
+        let close = v.style(ui.Style { radius: 5.0, hover_bg: .Some(p.line), pressed_bg: .Some(p.line), opacity: if on { 1.0 } else { 0.35 }, hover_opacity: .Some(1.0) })
+        place(mut v, "close", 0, Rect { x: r.w - 26.0, y: r.h / 2.0 - 10.0, w: 20.0, h: 20.0 }, close) { mut v =>
+            v.on_click(.CloseTab(id))
+            place(mut v, "x", 0, Rect { x: 6.0, y: 0.0, w: 14.0, h: 19.0 }, ui.StyleId.none()) { mut v =>
+                line(mut v, "x", "×", 14.0, ui.FACE_REGULAR, p.text, 14.0, 19.0)
+            }
+        }
+    }
+}
+
+/// The second line of a vertical tab: the title its program set, and how many panes it holds.
+fn Model.tab_note(m: Model, t: u64) -> str {
+    let .Some(i) = m.pane(m.ws.tabs[t].focused) else { return "" }
+    let title = file_name(m.panes[i].title)
+    let n = m.ws.tabs[t].panes().len()
+    if n > 1 { "$n panes · $title" } else { title }
+}
+
+/// The text being typed over `target`, with a caret, while it is being renamed.
+fn Model.editing(m: Model, target: RenameTarget) -> Option<str> {
+    if m.rename is .Some(r) && r.target == target { .Some("${r.text}▏") } else { .None }
+}
+
+fn draw_menu(menu: Menu, w: f32, h: f32, p: Palette, mut v: ui.View<Command>) {
+    let shade = v.style(ui.Style { overlay: true })
+    place(mut v, "menu_away", 0, Rect { x: 0.0, y: 0.0, w, h }, shade) { mut v => v.on_click(.CloseMenu) }
+    let r = menu.rect(w, h)
+    let card = v.style(ui.Style { overlay: true, blocks_input: false, bg: .Some(ui.Color.over_srgb(p.ground, p.text, 0.09)), radius: 9.0, border_w: 1.0, border: .Some(p.line), shadow_blur: 18.0, shadow_dy: 6.0, shadow_alpha: 0.4 })
+    let row = v.style(ui.Style { overlay: true, blocks_input: false, radius: 6.0, hover_bg: .Some(p.raised) })
+    place(mut v, "menu", 0, r, card) { mut v =>
+        for i in 0..menu.items.len() {
+            place(mut v, "item", i, Rect { x: 5.0, y: 5.0 + i.to_f32() * MENU_ROW, w: MENU_W - 10.0, h: MENU_ROW }, row) { mut v =>
+                v.on_click(menu.items[i].command)
+                let ink = v.style(ui.Style { overlay: true, blocks_input: false, color: .Some(p.text), font: ui.Font.sized(12.5, ui.FACE_REGULAR) })
+                v.row("text", ui.Box { h: .Fill, align: .Center, pad: ui.Insets.xy(10.0, 0.0) }) { mut v =>
+                    v.text("t", ui.tokens.fit(menu.items[i].label, 30, .Right), ink)
+                }
+            }
+        }
+    }
+}

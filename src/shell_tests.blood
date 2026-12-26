@@ -1,0 +1,44 @@
+namespace trama
+
+test "a path's last part works for every system" {
+    assert file_name("C:\\Users\\me\\code") == "code"
+    assert file_name("/home/me/code/") == "code"
+    assert file_name("/") == "/" && file_name("pwsh.exe") == "pwsh.exe" && file_name("") == ""
+}
+
+test "folders are read from plain paths and local URLs only" {
+    assert reported_folder("C:\\a b", "pc", true) == .Some("C:\\a b")
+    assert reported_folder("file:///C:/a%20b", "pc", true) == .Some("C:/a b")
+    assert reported_folder("file://PC/home/me", "pc", false) == .Some("/home/me")
+    assert reported_folder("file://server/home/me", "pc", false) is .None
+    assert reported_folder("file:///bad%zz", "pc", false) is .None
+    assert reported_folder("a\nb", "pc", false) is .None
+}
+
+test "PowerShell gets the hook and other shells do not" {
+    assert shell_for("C:\\x\\pwsh.exe").power_shell
+    assert !shell_for("/bin/bash").power_shell && shell_for("cmd.exe").args.is_empty()
+}
+
+priv fn mods(ctrl: bool, shift: bool, alt: bool, super_key: bool) -> vt.KeyMods {
+    vt.KeyMods { ctrl, shift, alt, super_key }
+}
+
+test "shortcuts leave the shell's own Ctrl keys alone" {
+    let ctrl = mods(true, false, false, false)
+    let both = mods(true, true, false, false)
+    assert shortcut(key_of('w'), ctrl, false) is .None && shortcut(key_of('d'), ctrl, false) is .None
+    assert shortcut(key_of('w'), both, false) == .Some(.ClosePane)
+    assert shortcut(key_of('T'), both, false) == .Some(.NewTab)
+    assert shortcut(20, both, false) == .Some(.NewTab)
+    assert shortcut(9, ctrl, false) == .Some(.CycleTab(true)) && shortcut(9, both, false) == .Some(.CycleTab(false))
+    assert shortcut(key_of('3'), ctrl, false) == .Some(.SelectIndex(2))
+}
+
+test "macOS uses Command for the same actions" {
+    let cmd = mods(false, false, false, true)
+    assert shortcut(key_of('t'), cmd, true) == .Some(.NewTab)
+    assert shortcut(key_of('d'), cmd, true) == .Some(.Split(.Row))
+    assert shortcut(key_of('d'), mods(false, true, false, true), true) == .Some(.Split(.Column))
+    assert shortcut(key_of('t'), mods(true, true, false, false), true) is .None
+}
