@@ -29,6 +29,19 @@ A light terminal with vertical and horizontal tabs, tab groups and split panes, 
 
 There is no settings screen.
 
+## How light
+
+With one PowerShell tab open on Windows, next to Warp on the same laptop:
+
+| | Trama | Warp |
+|---|---:|---:|
+| Memory | **94 MB** | 423 MB |
+| CPU while idle, of one core | **0.36 %** | 1.06 % |
+| Size on disk | **4 MB** | 400 MB |
+| Printing a lot of text | 17 MB/s | **54 MB/s** |
+
+[All the numbers](docs/benchmarks.md), how they were taken and how to repeat them.
+
 ## Try it
 
 There are no releases yet, but every change is built and tested on GitHub. Open the latest green run of
