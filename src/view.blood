@@ -12,6 +12,9 @@ pub struct Pane {
     pub ended: bool
     /// The command picked with a click or the keyboard, by `Block.id`.
     pub selected: Option<u64>
+    /// The size last asked for. The pane waits a moment before it takes it, and asking again
+    /// would start the wait over.
+    pub asked: Option<vt.GridSize>
 }
 
 @derive(Copy, Eq, Show) pub enum RenameTarget { Tab(TabId), Group(GroupId) }
@@ -32,10 +35,17 @@ pub struct Model {
     pub rename: Option<Rename>
     pub drop: Option<Drop>
     pub commands: Vec<Command>
+    pub look: Palette
+    /// What is wrong with the settings, or other news, until it is clicked away.
+    pub notice: Vec<str>
 }
 
 pub const MENU_W: f32 = 220.0
 pub const MENU_ROW: f32 = 30.0
+priv const NOTICE_W: f32 = 560.0
+priv const NOTICE_ROW: f32 = 22.0
+/// Lines shown in a notice before it only counts the rest.
+priv const NOTICE_MOST: u64 = 5
 
 pub fn Model.pane(m: Model, id: PaneId) -> Option<u64> {
     for i in 0..m.panes.len() { if m.panes[i].id == id { return .Some(i) } }
@@ -88,10 +98,12 @@ pub fn Menu.rect(menu: Menu, w: f32, h: f32) -> Rect {
     Rect { x: std.f32.max(0.0, std.f32.min(menu.x, w - MENU_W - 4.0)), y: std.f32.max(0.0, std.f32.min(menu.y, h - tall - 4.0)), w: MENU_W, h: tall }
 }
 
-priv struct Palette { ground: ui.Color, strip: ui.Color, raised: ui.Color, hover: ui.Color, line: ui.Color, text: ui.Color, muted: ui.Color, accent: ui.Color, bad: ui.Color }
+@derive(Copy)
+pub struct Palette { ground: ui.Color, strip: ui.Color, raised: ui.Color, hover: ui.Color, line: ui.Color, text: ui.Color, muted: ui.Color, accent: ui.Color, bad: ui.Color }
 
-fn palette() -> Palette {
-    let t = ui.terminal.Theme.dark()
+/// The window's colors, mixed from those of the terminal so that both always match.
+pub fn palette(s: Settings) -> Palette {
+    let t = s.theme
     let (bg, fg) = (ui.terminal.srgb_to_ui(t.bg, 1.0), ui.terminal.srgb_to_ui(t.fg, 1.0))
     Palette {
         ground: bg
@@ -101,8 +113,8 @@ fn palette() -> Palette {
         line: ui.Color.over_srgb(bg, fg, 0.12)
         text: fg
         muted: ui.Color.over_srgb(bg, fg, 0.55)
-        accent: ui.Color.from_rgb(0x5EC8B5, 1.0)
-        bad: ui.Color.from_rgb(0xE5787F, 1.0)
+        accent: ui.terminal.srgb_to_ui(s.accent, 1.0)
+        bad: ui.Color.from_rgb(if s.dark { 0xE5787F } else { 0xC4334A }, 1.0)
     }
 }
 
@@ -133,12 +145,13 @@ fn line(mut v: ui.View<Command>, key: str, text: str, size: f32, face: u8, color
 }
 
 pub fn draw(m: Model, mut v: ui.View<Command>) {
-    let p = palette()
+    let p = m.look
     let ground = v.style(ui.Style { bg: .Some(p.ground), clip_children: true })
     v.stack("root", ui.Box { h: .Fill, style: ground }) { mut v =>
         draw_panes(m, p, mut v)
         draw_strip(m, p, mut v)
         if m.drop is .Some(d) { fill(mut v, "drop", 0, d.mark, p.accent, 1.0) }
+        if m.notice_rect() is .Some(r) { draw_notice(m, r, p, mut v) }
         if m.menu is .Some(menu) { draw_menu(menu, m.w, m.h, p, mut v) }
     }
 }
@@ -292,6 +305,31 @@ fn Model.tab_note(m: Model, t: u64) -> str {
 /// The text being typed over `target`, with a caret, while it is being renamed.
 fn Model.editing(m: Model, target: RenameTarget) -> Option<str> {
     if m.rename is .Some(r) && r.target == target { .Some("${r.text}▏") } else { .None }
+}
+
+/// Where the notice is, in the lower right corner of the panes.
+pub fn Model.notice_rect(m: Model) -> Option<Rect> {
+    if m.notice.is_empty() { return .None }
+    let area = m.content()
+    let w = std.f32.min(NOTICE_W, area.w - 24.0)
+    let h = std.num.min(m.notice.len(), NOTICE_MOST + 1).to_f32() * NOTICE_ROW + 16.0
+    if w < 80.0 { return .None }
+    .Some(Rect { x: area.x + area.w - w - 12.0, y: std.f32.max(area.y, area.y + area.h - h - 12.0), w, h })
+}
+
+fn draw_notice(m: Model, r: Rect, p: Palette, mut v: ui.View<Command>) {
+    let card = v.style(ui.Style { overlay: true, bg: .Some(ui.Color.over_srgb(p.ground, p.text, 0.09)), radius: 9.0, border_w: 1.0, border: .Some(p.line), shadow_blur: 18.0, shadow_dy: 6.0, shadow_alpha: 0.4 })
+    let ink = v.style(ui.Style { overlay: true, blocks_input: false, color: .Some(p.text), font: ui.Font.sized(12.5, ui.FACE_REGULAR) })
+    place(mut v, "notice", 0, r, card) { mut v =>
+        for i in 0..std.num.min(m.notice.len(), NOTICE_MOST + 1) {
+            let text = if i == NOTICE_MOST { "and ${m.notice.len() - NOTICE_MOST} more" } else { m.notice[i].clone() }
+            place(mut v, "notice_line", i, Rect { x: 12.0, y: 8.0 + i.to_f32() * NOTICE_ROW, w: r.w - 24.0, h: NOTICE_ROW }, ui.StyleId.none()) { mut v =>
+                v.row("text", ui.Box { h: .Fill, align: .Center }) { mut v =>
+                    v.text("t", ui.tokens.fit(text, ((r.w - 24.0) / 6.75).to_u64(), .Right), ink)
+                }
+            }
+        }
+    }
 }
 
 fn draw_menu(menu: Menu, w: f32, h: f32, p: Palette, mut v: ui.View<Command>) {

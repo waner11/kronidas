@@ -1,4 +1,4 @@
-/// Where the session lives on disk, and which window may write it.
+/// Where the session and the settings live on disk, and which window may write the session.
 namespace trama
 
 pub struct Store {
@@ -74,4 +74,26 @@ pub fn Store.save(mut store: Store, s: Session) needs { std.sys.Fs } {
         std.sys.Fs.write(store.path, std.bytes.of_str(text))?
         store.saved = text
     } catch { std.sys.IoError { .. } => {} }
+}
+
+/// The text of the settings file; empty when there is none, `.None` when it cannot be read now.
+pub fn read_settings(path: str) -> Option<str> needs { std.sys.Fs } {
+    if path.is_empty() || !file_exists(path) { return .Some("") }
+    let text = try { std.sys.Fs.read_text(path)? } catch {
+        std.sys.IoError { .. } => { return .None }
+        std.Malformed { .. } => { return .None }
+    }
+    .Some(text)
+}
+
+/// Makes the settings file if there is none. One that exists is never written to.
+pub fn make_settings(path: str, text: str) -> bool needs { std.sys.Fs } {
+    if path.is_empty() { return false }
+    if file_exists(path) { return true }
+    let dir = std.path.parent(path) catch { NotFound { .. } => { return false } }
+    try {
+        std.sys.Fs.make_dir_all(dir)?
+        std.sys.Fs.write(path, std.bytes.of_str(text))?
+        true
+    } catch { std.sys.IoError { .. } => false }
 }

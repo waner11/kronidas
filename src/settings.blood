@@ -1,0 +1,230 @@
+/// What a person chose in `settings.toml`: colors, font, shell and shortcuts. This file only reads
+/// text; `store.blood` finds the file. A setting that makes no sense keeps its usual value and is
+/// reported in `problems`, so one mistake never costs the rest.
+namespace trama
+
+pub struct Settings {
+    pub theme: ui.terminal.Theme
+    pub dark: bool
+    /// The color of selections and marks around the terminal text.
+    pub accent: ui.terminal.Srgb
+    /// A font family, or empty for the usual one.
+    pub font: str
+    pub font_pt: f32
+    /// A name from the shell menu or a program, or empty for the first shell found.
+    pub shell: str
+    pub keys: Vec<Binding>
+    pub problems: Vec<str>
+}
+
+/// The text is not TOML, so nothing in it can be used.
+pub struct Unreadable { pub why: str }
+
+pub fn Settings.usual(mac: bool) -> Settings {
+    Settings { theme: ui.terminal.Theme.dark(), dark: true, accent: usual_accent(true), font: "", font_pt: FONT_PT, shell: "", keys: usual_keys(mac), problems: [] }
+}
+
+fn usual_accent(dark: bool) -> ui.terminal.Srgb {
+    if dark { ui.terminal.Srgb { r: 0x5E, g: 0xC8, b: 0xB5 } } else { ui.terminal.Srgb { r: 0x0E, g: 0x85, b: 0x74 } }
+}
+
+pub fn Settings.parse(text: str, mac: bool) -> Settings fails { Unreadable } {
+    // Some Windows editors put this mark in front.
+    let plain = if text.starts_with("\u{FEFF}") { text[3..text.len()].clone() } else { text.clone() }
+    let doc = toml.parse(plain) catch { toml.Error { line, msg, .. } => fail Unreadable { why: "line $line: $msg" } }
+    let s = Settings.usual(mac)
+    let toml.Value.Table { entries } = doc else { return s }
+    // The colors go over the theme, wherever each of them is written.
+    for e in entries { if e.key == "theme" { s.read_theme(e.value) } }
+    for e in entries {
+        if e.key == "theme" { continue }
+        if e.key == "colors" { s.read_colors(e.value) }
+        else if e.key == "keys" { s.read_keys(e.value, mac) }
+        else if e.key == "font" { s.font = s.read_text("font", e.value) }
+        else if e.key == "shell" { s.shell = s.read_text("shell", e.value) }
+        else if e.key == "font_size" { s.read_size(e.value) }
+        else { s.problems.push("${e.key}: there is no such setting") }
+    }
+    s
+}
+
+fn Settings.read_text(mut s: Settings, name: str, v: toml.Value) -> str {
+    if v is .Str { v: text } { return text.trim() }
+    s.problems.push("$name: this has to be text in quotes")
+    ""
+}
+
+fn Settings.read_theme(mut s: Settings, v: toml.Value) {
+    let name = s.read_text("theme", v)
+    if name == "light" {
+        s.theme = ui.terminal.Theme.light()
+        s.dark = false
+        s.accent = usual_accent(false)
+    } else if name != "dark" && !name.is_empty() {
+        s.problems.push("theme: \"$name\" is not \"dark\" or \"light\"")
+    }
+}
+
+fn Settings.read_size(mut s: Settings, v: toml.Value) {
+    let size: f32 = match v {
+        .Int { v: n } => n.to_f32()
+        .Float { v: x } => x.to_f32()
+        _ => 0.0
+    }
+    if size >= FONT_MIN && size <= FONT_MAX { s.font_pt = size } else { s.problems.push("font_size: this has to be a number from 8 to 32") }
+}
+
+fn Settings.read_colors(mut s: Settings, v: toml.Value) {
+    let .Table { entries } = v else {
+        s.problems.push("colors: this has to be a [colors] section")
+        return
+    }
+    let accent: Option<ui.terminal.Srgb> = .None
+    for e in entries {
+        if e.key == "palette" {
+            s.read_palette(e.value)
+            continue
+        }
+        let known = e.key == "background" || e.key == "foreground" || e.key == "cursor" || e.key == "selection" || e.key == "accent"
+        if !known {
+            s.problems.push("colors.${e.key}: there is no such color")
+            continue
+        }
+        let .Some(c) = color_from(e.value) else {
+            s.problems.push("colors.${e.key}: this has to be a color such as \"#1e90ff\"")
+            continue
+        }
+        if e.key == "background" {
+            s.theme.bg = c
+            s.theme.cursor_text = c
+            s.dark = ui.terminal.srgb_contrast_ratio(c, ui.terminal.Srgb { r: 255, g: 255, b: 255 }) > ui.terminal.srgb_contrast_ratio(c, ui.terminal.Srgb { r: 0, g: 0, b: 0 })
+        } else if e.key == "foreground" { s.theme.fg = c } else if e.key == "cursor" { s.theme.cursor = c } else if e.key == "selection" { s.theme.selection_bg = c } else { accent = .Some(c) }
+    }
+    s.accent = accent ?? usual_accent(s.dark)
+}
+
+fn Settings.read_palette(mut s: Settings, v: toml.Value) {
+    let found: Vec<ui.terminal.Srgb> = []
+    if v is .Array { items } { for item in items { if color_from(item) is .Some(c) { found.push(c) } } }
+    if found.len() == 16 && v is .Array { items } && items.len() == 16 {
+        for i in 0..16u64 { s.theme.ansi[i] = found[i] }
+    } else {
+        s.problems.push("colors.palette: this has to be a list of 16 colors such as \"#1e90ff\"")
+    }
+}
+
+/// A color written `#rrggbb`.
+fn color_from(v: toml.Value) -> Option<ui.terminal.Srgb> {
+    let .Str { v: text } = v else { return .None }
+    if text.len() != 7 || text.byte(0) != '#' { return .None }
+    let digits = [0u8; 6]
+    for i in 0..6u64 {
+        digits[i] = hex(text.byte(i + 1))
+        if digits[i] > 15 { return .None }
+    }
+    .Some(ui.terminal.Srgb { r: digits[0] * 16 + digits[1], g: digits[2] * 16 + digits[3], b: digits[4] * 16 + digits[5] })
+}
+
+/// An action written here has only the shortcuts given, and they are taken from any other action.
+fn Settings.read_keys(mut s: Settings, v: toml.Value, mac: bool) {
+    let .Table { entries } = v else {
+        s.problems.push("keys: this has to be a [keys] section")
+        return
+    }
+    let own: Vec<Binding> = []
+    let known = actions(mac)
+    for e in entries {
+        let command: Option<Command> = .None
+        for a in known { if a.name == e.key { command = .Some(a.command) } }
+        let .Some(c) = command else {
+            s.problems.push("keys.${e.key}: there is no such action")
+            continue
+        }
+        let texts: Vec<str> = []
+        let good = true
+        match e.value {
+            .Str { v: text } => { if !text.trim().is_empty() { texts.push(text.clone()) } }
+            .Array { items } => { for item in items { if item is .Str { v: text } { texts.push(text.clone()) } else { good = false } } }
+            _ => good = false
+        }
+        let chords: Vec<Chord> = []
+        for text in texts {
+            if Chord.parse(text) is .Some(chord) { chords.push(chord) } else {
+                s.problems.push("keys.${e.key}: \"$text\" is not a shortcut such as \"ctrl+shift+t\"")
+            }
+        }
+        if !good { s.problems.push("keys.${e.key}: this has to be a shortcut in quotes or a list of them") }
+        // With nothing usable written, the usual shortcut is better than none.
+        if chords.is_empty() && (!good || !texts.is_empty()) { continue }
+        let left: Vec<Binding> = []
+        for b in s.keys { if b.command != c { left.push(b) } }
+        s.keys = move left
+        for chord in chords {
+            let taken = false
+            for b in own { if b.chord == chord { taken = true } }
+            if taken { s.problems.push("keys.${e.key}: another action has the same shortcut") } else { own.push(Binding { chord, command: c }) }
+        }
+    }
+    for b in s.keys {
+        let taken = false
+        for mine in own { if mine.chord == b.chord { taken = true } }
+        if !taken { own.push(b) }
+    }
+    s.keys = move own
+}
+
+priv const TEMPLATE: str = r##"# Trama settings. Changes apply when this file is saved.
+# A line that starts with # is off: delete the # to use it.
+
+# "dark" or "light".
+#theme = "dark"
+
+# A monospaced font installed on this computer, and its size from 8 to 32.
+#font = "<FONT>"
+#font_size = 14
+
+# What new tabs start: a name from the right-click menu of the + button, or a program.
+#shell = "<SHELL>"
+
+[colors]
+# These go over the theme.
+#background = "<BACKGROUND>"
+#foreground = "<FOREGROUND>"
+#cursor = "<CURSOR>"
+#selection = "<SELECTION>"
+#accent = "<ACCENT>"
+# The 16 colors programs use: black, red, green, yellow, blue, magenta, cyan, white, then bright.
+#palette = [<PALETTE>]
+
+[keys]
+# One shortcut, a list such as ["ctrl+shift+t", "f2"], or [] for none.
+"##
+
+/// The file made for a person who has none: every setting with its usual value, switched off.
+pub fn settings_template(mac: bool, windows: bool) -> str {
+    let font = if mac { "Menlo" } else if windows { "Cascadia Mono" } else { "DejaVu Sans Mono" }
+    let shell = if windows { "Git Bash" } else { "zsh" }
+    let t = ui.terminal.Theme.dark()
+    let palette: Vec<str> = []
+    for i in 0..16u64 { palette.push("\"${color_text(t.ansi[i])}\"") }
+    let out = TEMPLATE
+    let values: Vec<(str, str)> = [
+        ("FONT", font), ("SHELL", shell), ("BACKGROUND", color_text(t.bg)), ("FOREGROUND", color_text(t.fg)), ("CURSOR", color_text(t.cursor))
+        ("SELECTION", color_text(t.selection_bg)), ("ACCENT", color_text(usual_accent(true))), ("PALETTE", std.text.join(palette, ", "))
+    ]
+    for (name, value) in values { out = out.replace("<$name>", value) }
+    for a in actions(mac) {
+        let parts = a.keys.split(" ")
+        out = if parts.len() == 1 { "$out#${a.name} = \"${a.keys}\"\n" } else { "$out#${a.name} = [\"${std.text.join(parts, "\", \"")}\"]\n" }
+    }
+    out
+}
+
+fn color_text(c: ui.terminal.Srgb) -> str {
+    let digits = "0123456789abcdef"
+    let out = "#"
+    for part in [c.r, c.g, c.b] {
+        for d in [(part / 16).to_u64(), (part % 16).to_u64()] { out.push(digits[d..d + 1]) }
+    }
+    out
+}

@@ -18,10 +18,25 @@ priv const HOOK_ENV: str = "TRAMA_SHELL_HOOK"
 priv const POWER_SHELL_START: str = ". ([scriptblock]::Create($$env:TRAMA_SHELL_HOOK)); Remove-Item Env:TRAMA_SHELL_HOOK"
 priv const FISH_START: str = "printf '%s' \"$$TRAMA_SHELL_HOOK\" | source; set -e TRAMA_SHELL_HOOK"
 
-/// Installed shells, the preferred one first. `TRAMA_SHELL` names a program to put ahead of all.
-pub fn find_shells() -> Vec<Shell> needs { std.sys.Env, std.sys.Fs } {
+/// Installed shells, the one to start first. `TRAMA_SHELL` names a program to put ahead of all;
+/// without it, `wanted` is a name from the list or a program. False when `wanted` is not there.
+pub fn find_shells(wanted: str) -> (Vec<Shell>, bool) needs { std.sys.Env, std.sys.Fs } {
+    let all = installed_shells()
+    let own = std.sys.Env.var("TRAMA_SHELL") ?? ""
     let out: Vec<Shell> = []
-    if std.sys.Env.var("TRAMA_SHELL") is .Some(own) && !own.is_empty() { out.push(shell_for(own)) }
+    if !own.is_empty() { out.push(shell_for(own)) } else if !wanted.is_empty() {
+        for i in 0..all.len() {
+            if out.is_empty() && std.text.eq_ignore_ascii_case(all[i].name, wanted) { if all.try_remove(i) is .Some(s) { out.push(move s) } }
+        }
+        if out.is_empty() && program_exists(wanted) { out.push(shell_for(wanted)) }
+    }
+    let found = !out.is_empty() || wanted.is_empty()
+    for s in move all { out.push(move s) }
+    (move out, found)
+}
+
+fn installed_shells() -> Vec<Shell> needs { std.sys.Env, std.sys.Fs } {
+    let out: Vec<Shell> = []
     if std.os.target() is .Windows {
         if on_path("pwsh.exe") { out.push(Shell { name: "PowerShell 7", ..shell_for("pwsh.exe") }) }
         out.push(Shell { name: "Windows PowerShell", ..shell_for("powershell.exe") })
@@ -188,10 +203,15 @@ fn file_exists(path: str) -> bool needs { std.sys.Fs } {
 }
 
 fn on_path(program: str) -> bool needs { std.sys.Env, std.sys.Fs } {
-    for dir in (std.sys.Env.var("PATH") ?? "").split(";") {
-        if !dir.is_empty() && file_exists("${dir}\\${program}") { return true }
+    for dir in (std.sys.Env.var("PATH") ?? "").split(if std.os.target() is .Windows { ";" } else { ":" }) {
+        if !dir.is_empty() && file_exists("$dir/$program") { return true }
     }
     false
+}
+
+fn program_exists(program: str) -> bool needs { std.sys.Env, std.sys.Fs } {
+    if program.contains("/") || program.contains("\\") { return file_exists(program) }
+    on_path(program) || (std.os.target() is .Windows && on_path("$program.exe"))
 }
 
 /// The folder in a shell's report: a plain path (OSC 9;9) or a `file://` URL (OSC 7). A URL from

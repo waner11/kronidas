@@ -9,7 +9,7 @@ priv fn model(ws: Workspace) -> Model {
 }
 
 priv fn with_panes(ws: Workspace, move waiting: Vec<Waiting>) -> Model {
-    Model { ws: ws.clone(), panes: [], waiting: move waiting, strip: .Horizontal, side_w: 300.0, scroll: 0, w: 900.0, h: 600.0, menu: .None, rename: .None, drop: .None, commands: [] }
+    Model { ws: ws.clone(), panes: [], waiting: move waiting, strip: .Horizontal, side_w: 300.0, scroll: 0, w: 900.0, h: 600.0, menu: .None, rename: .None, drop: .None, commands: [], look: palette(Settings.usual(false)), notice: [] }
 }
 
 test "a window comes back as it was" {
@@ -26,15 +26,15 @@ test "a window comes back as it was" {
     ws.tabs[0].name = "código"
     ws.active = 2
     let before = model(ws)
-    let text = std.json.encode(Session.of(before, 16.0))
+    let text = std.json.encode(Session.of(before, 2.0))
     let .Some(s) = Session.parse(text) else { fail NotFound {} }
-    assert s.horizontal && s.side_width == 300.0 && s.font == 16.0 && s.width == 900.0
+    assert s.horizontal && s.side_width == 300.0 && s.zoom == 2.0 && s.width == 900.0
     let .Some(o) = s.open() else { fail NotFound {} }
     assert o.ws.tabs.len() == 3 && o.ws.active == 2 && o.ws.groups.len() == 1
     assert o.ws.groups[0].name == "api \"ñ\"" && o.ws.groups[0].collapsed && o.ws.tabs[0].name == "código"
     assert o.waiting.len() == 5
     let after = with_panes(o.ws, o.waiting.clone())
-    assert std.json.encode(Session.of(after, 16.0).tabs[1]) == std.json.encode(Session.of(before, 16.0).tabs[1])
+    assert std.json.encode(Session.of(after, 2.0).tabs[1]) == std.json.encode(Session.of(before, 2.0).tabs[1])
     let area = Rect { x: 0.0, y: 0.0, w: 401.0, h: 301.0 }
     let (old, new) = (before.ws.tabs[0].layout(area), after.ws.tabs[0].layout(area))
     for i in 0..3u64 {
@@ -49,8 +49,8 @@ test "damaged or unknown files are refused" {
 }
 
 test "numbers outside what a window can use are pulled back" {
-    let .Some(s) = Session.parse("{\"version\":1,\"side_width\":-5,\"font\":900,\"width\":1,\"height\":99999999}") else { fail NotFound {} }
-    assert s.side_width == SIDE_MIN_W && s.font == FONT_MAX && s.width == WINDOW_MIN_W && s.height == 8000.0
+    let .Some(s) = Session.parse("{\"version\":1,\"side_width\":-5,\"font\":14,\"zoom\":900,\"width\":1,\"height\":99999999}") else { fail NotFound {} }
+    assert s.side_width == SIDE_MIN_W && s.zoom == FONT_MAX - FONT_MIN && s.width == WINDOW_MIN_W && s.height == 8000.0
     assert s.open() is .None
 }
 
@@ -66,7 +66,7 @@ test "tabs that loop or point nowhere are left out and the rest open" {
 }
 
 test "panes made after reopening never reuse an id" {
-    let s = Session.of(model(Workspace.new()), 14.0)
+    let s = Session.of(model(Workspace.new()), 0.0)
     let .Some(o) = s.open() else { fail NotFound {} }
     let old = o.waiting[0].id
     let (_, pane) = o.ws.add_tab(.None)

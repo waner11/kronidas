@@ -13,19 +13,21 @@ pub fn needs_x11(desktop: str, wayland: str, display: str) -> bool {
     false
 }
 
-pub fn open_window(w: f32, h: f32) -> ui.Window needs { std.sys.Env, ui.WindowHost, DesktopSys } {
+pub fn open_window(w: f32, h: f32, dark: bool) -> ui.Window needs { std.sys.Env, ui.WindowHost, DesktopSys } {
     let wayland = std.sys.Env.var("WAYLAND_DISPLAY") ?? ""
     let x11 = std.os.target() is .Linux && needs_x11(std.sys.Env.var("XDG_CURRENT_DESKTOP") ?? "", wayland, std.sys.Env.var("DISPLAY") ?? "")
     if x11 { set_wayland("") }
-    let sh = open_here(w, h)
+    let sh = open_here(w, h, dark)
     // Programs started in the terminal still need it.
     if x11 { set_wayland(wayland) }
-    if sh.is_open() || !x11 { sh } else { open_here(w, h) }
+    if sh.is_open() || !x11 { sh } else { open_here(w, h, dark) }
 }
 
-fn open_here(w: f32, h: f32) -> ui.Window needs { ui.WindowHost } {
-    ui.Window.open(w, h, "Trama", ui.tokens.Theme.Dark, ui.SurfaceMode.Standard { start_hidden: true, tabbed: true, min_w_pt: WINDOW_MIN_W, min_h_pt: WINDOW_MIN_H })
+fn open_here(w: f32, h: f32, dark: bool) -> ui.Window needs { ui.WindowHost } {
+    ui.Window.open(w, h, "Trama", window_theme(dark), ui.SurfaceMode.Standard { start_hidden: true, tabbed: true, min_w_pt: WINDOW_MIN_W, min_h_pt: WINDOW_MIN_H })
 }
+
+pub fn window_theme(dark: bool) -> ui.tokens.Theme { if dark { .Dark } else { .Light } }
 
 fn set_wayland(value: str) needs { DesktopSys } {
     if !(std.os.target() is .Linux) { return }

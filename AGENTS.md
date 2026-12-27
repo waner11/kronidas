@@ -19,8 +19,12 @@ does.
 - `session.json` is not trusted: `session.blood` checks every number and index, and shells are matched
   by name, never run from the file. Never save terminal output. Change `SESSION_VERSION` when old
   files would be misread.
-- When trying the window, point `LOCALAPPDATA` (or `XDG_STATE_HOME`) at a scratch folder so your own
-  session is left alone.
+- `settings.toml` belongs to the person: make it when they ask and there is none, never write to one that
+  exists. A bad value keeps its usual one and adds to `problems`; it never stops Trama or the other
+  settings. A new action needs only a line in `actions`, which also feeds the file Trama makes.
+- When trying the window, point `LOCALAPPDATA` and `APPDATA` (or `XDG_STATE_HOME` and
+  `XDG_CONFIG_HOME`) at scratch folders so your own session and settings are left alone. A program
+  started from a background job in Git Bash ignores Ctrl+C, and so does all it starts.
 - GNOME draws no title bar for Wayland windows and Blood has no way to drag one, so
   `desktop.blood` sends GNOME through XWayland. Drop that once Blood draws its own.
 - Warp's code is AGPL. Ideas are fine; do not copy or translate its source.

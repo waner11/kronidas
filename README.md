@@ -25,8 +25,9 @@ A light terminal with vertical and horizontal tabs, tab groups and split panes, 
   starts when you first look at its tab, so remembered tabs cost next to nothing.
 - 10,000 lines of history per pane, plus search, links, copy and paste
   from Blood's terminal packages.
+- Colors, font, shell and shortcuts in one text file that applies as you save it.
 
-There are no settings yet.
+There is no settings screen.
 
 ## Use
 
@@ -44,12 +45,45 @@ There are no settings yet.
 | Copy the output of the selected or last command | Ctrl+Shift+O | Cmd+O |
 | Copy / paste / find | Ctrl+Shift+C / V / F | Cmd+C / V / F |
 | Text size | Ctrl and + - 0 | Cmd and + - 0 |
+| Open the settings | Ctrl+Shift+, | Cmd+, |
 
-Right-click a tab or a group for everything else, and right-click **+** to pick a shell. Right-click
+Right-click a tab or a group for everything else, and right-click **+** to pick a shell or
+open the settings. Right-click
 a command to copy parts of it. With a command selected and no text selected, Copy takes the command and
 its output; Escape lets go of it.
 
-`trama FOLDER` adds a tab in that folder. `TRAMA_SHELL` names the shell to start first.
+`trama FOLDER` adds a tab in that folder. `TRAMA_SHELL` names the shell to start first,
+ahead of the one in the settings.
+
+## Settings
+
+They live in `trama/settings.toml`, in `%APPDATA%` on Windows and in `$XDG_CONFIG_HOME` or `~/.config`
+elsewhere. Open it from Trama and, if there is none, it is made for you with every setting listed and
+switched off. For example:
+
+```toml
+theme = "light"               # or "dark"
+font = "Consolas"             # any monospaced font you have installed
+font_size = 15
+shell = "Git Bash"            # a name from the + menu, or a program
+
+[colors]                      # these go over the theme
+background = "#fdf6e3"
+accent = "#cb4b16"
+
+[keys]
+new_tab = ["ctrl+shift+t", "f2"]
+copy = "ctrl+c"               # with nothing to copy it still stops the running program
+paste = "ctrl+v"
+rename_tab = []               # no shortcut
+```
+
+- Changes apply about a second after you save, except the shell, which is for new tabs.
+- A setting Trama cannot use keeps its usual value, and a notice in the corner says which one and why.
+  If the file cannot be read as TOML at all, the settings in use stay.
+- A shortcut needs Ctrl, Alt or Cmd, unless it is a function key, or Shift with a key such as Insert.
+  Giving it to one action takes it from any other.
+- Zooming with the keyboard is added to `font_size`, and Ctrl+0 (Cmd+0) goes back to it.
 
 ## How command blocks work
 
@@ -105,11 +139,13 @@ Blood is pre-alpha and changes without notice, so `package.blood` pins the exact
 |---|---|
 | `src/workspace.blood` | Tabs, groups and split panes as plain data |
 | `src/layout.blood` | Every rectangle: panes, dividers, the tab strip and drop targets |
-| `src/command.blood` | What a person can ask for, and its shortcuts |
+| `src/command.blood` | What a person can ask for |
+| `src/keys.blood` | The shortcut of each action, and reading and matching them |
+| `src/settings.blood` | Reading the settings, and the file made for a new person |
 | `src/shell.blood` | Finding and starting shells, and having them mark their commands |
 | `src/blocks.blood` | Grouping each command with its output, and reading their text |
 | `src/session.blood` | What is remembered, and checking it when it is read back |
-| `src/store.blood` | The session file and which window may write it |
+| `src/store.blood` | The session and settings files, and which window may write the session |
 | `src/desktop.blood` | Opening the window where a Linux desktop gives it a title bar |
 | `src/view.blood` | Drawing |
 | `src/main.blood` | The window, its input, and the loop that feeds the panes |

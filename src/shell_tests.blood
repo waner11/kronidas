@@ -32,28 +32,3 @@ test "Command Prompt keeps its own prompt between the marks" {
     assert once.contains("133;A$$E\\$$P$$G$$E]133;B")
     assert marked_prompt("hi$$G").contains("133;A$$E\\hi$$G$$E]133;B") && marked_prompt(once) == once
 }
-
-priv fn mods(ctrl: bool, shift: bool, alt: bool, super_key: bool) -> vt.KeyMods {
-    vt.KeyMods { ctrl, shift, alt, super_key }
-}
-
-test "shortcuts leave the shell's own Ctrl keys alone" {
-    let ctrl = mods(true, false, false, false)
-    let both = mods(true, true, false, false)
-    assert shortcut(key_of('w'), ctrl, false) is .None && shortcut(key_of('d'), ctrl, false) is .None
-    assert shortcut(key_of('w'), both, false) == .Some(.ClosePane)
-    assert shortcut(key_of('T'), both, false) == .Some(.NewTab)
-    assert shortcut(20, both, false) == .Some(.NewTab)
-    assert shortcut(9, ctrl, false) == .Some(.CycleTab(true)) && shortcut(9, both, false) == .Some(.CycleTab(false))
-    assert shortcut(key_of('c'), ctrl, false) is .None && shortcut(key_of('c'), both, false) == .Some(.Copy)
-    assert shortcut(ui.engine.HOST_KEY_UP, both, false) == .Some(.StepBlock(true)) && shortcut(ui.engine.HOST_KEY_UP, ctrl, false) is .None
-    assert shortcut(key_of('3'), ctrl, false) == .Some(.SelectIndex(2))
-}
-
-test "macOS uses Command for the same actions" {
-    let cmd = mods(false, false, false, true)
-    assert shortcut(key_of('t'), cmd, true) == .Some(.NewTab)
-    assert shortcut(key_of('d'), cmd, true) == .Some(.Split(.Row))
-    assert shortcut(key_of('d'), mods(false, true, false, true), true) == .Some(.Split(.Column))
-    assert shortcut(key_of('t'), mods(true, true, false, false), true) is .None
-}

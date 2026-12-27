@@ -1,0 +1,108 @@
+namespace trama
+
+priv fn mods(ctrl: bool, shift: bool, alt: bool, super_key: bool) -> vt.KeyMods {
+    vt.KeyMods { ctrl, shift, alt, super_key }
+}
+
+test "shortcuts leave the shell's own Ctrl keys alone" {
+    let keys = usual_keys(false)
+    let ctrl = mods(true, false, false, false)
+    let both = mods(true, true, false, false)
+    assert shortcut(key_of('w'), ctrl, keys) is .None && shortcut(key_of('d'), ctrl, keys) is .None && shortcut(key_of('t'), mods(false, false, false, false), keys) is .None
+    assert shortcut(key_of('w'), both, keys) == .Some(.ClosePane)
+    assert shortcut(key_of('T'), both, keys) == .Some(.NewTab)
+    assert shortcut(20, both, keys) == .Some(.NewTab)
+    assert shortcut(9, ctrl, keys) == .Some(.CycleTab(true)) && shortcut(9, both, keys) == .Some(.CycleTab(false))
+    assert shortcut(key_of('c'), ctrl, keys) is .None && shortcut(key_of('c'), both, keys) == .Some(.Copy)
+    assert shortcut(ui.engine.HOST_KEY_UP, both, keys) == .Some(.StepBlock(true)) && shortcut(ui.engine.HOST_KEY_UP, ctrl, keys) is .None
+    assert shortcut(key_of('3'), ctrl, keys) == .Some(.SelectIndex(2))
+    assert shortcut(ui.engine.HOST_KEY_LEFT, mods(false, false, true, false), keys) == .Some(.Focus(.Left))
+}
+
+test "macOS uses Command for the same actions" {
+    let keys = usual_keys(true)
+    let cmd = mods(false, false, false, true)
+    assert shortcut(key_of('t'), cmd, keys) == .Some(.NewTab)
+    assert shortcut(key_of('d'), cmd, keys) == .Some(.Split(.Row))
+    assert shortcut(key_of('d'), mods(false, true, false, true), keys) == .Some(.Split(.Column))
+    assert shortcut(key_of('t'), mods(true, true, false, false), keys) is .None
+}
+
+test "signs count however the system reports them" {
+    let keys = usual_keys(false)
+    let (ctrl, both) = (mods(true, false, false, false), mods(true, true, false, false))
+    for (key, held) in [(key_of('='), ctrl), (key_of('='), both), (key_of('+'), ctrl), (key_of('+'), both)] { assert shortcut(key, held, keys) == .Some(.Zoom(1)) }
+    assert shortcut(key_of(','), both, keys) == .Some(.OpenSettings) && shortcut(key_of('<'), both, keys) == .Some(.OpenSettings)
+    assert shortcut(key_of(','), ctrl, keys) is .None && shortcut(key_of('-'), ctrl, keys) == .Some(.Zoom(-1))
+}
+
+test "shortcuts are read however they are spelled" {
+    assert Chord.parse("Ctrl + Shift + T") == Chord.parse("shift+control+t") && Chord.parse("ctrl+t") is .Some
+    assert Chord.parse("ctrl++") == Chord.parse("ctrl+plus") && Chord.parse("ctrl++") is .Some
+    assert Chord.parse("f5") is .Some && Chord.parse("shift+insert") is .Some && Chord.parse("ctrl+ñ") is .Some
+    for text in ["", "t", "shift+t", "space", "enter", "shift+tab", "ctrl", "ctrl+", "ctrl+shift", "hyper+t", "ctrl+tt", "f13", "+", "++", "ctrl+t+x"] { assert Chord.parse(text) is .None }
+}
+
+test "every action has its own name and shortcuts that can be read" {
+    for mac in [false, true] {
+        let (all, keys) = (actions(mac), usual_keys(mac))
+        let count: u64 = 0
+        for i in 0..all.len() {
+            count += all[i].keys.split(" ").len()
+            for j in 0..i { assert all[i].name != all[j].name }
+        }
+        assert keys.len() == count
+        for i in 0..keys.len() { for j in 0..i { assert keys[i].chord != keys[j].chord } }
+    }
+}
+
+test "no settings mean the usual ones" {
+    let s = Settings.parse("", false)?
+    assert s.problems.is_empty() && s.dark && s.font.is_empty() && s.shell.is_empty() && s.font_pt == FONT_PT && s.keys == usual_keys(false)
+}
+
+test "settings are read" {
+    let s = Settings.parse("\u{FEFF}theme = \"light\"\nfont = \" Consolas \"\nfont_size = 16\nshell = \"Git Bash\"\n[colors]\ncursor = \"#1E90ff\"\n", false)?
+    assert s.problems.is_empty() && !s.dark && s.font == "Consolas" && s.font_pt == 16.0 && s.shell == "Git Bash"
+    assert s.theme.cursor == ui.terminal.Srgb { r: 0x1E, g: 0x90, b: 0xFF } && s.theme.bg == ui.terminal.Theme.light().bg && s.accent == usual_accent(false)
+}
+
+test "the background decides whether a look is dark" {
+    let s = Settings.parse("colors.background = \"#fffff0\"\ntheme = \"dark\"", false)?
+    assert s.problems.is_empty() && !s.dark && s.accent == usual_accent(false)
+    assert Settings.parse("theme = \"light\"\n[colors]\nbackground = \"#101010\"\naccent = \"#ff0000\"", false)?.dark
+}
+
+test "a mistake is reported and costs nothing else" {
+    let s = Settings.parse("theme = \"blue\"\nfont = 3\nfont_size = 90\nsize = 1\nshell = \"fish\"\n[colors]\ncursor = \"red\"\nborder = \"#000000\"\npalette = [\"#000000\"]\naccent = \"#12345g\"\n[keys]\nnew_tab = \"t\"\nfly = \"f2\"\nfind = 7\npaste = \"ctrl+v\"", false)?
+    assert s.problems.len() == 11 && s.shell == "fish" && s.font_pt == FONT_PT && s.theme == ui.terminal.Theme.dark()
+    assert shortcut(key_of('t'), mods(true, true, false, false), s.keys) == .Some(.NewTab)
+    assert shortcut(key_of('v'), mods(true, false, false, false), s.keys) == .Some(.Paste)
+    let broken = try {
+        let _ = Settings.parse("theme = \"dark\"\nfont = ", false)?
+        ""
+    } catch { Unreadable { why } => why }
+    assert broken.starts_with("line 2: ")
+}
+
+test "a shortcut given to an action is taken from the others" {
+    let s = Settings.parse("[keys]\nnew_tab = [\"f2\", \"ctrl+shift+w\"]\nfind = []\ncopy = \"f2\"", false)?
+    let both = mods(true, true, false, false)
+    assert shortcut(ui.engine.HOST_KEY_F1 + 1, mods(false, false, false, false), s.keys) == .Some(.NewTab)
+    assert shortcut(key_of('w'), both, s.keys) == .Some(.NewTab)
+    assert shortcut(key_of('t'), both, s.keys) is .None && shortcut(key_of('f'), both, s.keys) is .None
+    assert s.problems.len() == 1
+}
+
+test "the file made for a new person says what the usual settings are" {
+    for mac in [false, true] {
+        let text = settings_template(mac, !mac)
+        let off = Settings.parse(text, mac)?
+        assert off.problems.is_empty() && off.keys == usual_keys(mac)
+        let on = ""
+        for row in text.split("\n") { on = if row.starts_with("#") && !row.starts_with("# ") { "$on${row[1..row.len()]}\n" } else { "$on$row\n" } }
+        let s = Settings.parse(on, mac)?
+        assert s.problems.is_empty() && s.theme == ui.terminal.Theme.dark() && s.accent == usual_accent(true) && s.font_pt == FONT_PT
+        assert !s.font.is_empty() && !s.shell.is_empty() && s.keys == usual_keys(mac)
+    }
+}

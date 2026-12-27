@@ -1,0 +1,143 @@
+/// Keyboard shortcuts: which actions have one, how they are written and which one a key press is.
+namespace trama
+
+/// A key with its modifiers. `key` is a character in lowercase or a `HOST_KEY_` code.
+@derive(Copy, Eq, Show)
+pub struct Chord {
+    pub key: i32
+    pub ctrl: bool
+    pub alt: bool
+    pub shift: bool
+    pub super_key: bool
+}
+
+@derive(Copy, Eq, Show)
+pub struct Binding { pub chord: Chord, pub command: Command }
+
+/// Something a person can put a shortcut on, under the name settings use.
+pub struct Action {
+    pub name: str
+    pub command: Command
+    /// The usual shortcuts, separated by spaces. Outside macOS the shell owns Ctrl+letter, so
+    /// Trama takes Ctrl+Shift+letter; on macOS it takes Cmd.
+    pub keys: str
+}
+
+fn action(name: str, command: Command, keys: str, mac_keys: str, mac: bool) -> Action {
+    Action { name: name.clone(), command, keys: if mac { mac_keys.clone() } else { keys.clone() } }
+}
+
+pub fn actions(mac: bool) -> Vec<Action> {
+    let out: Vec<Action> = [
+        action("new_tab", .NewTab, "ctrl+shift+t", "cmd+t", mac)
+        action("close_pane", .ClosePane, "ctrl+shift+w", "cmd+w", mac)
+        action("next_tab", .CycleTab(true), "ctrl+tab", "ctrl+tab", mac)
+        action("previous_tab", .CycleTab(false), "ctrl+shift+tab", "ctrl+shift+tab", mac)
+        action("split_right", .Split(.Row), "ctrl+shift+d", "cmd+d", mac)
+        action("split_down", .Split(.Column), "ctrl+shift+e", "cmd+shift+d", mac)
+        action("focus_left", .Focus(.Left), "alt+left", "cmd+alt+left", mac)
+        action("focus_right", .Focus(.Right), "alt+right", "cmd+alt+right", mac)
+        action("focus_up", .Focus(.Up), "alt+up", "cmd+alt+up", mac)
+        action("focus_down", .Focus(.Down), "alt+down", "cmd+alt+down", mac)
+        action("new_group", .GroupActive, "ctrl+shift+g", "cmd+g", mac)
+        action("rename_tab", .RenameActive, "ctrl+shift+r", "cmd+r", mac)
+        action("toggle_sidebar", .ToggleStrip, "ctrl+shift+b", "cmd+b", mac)
+        action("previous_command", .StepBlock(true), "ctrl+shift+up", "cmd+up", mac)
+        action("next_command", .StepBlock(false), "ctrl+shift+down", "cmd+down", mac)
+        action("copy_output", .CopyBlock(.Output), "ctrl+shift+o", "cmd+o", mac)
+        action("copy", .Copy, "ctrl+shift+c", "cmd+c", mac)
+        action("paste", .Paste, "ctrl+shift+v", "cmd+v", mac)
+        action("find", .Find, "ctrl+shift+f", "cmd+f", mac)
+        action("zoom_in", .Zoom(1), "ctrl+= ctrl++", "cmd+= cmd++", mac)
+        action("zoom_out", .Zoom(-1), "ctrl+-", "cmd+-", mac)
+        action("zoom_reset", .Zoom(0), "ctrl+0", "cmd+0", mac)
+        action("settings", .OpenSettings, "ctrl+shift+,", "cmd+,", mac)
+    ]
+    for i in 1..10u64 { out.push(action("tab_$i", .SelectIndex(i - 1), "ctrl+$i", "cmd+$i", mac)) }
+    out
+}
+
+pub fn usual_keys(mac: bool) -> Vec<Binding> {
+    let out: Vec<Binding> = []
+    for a in actions(mac) {
+        for text in a.keys.split(" ") { if Chord.parse(text) is .Some(chord) { out.push(Binding { chord, command: a.command }) } }
+    }
+    out
+}
+
+/// Reads a shortcut such as `ctrl+shift+t`. `.None` when it cannot be read, or when it is a key
+/// that types something, which would make that character impossible to type.
+pub fn Chord.parse(text: str) -> Option<Chord> {
+    let lower = std.text.lower(text.trim())
+    let c = Chord { key: 0, ctrl: false, alt: false, shift: false, super_key: false }
+    // The last part may itself be a plus sign.
+    let end = if lower.ends_with("++") || lower == "+" { lower.len() - 1 } else { lower.len() }
+    let from = end
+    if end == lower.len() { while from > 0 && lower.byte(from - 1) != '+' { from -= 1 } }
+    let last = lower[from..lower.len()].clone()
+    if from > 0 {
+        for part in lower[0..from - 1].clone().split("+") {
+            let name = part.trim()
+            if name == "ctrl" || name == "control" { c.ctrl = true }
+            else if name == "alt" || name == "option" { c.alt = true }
+            else if name == "shift" { c.shift = true }
+            else if name == "cmd" || name == "super" || name == "win" { c.super_key = true }
+            else { return .None }
+        }
+    }
+    let .Some(key) = key_named(last.trim()) else { return .None }
+    c.key = key
+    let held = c.ctrl || c.alt || c.super_key
+    let function = key >= ui.engine.HOST_KEY_F1 && key <= ui.engine.HOST_KEY_F12
+    if held || function || (c.shift && key >= ui.engine.HOST_KEY_UP) { .Some(c) } else { .None }
+}
+
+fn key_named(name: str) -> Option<i32> {
+    if name.is_empty() { return .None }
+    let one = std.text.decode_char(name, 0)
+    if one.len == name.len() { return if one.c > 32 { .Some(one.c.to_i32()) } else { .None } }
+    let named: Vec<(str, i32)> = [
+        ("tab", ui.engine.HOST_KEY_TAB), ("enter", ui.engine.HOST_KEY_ENTER), ("escape", ui.engine.HOST_KEY_ESCAPE)
+        ("space", ui.engine.HOST_KEY_SPACE), ("backspace", ui.engine.HOST_KEY_BACKSPACE), ("plus", key_of('+'))
+        ("up", ui.engine.HOST_KEY_UP), ("down", ui.engine.HOST_KEY_DOWN), ("left", ui.engine.HOST_KEY_LEFT), ("right", ui.engine.HOST_KEY_RIGHT)
+        ("insert", ui.engine.HOST_KEY_INSERT), ("delete", ui.engine.HOST_KEY_DELETE), ("home", ui.engine.HOST_KEY_HOME), ("end", ui.engine.HOST_KEY_END)
+        ("pageup", ui.engine.HOST_KEY_PAGE_UP), ("pagedown", ui.engine.HOST_KEY_PAGE_DOWN)
+    ]
+    for (known, key) in named { if name == known { return .Some(key) } }
+    for i in 0..12i32 { if name == "f${i + 1}" { return .Some(ui.engine.HOST_KEY_F1 + i) } }
+    .None
+}
+
+/// What a key press asks for, if anything. The system may report a key as it is without Shift or as
+/// the character Shift makes of it, so both count.
+pub fn shortcut(key: i32, mods: vt.KeyMods, keys: Vec<Binding>) -> Option<Command> {
+    let code = plain_code(key, mods.ctrl)
+    for b in keys { if b.chord.is_pressed(code, mods) { return .Some(b.command) } }
+    .None
+}
+
+fn Chord.is_pressed(c: Chord, code: i32, mods: vt.KeyMods) -> bool {
+    if c.ctrl != mods.ctrl || c.alt != mods.alt || c.super_key != mods.super_key { return false }
+    if code == c.key && mods.shift == c.shift { return true }
+    if !mods.shift { return false }
+    // Written `ctrl+?`, or as the keys that make it: `ctrl+shift+/`.
+    if c.shift { unshifted(code) == c.key } else { unshifted(c.key) != c.key && (code == c.key || code == unshifted(c.key)) }
+}
+
+fn plain_code(key: i32, ctrl: bool) -> i32 {
+    if key >= key_of('A') && key <= key_of('Z') { return key + 32 }
+    if key == 8 { return ui.engine.HOST_KEY_BACKSPACE }
+    if ctrl && key >= 1 && key <= 26 && key != ui.engine.HOST_KEY_TAB && key != ui.engine.HOST_KEY_ENTER { return key + 96 }
+    if key < 128 || key >= 0xD800 { return key }
+    std.text.decode_char(std.text.lower(std.text.from_scalar(key.to_u32())), 0).c.to_i32()
+}
+
+/// The key that types `code` with Shift on a US keyboard.
+fn unshifted(code: i32) -> i32 {
+    let (with, without) = ("!@#$$%^&*()_+{}|:\"<>?~", "1234567890-=[]\\;',./`")
+    for i in 0..with.len() { if key_of(with.byte(i)) == code { return key_of(without.byte(i)) } }
+    code
+}
+
+/// A typed character as the key code the window reports.
+pub fn key_of(c: u8) -> i32 { c.to_i32() }
