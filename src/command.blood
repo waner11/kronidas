@@ -28,6 +28,12 @@ pub enum Command {
     SplitTab(TabId, SplitDir)
     Focus(Side)
     Zoom(i32)
+    /// To the command before (true) or after the selected one.
+    StepBlock(bool)
+    /// Part of the selected command, or of the last one that was run.
+    CopyBlock(BlockPart)
+    Copy
+    Paste
     CloseMenu
 }
 
@@ -53,6 +59,10 @@ pub fn shortcut(key: i32, mods: vt.KeyMods, mac: bool) -> Option<Command> {
     }
     if plain && (code == key_of('=') || code == key_of('+')) { return .Some(.Zoom(1)) }
     if !main { return .None }
+    if code == ui.engine.HOST_KEY_UP { return .Some(.StepBlock(true)) }
+    if code == ui.engine.HOST_KEY_DOWN { return .Some(.StepBlock(false)) }
+    if code == key_of('c') { return .Some(.Copy) }
+    if code == key_of('o') { return .Some(.CopyBlock(.Output)) }
     if code == key_of('t') { return .Some(.NewTab) }
     if code == key_of('w') { return .Some(.ClosePane) }
     if code == key_of('d') { return .Some(.Split(if mac && mods.shift { .Column } else { .Row })) }

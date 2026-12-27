@@ -11,13 +11,26 @@ test "folders are read from plain paths and local URLs only" {
     assert reported_folder("file:///C:/a%20b", "pc", true) == .Some("C:/a b")
     assert reported_folder("file://PC/home/me", "pc", false) == .Some("/home/me")
     assert reported_folder("file://server/home/me", "pc", false) is .None
+    assert reported_folder("file://PC/c/Users/me", "pc", true) == .Some("c:/Users/me")
+    assert reported_folder("file://PC/d", "pc", true) == .Some("d:/") && reported_folder("file://PC/tmp", "pc", true) == .Some("/tmp")
     assert reported_folder("file:///bad%zz", "pc", false) is .None
     assert reported_folder("a\nb", "pc", false) is .None
 }
 
-test "PowerShell gets the hook and other shells do not" {
-    assert shell_for("C:\\x\\pwsh.exe").power_shell
-    assert !shell_for("/bin/bash").power_shell && shell_for("cmd.exe").args.is_empty()
+test "a program's name says which kind of shell it is" {
+    assert shell_for("C:\\x\\pwsh.exe").kind == .PowerShell && shell_for("C:\\Git\\bin\\bash.exe").kind == .Bash
+    assert shell_for("/usr/bin/zsh").kind == .Zsh && shell_for("fish").kind == .Fish
+    assert shell_for("cmd.exe").kind == .CommandPrompt && shell_for("/bin/sh").kind == .Other
+}
+
+test "the PowerShell hook suits old versions of PSReadLine" {
+    assert power_shell_hook().contains("Where-Object { $$_.Key -eq 'Enter' }") && !power_shell_hook().contains("Handler -Key Enter -E")
+}
+
+test "Command Prompt keeps its own prompt between the marks" {
+    let once = marked_prompt("")
+    assert once.contains("133;A$$E\\$$P$$G$$E]133;B")
+    assert marked_prompt("hi$$G").contains("133;A$$E\\hi$$G$$E]133;B") && marked_prompt(once) == once
 }
 
 priv fn mods(ctrl: bool, shift: bool, alt: bool, super_key: bool) -> vt.KeyMods {
@@ -32,6 +45,8 @@ test "shortcuts leave the shell's own Ctrl keys alone" {
     assert shortcut(key_of('T'), both, false) == .Some(.NewTab)
     assert shortcut(20, both, false) == .Some(.NewTab)
     assert shortcut(9, ctrl, false) == .Some(.CycleTab(true)) && shortcut(9, both, false) == .Some(.CycleTab(false))
+    assert shortcut(key_of('c'), ctrl, false) is .None && shortcut(key_of('c'), both, false) == .Some(.Copy)
+    assert shortcut(ui.engine.HOST_KEY_UP, both, false) == .Some(.StepBlock(true)) && shortcut(ui.engine.HOST_KEY_UP, ctrl, false) is .None
     assert shortcut(key_of('3'), ctrl, false) == .Some(.SelectIndex(2))
 }
 

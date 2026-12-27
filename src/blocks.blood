@@ -1,0 +1,197 @@
+/// Groups each command with what it printed, from the marks shells leave in the text (OSC 133).
+namespace trama
+
+/// A prompt, the command typed at it and its output. Rows count from the oldest line kept, so they
+/// change as old lines are dropped; `id` does not.
+@derive(Copy, Eq, Show)
+pub struct Block {
+    pub id: u64
+    pub top: u64
+    /// The row after the last one.
+    pub bottom: u64
+    /// Where the command starts, where the shell began running it, and where it finished. A long
+    /// output can push its own command out of the history, which leaves `typed` empty.
+    pub typed: Option<vt.AbsPoint>
+    pub ran: Option<vt.AbsPoint>
+    pub ended: Option<vt.AbsPoint>
+    pub code: Option<i32>
+}
+
+@derive(Copy, Eq, Show)
+pub enum BlockPart { Command, Output, Both }
+
+/// The blocks that reach `from` or below, oldest first.
+pub fn blocks(t: vt.Terminal, from: u64) -> Vec<Block> {
+    let out: Vec<Block> = []
+    if t.is_alt_screen() { return out }
+    let marks = t.prompt_marks()
+    let newest: u64 = 0
+    let open: Option<Block> = .None
+    for i in 0..marks.len() {
+        let .Some(m) = marks.get(i) else { continue }
+        let seq = marks.sequence_at(i) ?? 0
+        // Marks come in screen order. An older one below a newer one is left from a cleared screen.
+        if seq < newest { continue }
+        newest = seq
+        let at = vt.AbsPoint.new(m.abs_row, m.col)
+        let fresh = match m.phase {
+            .Prompt => true
+            // Clearing the screen can redraw a prompt without announcing it.
+            .Input => match open {
+                .Some(b) => b.ran is .Some || (b.typed is .Some(old) && old.abs_row != m.abs_row)
+                .None => true
+            }
+            .Output { .. } => false
+        }
+        if fresh {
+            if open is .Some(b) { keep(mut out, b, m.abs_row, from) }
+            open = .Some(Block { id: seq, top: m.abs_row, bottom: m.abs_row, typed: .None, ran: .None, ended: .None, code: .None })
+        }
+        if open is .None && m.phase is .Output { exit_code: .Some(_) } {
+            open = .Some(Block { id: seq, top: 0, bottom: 0, typed: .None, ran: .Some(vt.AbsPoint.new(0, 0)), ended: .None, code: .None })
+        }
+        let .Some(b) = open else { continue }
+        match m.phase {
+            .Prompt => {}
+            .Input => { open = .Some(Block { typed: .Some(at), ..b }) }
+            .Output { exit_code } => {
+                // Only Command Prompt ends a command without a result, and PowerShell repeats the
+                // start for each line of a long command. A command that printed nothing starts and
+                // ends in the same place, which leaves one mark.
+                let ends = exit_code is .Some || (b.ran is .Some && b.ran == b.typed)
+                let ended: Option<vt.AbsPoint> = if ends { .Some(at) } else { .None }
+                open = .Some(Block { ran: .Some(if ends { b.ran ?? at } else { at }), ended, code: exit_code, ..b })
+            }
+        }
+    }
+    if open is .Some(b) {
+        let (total, rows) = (t.total_rows(), t.rows())
+        let base = if total > rows { total - rows } else { 0 }
+        keep(mut out, b, std.num.max(b.top, base + t.cursor().row) + 1, from)
+    }
+    out
+}
+
+fn keep(mut out: Vec<Block>, b: Block, bottom: u64, from: u64) {
+    if bottom > b.top && bottom > from { out.push(Block { bottom, ..b }) }
+}
+
+/// False for a prompt nobody has used yet, or where only Enter was pressed.
+pub fn Block.is_run(b: Block) -> bool {
+    let .Some(typed) = b.typed else { return b.ran is .Some }
+    b.ran is .Some(ran) && !(ran == typed && b.bottom - typed.abs_row <= 1)
+}
+
+pub fn Block.failed(b: Block) -> bool { b.is_run() && b.code is .Some(code) && code != 0 }
+
+/// A block's text without its prompt. `t` is only changed while this reads it.
+pub fn Block.text(b: Block, mut t: vt.Terminal, part: BlockPart) -> str {
+    let .Some(ran) = b.ran else { return "" }
+    let end = vt.AbsPoint.new(b.bottom, 0)
+    let .Some(typed) = b.typed else { return if part == .Command { "" } else { between(mut t, ran, b.ended ?? end) } }
+    let command = ""
+    let output = ""
+    if ran == typed {
+        // Command Prompt cannot say when a command starts, but its commands are always one line. Some
+        // print an empty line first.
+        let all = between(mut t, typed, end)
+        let cut = all.find("\n") catch { NotFound { .. } => all.len() }
+        command = all[0..cut].clone()
+        if cut < all.len() { output = without_empty_starts(all[cut + 1..all.len()].clone()) }
+    } else {
+        // PowerShell reports from the end of the typed line, other shells from the line after it.
+        let start = if ran.col == 0 { ran } else { vt.AbsPoint.new(ran.abs_row + 1, 0) }
+        command = without_continuations(between(mut t, typed, start), typed.col)
+        output = between(mut t, start, b.ended ?? end)
+    }
+    match part {
+        .Command => command
+        .Output => output
+        .Both => if output.is_empty() { command } else { "$command\n$output" }
+    }
+}
+
+/// The text from `a` up to but not including `z`.
+fn between(mut t: vt.Terminal, a: vt.AbsPoint, z: vt.AbsPoint) -> str {
+    let last = if z.col > 0 { vt.AbsPoint.new(z.abs_row, z.col - 1) } else if z.abs_row > 0 { vt.AbsPoint.new(z.abs_row - 1, t.cols() - 1) } else { return "" }
+    if last.abs_row < a.abs_row || (last.abs_row == a.abs_row && last.col < a.col) { return "" }
+    let mine = t.selection()
+    t.set_selection(vt.Selection { anchor: a, focus: last, kind: .Char })
+    let text = t.selected_text()
+    if mine is .Some(s) { t.set_selection(s) } else { t.clear_selection() }
+    without_blank_ends(text)
+}
+
+fn without_empty_starts(text: str) -> str {
+    let i: u64 = 0
+    while i < text.len() && text.byte(i) == '\n' { i += 1 }
+    text[i..text.len()].clone()
+}
+
+fn without_blank_ends(text: str) -> str {
+    let end = text.len()
+    while end > 0 && (text.byte(end - 1) == '\n' || text.byte(end - 1) == ' ') { end -= 1 }
+    text[0..end].clone()
+}
+
+/// A command typed over several lines, without the "> " its shell puts before each further line.
+/// Fish lines them up with the first one instead, which starts at column `indent`. Text is only
+/// removed when every further line has it.
+pub fn without_continuations(command: str, indent: u64) -> str {
+    let out = ""
+    let first = true
+    for line in command.split("\n") {
+        if first {
+            out = line.clone()
+            first = false
+            continue
+        }
+        let n = continuation_len(line, indent)
+        if n == 0 { return command.clone() }
+        out = "$out\n${line[n..line.len()]}"
+    }
+    out
+}
+
+/// The length of a prompt such as "> ", ">> " or zsh's "for quote> " at the start of a line, or of
+/// `indent` spaces.
+fn continuation_len(line: str, indent: u64) -> u64 {
+    let spaces: u64 = 0
+    while spaces < line.len() && spaces < indent && line.byte(spaces) == ' ' { spaces += 1 }
+    if spaces > 0 { return if spaces == indent { spaces } else { 0 } }
+    let i: u64 = 0
+    while i < line.len() && ((line.byte(i) >= 'a' && line.byte(i) <= 'z') || (i > 0 && line.byte(i) == ' ' && line.byte(i - 1) != ' ')) { i += 1 }
+    if i > 0 && line.byte(i - 1) == ' ' { return 0 }
+    let arrows: u64 = 0
+    while i < line.len() && line.byte(i) == '>' && arrows < 2 {
+        i += 1
+        arrows += 1
+    }
+    if arrows == 0 { return 0 }
+    if i == line.len() { i } else if line.byte(i) == ' ' { i + 1 } else { 0 }
+}
+
+/// Every command that was run, oldest first: the stops when jumping from one to the next.
+pub fn run_blocks(mut t: vt.Terminal) -> Vec<Block> {
+    let out: Vec<Block> = []
+    for b in blocks(t, 0) { if b.is_run() && (b.typed is .None || !b.text(mut t, .Command).is_empty()) { out.push(b) } }
+    out
+}
+
+/// The block to go to from `selected`: the latest one when nothing is selected yet, and nothing
+/// after the last.
+pub fn step_block(all: [Block], selected: Option<u64>, back: bool) -> Option<Block> {
+    let here: Option<u64> = .None
+    if selected is .Some(id) { for i in 0..all.len() { if all[i].id == id { here = .Some(i) } } }
+    match here {
+        .Some(i) => if back { .Some(all[if i > 0 { i - 1 } else { 0 }]) } else if i + 1 < all.len() { .Some(all[i + 1]) } else { .None }
+        .None => if back && all.len() > 0 { .Some(all[all.len() - 1]) } else { .None }
+    }
+}
+
+/// How far up from the newest line to scroll so a block shows. `now` is kept when it already does.
+pub fn offset_showing(b: Block, scrollback: u64, rows: u64, now: u64) -> u64 {
+    let top = if now >= scrollback { 0 } else { scrollback - now }
+    if b.top >= top && b.bottom <= top + rows { return now }
+    if b.top >= scrollback { 0 } else { scrollback - b.top }
+}

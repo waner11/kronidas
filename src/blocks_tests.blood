@@ -1,0 +1,109 @@
+namespace trama
+
+priv fn screen(rows: u64, text: str) -> vt.Terminal {
+    let t = vt.Terminal.new(rows, 40)
+    t.feed_str(text)
+    t
+}
+
+priv const PS: str = "\x1b]133;A\x07$$ \x1b]133;B\x07"
+
+priv fn ran(command: str, output: str, code: i32) -> str {
+    "${PS}$command\r\n\x1b]133;C\x07$output\x1b]133;D;$code\x07"
+}
+
+test "a command, its output and its result make a block" {
+    let t = screen(20, "${ran("ls", "a\r\nb\r\n", 0)}${ran("nope", "not found\r\n", 127)}$PS")
+    let all = blocks(t, 0)
+    assert all.len() == 3
+    assert all[0].top == 0 && all[0].bottom == 3 && all[1].bottom == 5 && !all[2].is_run()
+    assert all[0].text(mut t, .Command) == "ls" && all[0].text(mut t, .Output) == "a\nb"
+    assert all[0].text(mut t, .Both) == "ls\na\nb" && !all[0].failed()
+    assert all[1].text(mut t, .Output) == "not found" && all[1].failed()
+    assert t.selection() is .None
+}
+
+test "commands without output and output without a last newline" {
+    let t = screen(20, "${ran("true", "", 0)}${ran("printf x", "x", 0)}$PS\r\n$PS")
+    let all = run_blocks(mut t)
+    assert all.len() == 2
+    assert all[0].text(mut t, .Both) == "true" && all[0].text(mut t, .Output) == ""
+    assert all[1].text(mut t, .Output) == "x"
+}
+
+test "a running command holds what it has printed so far" {
+    let t = screen(20, "${PS}sleep\r\n\x1b]133;C\x07one\r\ntwo")
+    let all = blocks(t, 0)
+    assert all.len() == 1 && all[0].ended is .None
+    assert all[0].text(mut t, .Output) == "one\ntwo"
+}
+
+test "PowerShell marks the end of the typed line and Command Prompt only the prompt" {
+    let t = screen(20, "${PS}dir\x1b]133;C\x07\r\nfile\r\n\x1b]133;D;0\x07$PS\x1b]133;C\x07\r\n$PS")
+    let all = run_blocks(mut t)
+    assert all.len() == 1 && all[0].text(mut t, .Command) == "dir" && all[0].text(mut t, .Output) == "file"
+    let many = screen(20, "${PS}if (1) {\x1b]133;C\x07\r\n>> 5}\x1b]133;C\x07\r\n5\r\n\x1b]133;D;0\x07$PS")
+    let long = run_blocks(mut many)
+    assert long[0].text(mut many, .Command) == "if (1) {\n5}" && long[0].text(mut many, .Output) == "5"
+    let cmd = "$PS\x1b]133;C\x07"
+    let c = screen(20, "${cmd}ver\r\n\r\n Windows\r\n\r\n\x1b]133;D\x07$cmd")
+    let old = run_blocks(mut c)
+    assert old.len() == 1 && old[0].text(mut c, .Command) == "ver" && old[0].text(mut c, .Output) == " Windows"
+}
+
+test "blocks survive scrolling, long lines and a new width" {
+    let long = "0123456789012345678901234567890123456789abcdef"
+    let t = screen(5, "${ran("echo", "$long\r\n", 0)}${ran("seq", "1\r\n2\r\n3\r\n4\r\n5\r\n", 0)}$PS")
+    let id = blocks(t, 0)[0].id
+    t.resize(5, 20)
+    let all = run_blocks(mut t)
+    assert all.len() == 2 && all[0].id == id
+    assert all[0].text(mut t, .Output) == long && all[1].text(mut t, .Output) == "1\n2\n3\n4\n5"
+    assert blocks(t, all[1].bottom).len() == 1
+}
+
+test "a cleared screen drops the blocks that were on it" {
+    let t = screen(20, "${ran("ls", "a\r\nb\r\n", 0)}${PS}clear\r\n\x1b]133;C\x07\x1b[H\x1b[2J\x1b]133;D;0\x07${ran("pwd", "/\r\n", 0)}$PS")
+    let all = run_blocks(mut t)
+    assert all.len() == 1 && all[0].text(mut t, .Both) == "pwd\n/"
+    // Ctrl+L redraws the prompt without announcing it.
+    let again = screen(20, "${ran("ls", "a\r\n", 0)}$PS\x1b[H\x1b[2J$$ \x1b]133;B\x07pwd\r\n\x1b]133;C\x07/\r\n\x1b]133;D;0\x07$PS")
+    let kept = run_blocks(mut again)
+    assert kept.len() == 1 && kept[0].text(mut again, .Both) == "pwd\n/"
+}
+
+test "the output that is left counts when its command is gone" {
+    let t = screen(20, "8\r\n9\r\n\x1b]133;D;0\x07${ran("pwd", "/\r\n", 0)}$PS")
+    let all = run_blocks(mut t)
+    assert all.len() == 2 && all[0].top == 0 && all[0].bottom == 2
+    assert all[0].text(mut t, .Output) == "8\n9" && all[0].text(mut t, .Both) == "8\n9" && all[0].text(mut t, .Command) == ""
+}
+
+test "full-screen programs have no blocks" {
+    let t = screen(20, "${ran("ls", "a\r\n", 0)}\x1b[?1049h$PS")
+    assert blocks(t, 0).is_empty()
+}
+
+test "continuation prompts are not part of a command" {
+    assert without_continuations("for i in 1; do\n> echo\n> done", 5) == "for i in 1; do\necho\ndone"
+    assert without_continuations("if (1) {\n>> 2\n>>\n>> }", 5) == "if (1) {\n2\n\n}"
+    assert without_continuations("echo 'a\nquote> b'", 5) == "echo 'a\nb'"
+    assert without_continuations("begin\n         echo > x\n     end", 5) == "begin\n    echo > x\nend"
+    assert without_continuations("begin\n  echo\nend", 5) == "begin\n  echo\nend"
+    assert without_continuations("a\n> b\nc", 5) == "a\n> b\nc"
+}
+
+test "stepping goes to the latest command first and stops at both ends" {
+    let t = screen(20, "${ran("one", "", 0)}${ran("two", "", 0)}$PS")
+    let all = run_blocks(mut t)
+    assert step_block(all, .None, true) == .Some(all[1]) && step_block(all, .None, false) is .None
+    assert step_block(all, .Some(all[1].id), true) == .Some(all[0]) && step_block(all, .Some(all[0].id), true) == .Some(all[0])
+    assert step_block(all, .Some(all[0].id), false) == .Some(all[1]) && step_block(all, .Some(all[1].id), false) is .None
+}
+
+test "scrolling to a block moves only when it is out of sight" {
+    let b = Block { id: 1, top: 40, bottom: 45, typed: .None, ran: .None, ended: .None, code: .None }
+    assert offset_showing(b, 100, 20, 70) == 70
+    assert offset_showing(b, 100, 20, 0) == 60 && offset_showing(b, 100, 20, 100) == 60
+    assert offset_showing(Block { top: 110, bottom: 112, ..b }, 100, 20, 50) == 0
+}

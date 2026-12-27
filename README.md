@@ -18,14 +18,15 @@ A light terminal with vertical and horizontal tabs, tab groups and split panes, 
 - Split panes in both directions, with dividers you can drag.
 - Several shells: PowerShell 7, Windows PowerShell, Command Prompt, Git Bash and WSL on Windows;
   your login shell and any of zsh, bash, fish and sh elsewhere.
-- New tabs and panes open in the folder you are in: with any shell on Linux, and elsewhere with
-  shells that report it (PowerShell does).
+- Command blocks: each command is grouped with its output, and a red edge marks the ones that
+  failed. Click one, or jump between them with the keyboard, and copy the command, its output or both.
+- New tabs and panes open in the folder you are in. WSL, and plain sh outside Linux, do not report it.
 - Your tabs, groups, panes, folders, text size and layout come back when you reopen it. Each shell
   starts when you first look at its tab, so remembered tabs cost next to nothing.
 - 10,000 lines of history per pane, plus search, links, copy and paste
   from Blood's terminal packages.
 
-There are no settings yet, and there are no command blocks.
+There are no settings yet.
 
 ## Use
 
@@ -39,12 +40,26 @@ There are no settings yet, and there are no command blocks.
 | Put the tab in a new group | Ctrl+Shift+G | Cmd+G |
 | Rename the tab | Ctrl+Shift+R | Cmd+R |
 | Sidebar or top bar | Ctrl+Shift+B | Cmd+B |
+| Previous / next command | Ctrl+Shift+Up / Ctrl+Shift+Down | Cmd+Up / Cmd+Down |
+| Copy the output of the selected or last command | Ctrl+Shift+O | Cmd+O |
 | Copy / paste / find | Ctrl+Shift+C / V / F | Cmd+C / V / F |
 | Text size | Ctrl and + - 0 | Cmd and + - 0 |
 
-Right-click a tab or a group for everything else, and right-click **+** to pick a shell.
+Right-click a tab or a group for everything else, and right-click **+** to pick a shell. Right-click
+a command to copy parts of it. With a command selected and no text selected, Copy takes the command and
+its output; Escape lets go of it.
 
 `trama FOLDER` adds a tab in that folder. `TRAMA_SHELL` names the shell to start first.
+
+## How command blocks work
+
+The shell marks where each command starts and ends (OSC 133). Trama adds what is needed when it starts
+PowerShell, bash, zsh, fish, Command Prompt or Git Bash, after your own start-up files and without
+changing them. WSL, sh and shells reached over SSH have no blocks unless they send the marks themselves.
+
+- What is copied is what the terminal shows, so a prompt drawn at the right of the line comes along.
+- Command Prompt does not say whether a command failed.
+- When an output is longer than the history, the part that is left can still be copied.
 
 ## What is remembered
 
@@ -52,6 +67,9 @@ One file, `trama/session.json`, in `%LOCALAPPDATA%` on Windows and in `$XDG_STAT
 `~/.local/state` elsewhere. It holds tab and group names, folders, shell names and the window's
 look. It never holds what was on the screen or what you typed, and running programs do not come
 back. Delete it to start over.
+
+The `trama/shell` folder beside it holds the start-up files Trama hands to bash and zsh. It writes them
+again when they are missing or changed.
 
 The first window keeps the session. Others opened beside it start clean and are not remembered. A
 file Trama cannot understand is kept next to it as `session.json.unreadable`.
@@ -88,7 +106,8 @@ Blood is pre-alpha and changes without notice, so `package.blood` pins the exact
 | `src/workspace.blood` | Tabs, groups and split panes as plain data |
 | `src/layout.blood` | Every rectangle: panes, dividers, the tab strip and drop targets |
 | `src/command.blood` | What a person can ask for, and its shortcuts |
-| `src/shell.blood` | Finding and starting shells |
+| `src/shell.blood` | Finding and starting shells, and having them mark their commands |
+| `src/blocks.blood` | Grouping each command with its output, and reading their text |
 | `src/session.blood` | What is remembered, and checking it when it is read back |
 | `src/store.blood` | The session file and which window may write it |
 | `src/desktop.blood` | Opening the window where a Linux desktop gives it a title bar |

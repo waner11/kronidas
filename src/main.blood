@@ -37,12 +37,16 @@ enum Drag {
     Entry { slot: Slot, x: f32, y: f32, moved: bool }
     /// A press inside a pane, which keeps the pointer until release.
     Pane(PaneId)
+    /// The same, when letting go without moving will pick the command under the pointer.
+    Block { pane: PaneId, x: f32, y: f32 }
 }
 
 struct App {
     model: Model
     running: Vec<Running>
     shells: Vec<Shell>
+    /// The folder with the start-up files for bash and zsh, or empty when they could not be written.
+    hooks: str
     sh: ui.Window
     scene: ui.Scene<Command>
     tracker: ui.terminal.InputTracker
@@ -91,7 +95,10 @@ fn say(text: str) needs { std.sys.Stdio } {
 }
 
 fn run(folder: str) -> u8 needs { DesktopSys, std.sys.Env, std.sys.Fs, std.sys.Stdio, std.sys.Process, std.sys.Clock, std.os.Libc, pty.PtySys, ui.WindowHost } {
-    let (store, lock) = Store.open(std.sys.state_dir())
+    let state_dir = std.sys.state_dir()
+    let hooks = std.path.join(state_dir ?? "", "trama/shell").replace("\\", "/")
+    if state_dir is .None || !write_hooks(hooks) { hooks = "" }
+    let (store, lock) = Store.open(state_dir)
     let saved = store.load() ?? Session {}
     let (w, h) = (saved.width, saved.height)
     let sh = open_window(w, h)
@@ -114,6 +121,7 @@ fn run(folder: str) -> u8 needs { DesktopSys, std.sys.Env, std.sys.Fs, std.sys.S
         model: move model
         running: []
         shells: find_shells()
+        hooks
         scene: move scene
         tracker: ui.terminal.InputTracker.new()
         mac: std.os.target_os() == 1
@@ -200,7 +208,8 @@ fn App.window_scale(app: App) -> f32 needs { ui.WindowHost } {
 }
 
 fn App.metrics(app: App) -> ui.terminal.CellMetrics needs { ui.WindowHost } {
-    let base = ui.terminal.CellMetrics.default_mono()
+    // From 7 points on, Blood draws a dot beside every prompt, also those a cleared screen took away.
+    let base = ui.terminal.CellMetrics { pad_x: 6.9, ..ui.terminal.CellMetrics.default_mono() }
     let ten = app.sh.measure_text("MMMMMMMMMM", app.font_pt, ui.FACE_MONO, "")
     let cell_w = if ten > 20.0 { ten / 10.0 } else { base.cell_w }
     if app.sh.font_metrics(app.font_pt, ui.FACE_MONO) is .Some(f) && f.valid() {
@@ -216,7 +225,7 @@ fn App.apply_metrics(mut app: App) needs { ui.WindowHost } {
 
 // Panes and their shells.
 
-fn App.start_pane(mut app: App, id: PaneId, shell: u64, folder: str) needs { std.sys.Fs, std.sys.Clock, std.os.Libc, pty.PtySys, ui.WindowHost } {
+fn App.start_pane(mut app: App, id: PaneId, shell: u64, folder: str) needs { std.sys.Env, std.sys.Fs, std.sys.Clock, std.os.Libc, pty.PtySys, ui.WindowHost } {
     let cwd = start_folder(folder, app.home)
     let m = app.metrics()
     let area = app.model.layout().rect_of(id) ?? app.model.content()
@@ -232,7 +241,7 @@ fn App.start_pane(mut app: App, id: PaneId, shell: u64, folder: str) needs { std
     let ended = false
     try {
         let before = children()
-        let session = app.shells[which].start(cwd, size)?
+        let session = app.shells[which].start(cwd, size, app.hooks)?
         let pid = ""
         for child in children() { if !before.contains(child) { pid = child.clone() } }
         app.running.push(Running { id, session: move session, pid, started: now, failed: false })
@@ -243,7 +252,7 @@ fn App.start_pane(mut app: App, id: PaneId, shell: u64, folder: str) needs { std
             state.feed(std.bytes.of_str("Could not start ${app.shells[which].program}.\r\nPress Enter to close this pane."), now, mut ignored)
         }
     }
-    app.model.panes.push(Pane { id, state: move state, title: app.shells[which].name.clone(), cwd, shell: app.shells[which].name.clone(), ended })
+    app.model.panes.push(Pane { id, state: move state, title: app.shells[which].name.clone(), cwd, shell: app.shells[which].name.clone(), ended, selected: .None })
     app.dirty = true
     app.busy_at = now
 }
@@ -258,7 +267,7 @@ fn App.look_up_folder(mut app: App, i: u64, id: PaneId) needs { std.sys.Fs } {
 }
 
 /// Starts the shells of the panes on screen that were waiting to be looked at.
-fn App.start_waiting(mut app: App) needs { std.sys.Fs, std.sys.Clock, std.os.Libc, pty.PtySys, ui.WindowHost } {
+fn App.start_waiting(mut app: App) needs { std.sys.Env, std.sys.Fs, std.sys.Clock, std.os.Libc, pty.PtySys, ui.WindowHost } {
     for pane in app.model.ws.tabs[app.model.ws.active].panes() {
         let .Some(i) = app.model.waiting_index(pane) else { continue }
         let .Some(w) = app.model.waiting.try_remove(i) else { continue }
@@ -286,12 +295,12 @@ fn App.drop_pane(mut app: App, id: PaneId) needs { std.os.Libc, pty.PtySys, ui.W
         let _ = app.model.panes.try_remove(i)
     }
     if app.model.waiting_index(id) is .Some(i) { let _ = app.model.waiting.try_remove(i) }
-    if app.drag == .Pane(id) { app.drag = .None }
+    if app.drag is (.Pane(_) | .Block { .. }) { app.drag = .None }
     app.dirty = true
 }
 
 /// Reads every shell once round and closes the panes whose shell has ended.
-fn App.pump(mut app: App, now: u64) needs { std.sys.Fs, std.sys.Process, std.sys.Clock, std.os.Libc, pty.PtySys, ui.WindowHost } {
+fn App.pump(mut app: App, now: u64) needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Clock, std.os.Libc, pty.PtySys, ui.WindowHost } {
     let i: u64 = 0
     let buffer = std.bytes.Bytes.new()
     while i < app.running.len() {
@@ -363,7 +372,7 @@ fn App.send(mut app: App, id: PaneId, bytes: [u8]) needs { std.os.Libc, pty.PtyS
 
 /// Does what a pane asked for. Only a person's own key or click may read the clipboard: output
 /// from a program must never be able to.
-fn App.perform(mut app: App, id: PaneId, move actions: Vec<ui.terminal.PaneAction>, by_user: bool) needs { std.sys.Fs, std.sys.Process, std.sys.Clock, std.os.Libc, pty.PtySys, ui.WindowHost } {
+fn App.perform(mut app: App, id: PaneId, move actions: Vec<ui.terminal.PaneAction>, by_user: bool) needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Clock, std.os.Libc, pty.PtySys, ui.WindowHost } {
     for action in move actions {
         let .Some(p) = app.model.pane(id) else { return }
         match move action {
@@ -420,12 +429,12 @@ fn on_command(mut m: Model, move c: Command, move cmds: ui.Cmds<Command>) -> ui.
     move cmds
 }
 
-fn App.run_queued(mut app: App) needs { std.sys.Fs, std.sys.Process, std.sys.Clock, std.os.Libc, pty.PtySys, ui.WindowHost } {
+fn App.run_queued(mut app: App) needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Clock, std.os.Libc, pty.PtySys, ui.WindowHost } {
     let queued = std.mem.replace(mut app.model.commands, Vec.new<Command>())
     for c in queued { app.command(c) }
 }
 
-fn App.command(mut app: App, c: Command) needs { std.sys.Fs, std.sys.Process, std.sys.Clock, std.os.Libc, pty.PtySys, ui.WindowHost } {
+fn App.command(mut app: App, c: Command) needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Clock, std.os.Libc, pty.PtySys, ui.WindowHost } {
     app.dirty = true
     app.model.menu = .None
     let active = app.model.ws.tabs[app.model.ws.active].id
@@ -492,8 +501,99 @@ fn App.command(mut app: App, c: Command) needs { std.sys.Fs, std.sys.Process, st
             app.font_pt = if step == 0 { FONT_PT } else { std.f32.min(FONT_MAX, std.f32.max(FONT_MIN, app.font_pt + step.to_f32())) }
             app.apply_metrics()
         }
+        .StepBlock(back) => app.step_block(focused, back)
+        .CopyBlock(part) => app.copy_block(focused, part)
+        .Copy => {
+            let whole = app.model.pane(focused) is .Some(p) && app.model.panes[p].selected is .Some && app.model.panes[p].state.selection is .None && app.model.panes[p].state.overlay is .None
+            if whole { app.copy_block(focused, .Both) } else { app.ask_pane(focused, .Copy) }
+        }
+        .Paste => app.ask_pane(focused, .Paste(""))
         .CloseMenu => {}
     }
+}
+
+/// Sends a pane something a person asked for with a menu or a shortcut.
+fn App.ask_pane(mut app: App, id: PaneId, input: ui.terminal.PaneInput) needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Clock, std.os.Libc, pty.PtySys, ui.WindowHost } {
+    let .Some(p) = app.model.pane(id) else { return }
+    let actions: Vec<ui.terminal.PaneAction> = []
+    app.model.panes[p].state.handle_input(input, std.sys.Clock.now(), mut actions)
+    app.perform(id, move actions, true)
+}
+
+// Command blocks.
+
+fn App.step_block(mut app: App, id: PaneId, back: bool) {
+    let .Some(p) = app.model.pane(id) else { return }
+    let next = step_block(run_blocks(mut app.model.panes[p].state.term), app.model.panes[p].selected, back)
+    if next is .Some(b) { app.show_block(p, b) } else {
+        // Past the last command there is only the prompt.
+        app.model.panes[p].selected = .None
+        app.scroll_to(p, 0)
+    }
+}
+
+fn App.show_block(mut app: App, p: u64, b: Block) {
+    app.model.panes[p].selected = .Some(b.id)
+    let (back, rows, now) = (app.model.panes[p].state.term.scrollback_len(), app.model.panes[p].state.term.rows(), app.model.panes[p].state.term.viewport_offset())
+    app.scroll_to(p, offset_showing(b, back, rows, now))
+}
+
+fn App.scroll_to(mut app: App, p: u64, offset: u64) {
+    let now = app.model.panes[p].state.term.viewport_offset()
+    app.dirty = true
+    if offset == now { return }
+    app.model.panes[p].state.term.scroll(.Delta(offset.to_i64() - now.to_i64()))
+    app.model.panes[p].state.snap_dirty = true
+}
+
+/// Copies from the selected command, or from the last one that was run, which it then selects.
+fn App.copy_block(mut app: App, id: PaneId, part: BlockPart) needs { ui.WindowHost } {
+    let .Some(p) = app.model.pane(id) else { return }
+    let all = run_blocks(mut app.model.panes[p].state.term)
+    let found: Option<Block> = if all.is_empty() { .None } else { .Some(all[all.len() - 1]) }
+    for b in all { if app.model.panes[p].selected == .Some(b.id) { found = .Some(b) } }
+    let .Some(b) = found else { return }
+    // The view stays where it is: the block may be far taller than the window.
+    app.model.panes[p].selected = .Some(b.id)
+    app.dirty = true
+    let text = b.text(mut app.model.panes[p].state.term, part)
+    if !text.is_empty() { let _ = app.sh.clipboard_write(text) }
+}
+
+/// The command at a height in the window, unless the program there handles the mouse itself.
+fn App.block_at(mut app: App, id: PaneId, y: f32) -> Option<Block> {
+    let .Some(p) = app.model.pane(id) else { return .None }
+    let r = app.model.layout().rect_of(id) ?? app.model.content()
+    let size = app.model.panes[p].state.term.size()
+    let (_, row) = app.model.panes[p].state.metrics.hit_cell(0.0, y - r.y, size)
+    let (back, now) = (app.model.panes[p].state.term.scrollback_len(), app.model.panes[p].state.term.viewport_offset())
+    let at = (if now >= back { 0 } else { back - now }) + row
+    for b in run_blocks(mut app.model.panes[p].state.term) { if at >= b.top && at < b.bottom { return .Some(b) } }
+    .None
+}
+
+/// The right-click menu of a pane. It selects the command under the pointer, which it acts on.
+fn App.pane_menu(mut app: App, id: PaneId) {
+    let .Some(p) = app.model.pane(id) else { return }
+    let items: Vec<MenuItem> = []
+    if app.model.panes[p].state.selection is .Some {
+        items.push(MenuItem { label: "Copy", command: .Copy })
+    } else {
+        let b = app.block_at(id, app.y)
+        app.model.panes[p].selected = if b is .Some(found) { .Some(found.id) } else { .None }
+        if b is .Some(found) {
+            if found.typed is .Some {
+                items.push(MenuItem { label: "Copy command and output", command: .CopyBlock(.Both) })
+                items.push(MenuItem { label: "Copy command", command: .CopyBlock(.Command) })
+            }
+            items.push(MenuItem { label: "Copy output", command: .CopyBlock(.Output) })
+        }
+    }
+    items.push(MenuItem { label: "Paste", command: .Paste })
+    items.push(MenuItem { label: "Split right", command: .Split(.Row) })
+    items.push(MenuItem { label: "Split down", command: .Split(.Column) })
+    app.model.menu = .Some(Menu { x: app.x, y: app.y, items: move items })
+    app.dirty = true
 }
 
 fn App.focus_pane(mut app: App, pane: PaneId) {
@@ -534,7 +634,7 @@ fn menu_for(ws: Workspace, slot: Slot) -> Vec<MenuItem> {
 
 // Input.
 
-fn App.event(mut app: App, ev: ui.engine.HostEvent) needs { std.sys.Fs, std.sys.Process, std.sys.Clock, std.os.Libc, pty.PtySys, ui.WindowHost } {
+fn App.event(mut app: App, ev: ui.engine.HostEvent) needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Clock, std.os.Libc, pty.PtySys, ui.WindowHost } {
     app.busy_at = ev.t_ns
     let kind = ev.kind
     if kind == ui.engine.EV_RESIZE {
@@ -574,7 +674,7 @@ fn App.event(mut app: App, ev: ui.engine.HostEvent) needs { std.sys.Fs, std.sys.
     }
 }
 
-fn App.scene_input(mut app: App, ev: ui.engine.HostEvent) needs { std.sys.Fs, std.sys.Process, std.sys.Clock, std.os.Libc, pty.PtySys, ui.WindowHost } {
+fn App.scene_input(mut app: App, ev: ui.engine.HostEvent) needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Clock, std.os.Libc, pty.PtySys, ui.WindowHost } {
     if ev.input(app.x, app.y) is .Some(input) {
         app.scene.input_with(mut app.model, input, draw, on_command)
         app.dirty = true
@@ -591,7 +691,7 @@ fn App.staged_text(app: App, kind: u32) -> str needs { ui.WindowHost } {
 }
 
 /// Hands an event to a pane, with pointer positions made relative to it.
-fn App.to_pane(mut app: App, id: PaneId, ev: ui.engine.HostEvent) needs { std.sys.Fs, std.sys.Process, std.sys.Clock, std.os.Libc, pty.PtySys, ui.WindowHost } {
+fn App.to_pane(mut app: App, id: PaneId, ev: ui.engine.HostEvent) needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Clock, std.os.Libc, pty.PtySys, ui.WindowHost } {
     let .Some(p) = app.model.pane(id) else { return }
     let r = app.model.layout().rect_of(id) ?? app.model.content()
     let pointer = ev.kind == ui.engine.EV_MOVE || ev.kind == ui.engine.EV_DOWN || ev.kind == ui.engine.EV_UP
@@ -607,11 +707,11 @@ fn App.to_pane(mut app: App, id: PaneId, ev: ui.engine.HostEvent) needs { std.sy
     }
 }
 
-fn App.to_focused(mut app: App, ev: ui.engine.HostEvent) needs { std.sys.Fs, std.sys.Process, std.sys.Clock, std.os.Libc, pty.PtySys, ui.WindowHost } {
+fn App.to_focused(mut app: App, ev: ui.engine.HostEvent) needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Clock, std.os.Libc, pty.PtySys, ui.WindowHost } {
     if app.model.ws.focused_pane() is .Some(id) { app.to_pane(id, ev) }
 }
 
-fn App.key(mut app: App, ev: ui.engine.HostEvent) needs { std.sys.Fs, std.sys.Process, std.sys.Clock, std.os.Libc, pty.PtySys, ui.WindowHost } {
+fn App.key(mut app: App, ev: ui.engine.HostEvent) needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Clock, std.os.Libc, pty.PtySys, ui.WindowHost } {
     if app.model.rename is .Some(r) {
         if ev.a == ui.engine.HOST_KEY_ENTER { app.finish_rename() }
         else if ev.a == ui.engine.HOST_KEY_ESCAPE { app.model.rename = .None }
@@ -630,7 +730,7 @@ fn App.key(mut app: App, ev: ui.engine.HostEvent) needs { std.sys.Fs, std.sys.Pr
         let alone = app.model.layout().panes.len() < 2
         if !(alone && c is .Focus(_)) {
             let held = (ev.mods & ui.engine.MOD_REPEAT) != 0
-            if !held || c is (.CycleTab(_) | .Focus(_) | .Zoom(_)) { app.command(c) }
+            if !held || c is (.CycleTab(_) | .Focus(_) | .Zoom(_) | .StepBlock(_)) { app.command(c) }
             return
         }
     }
@@ -638,6 +738,12 @@ fn App.key(mut app: App, ev: ui.engine.HostEvent) needs { std.sys.Fs, std.sys.Pr
     if app.model.pane(id) is .Some(p) && app.model.panes[p].ended && ev.a == ui.engine.HOST_KEY_ENTER {
         app.command(.ClosePane)
         return
+    }
+    if app.model.pane(id) is .Some(p) && app.model.panes[p].selected is .Some {
+        // Escape only drops the selection; any other key goes on to the shell as well.
+        app.model.panes[p].selected = .None
+        app.dirty = true
+        if ev.a == ui.engine.HOST_KEY_ESCAPE { return }
     }
     app.to_pane(id, ev)
 }
@@ -661,7 +767,7 @@ fn App.finish_rename(mut app: App) {
     }
 }
 
-fn App.pointer_down(mut app: App, ev: ui.engine.HostEvent) needs { std.sys.Fs, std.sys.Process, std.sys.Clock, std.os.Libc, pty.PtySys, ui.WindowHost } {
+fn App.pointer_down(mut app: App, ev: ui.engine.HostEvent) needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Clock, std.os.Libc, pty.PtySys, ui.WindowHost } {
     app.finish_rename()
     let button = ui.engine.button_from_mods(ev.mods)
     if app.model.menu is .Some {
@@ -680,8 +786,18 @@ fn App.pointer_down(mut app: App, ev: ui.engine.HostEvent) needs { std.sys.Fs, s
         }
     }
     if l.pane_at(app.x, app.y) is .Some(at) {
+        let was_focused = app.model.ws.focused_pane() == .Some(at.pane)
         app.focus_pane(at.pane)
-        app.drag = .Pane(at.pane)
+        let mods = ui.terminal.mods_from_host_for(ev.mods, ui.terminal.HostPlatform.current())
+        let ours = app.model.pane(at.pane) is .Some(p) && (app.model.panes[p].state.term.modes().mouse_tracking is .None || mods.shift)
+        if button == .Right && ours {
+            app.pane_menu(at.pane)
+            return
+        }
+        // A click that clears selected text or moves to another pane does only that.
+        let picks = ours && was_focused && button == .Left && !mods.shift && !mods.ctrl && !mods.alt && !mods.super_key && app.model.pane(at.pane) is .Some(p) && app.model.panes[p].state.selection is .None
+        if button == .Left && !picks && app.model.pane(at.pane) is .Some(p) { app.model.panes[p].selected = .None }
+        app.drag = if picks { .Block { pane: at.pane, x: app.x, y: app.y } } else { .Pane(at.pane) }
         app.to_pane(at.pane, ev)
         return
     }
@@ -704,7 +820,7 @@ fn App.pointer_down(mut app: App, ev: ui.engine.HostEvent) needs { std.sys.Fs, s
     }
 }
 
-fn App.pointer_move(mut app: App, ev: ui.engine.HostEvent) needs { std.sys.Fs, std.sys.Process, std.sys.Clock, std.os.Libc, pty.PtySys, ui.WindowHost } {
+fn App.pointer_move(mut app: App, ev: ui.engine.HostEvent) needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Clock, std.os.Libc, pty.PtySys, ui.WindowHost } {
     match app.drag {
         .Side => {
             app.model.side_w = std.f32.min(SIDE_MAX_W, std.f32.max(SIDE_MIN_W, app.x))
@@ -722,6 +838,13 @@ fn App.pointer_move(mut app: App, ev: ui.engine.HostEvent) needs { std.sys.Fs, s
             }
         }
         .Pane(id) => app.to_pane(id, ev)
+        .Block { pane, x, y } => {
+            if std.f32.abs(app.x - x) + std.f32.abs(app.y - y) > 4.0 {
+                app.drag = .Pane(pane)
+                if app.model.pane(pane) is .Some(p) { app.model.panes[p].selected = .None }
+            }
+            app.to_pane(pane, ev)
+        }
         .None => {
             let l = app.model.layout()
             let edge = app.model.strip == .Vertical && std.f32.abs(app.x - app.model.side_w) < DIVIDER_GRAB
@@ -734,11 +857,20 @@ fn App.pointer_move(mut app: App, ev: ui.engine.HostEvent) needs { std.sys.Fs, s
     }
 }
 
-fn App.pointer_up(mut app: App, ev: ui.engine.HostEvent) needs { std.sys.Fs, std.sys.Process, std.sys.Clock, std.os.Libc, pty.PtySys, ui.WindowHost } {
+fn App.pointer_up(mut app: App, ev: ui.engine.HostEvent) needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Clock, std.os.Libc, pty.PtySys, ui.WindowHost } {
     let drag = app.drag
     app.drag = .None
     match drag {
         .Pane(id) => app.to_pane(id, ev)
+        .Block { pane, y, .. } => {
+            let on_text = app.model.pane(pane) is .Some(p) && app.model.panes[p].state.drag is .LocalSelecting { .. }
+            app.to_pane(pane, ev)
+            if app.model.pane(pane) is .Some(p) && on_text {
+                let b = if app.model.panes[p].state.selection is .None { app.block_at(pane, y) } else { Option<Block>.None }
+                app.model.panes[p].selected = if b is .Some(found) && app.model.panes[p].selected != .Some(found.id) { .Some(found.id) } else { .None }
+                app.dirty = true
+            }
+        }
         .Side | .Divider(_) => {}
         .Entry { slot, moved, .. } => {
             let drop = app.model.drop
@@ -762,7 +894,7 @@ fn App.pointer_up(mut app: App, ev: ui.engine.HostEvent) needs { std.sys.Fs, std
     }
 }
 
-fn App.wheel(mut app: App, ev: ui.engine.HostEvent) needs { std.sys.Fs, std.sys.Process, std.sys.Clock, std.os.Libc, pty.PtySys, ui.WindowHost } {
+fn App.wheel(mut app: App, ev: ui.engine.HostEvent) needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Clock, std.os.Libc, pty.PtySys, ui.WindowHost } {
     if app.model.menu is .Some { return }
     if app.model.layout().pane_at(app.x, app.y) is .Some(at) {
         app.to_pane(at.pane, ev)
@@ -778,7 +910,7 @@ fn App.wheel(mut app: App, ev: ui.engine.HostEvent) needs { std.sys.Fs, std.sys.
 // Frames and waiting.
 
 /// Gives every visible pane its size and the keyboard focus it should show.
-fn App.fit_panes(mut app: App, now: u64) needs { std.sys.Fs, std.sys.Process, std.sys.Clock, std.os.Libc, pty.PtySys, ui.WindowHost } {
+fn App.fit_panes(mut app: App, now: u64) needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Clock, std.os.Libc, pty.PtySys, ui.WindowHost } {
     let l = app.model.layout()
     let focused = app.model.ws.focused_pane()
     for i in 0..l.panes.len() {
@@ -795,7 +927,7 @@ fn App.fit_panes(mut app: App, now: u64) needs { std.sys.Fs, std.sys.Process, st
     }
 }
 
-fn App.frame(mut app: App, now: u64) needs { std.sys.Fs, std.sys.Process, std.sys.Clock, std.os.Libc, pty.PtySys, ui.WindowHost } {
+fn App.frame(mut app: App, now: u64) needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Clock, std.os.Libc, pty.PtySys, ui.WindowHost } {
     if app.model.ws.tabs.len() == 0 { return }
     if app.dirty {
         app.start_waiting()

@@ -10,6 +10,8 @@ pub struct Pane {
     pub shell: str
     /// Set once the shell has ended and the pane only shows its last output.
     pub ended: bool
+    /// The command picked with a click or the keyboard, by `Block.id`.
+    pub selected: Option<u64>
 }
 
 @derive(Copy, Eq, Show) pub enum RenameTarget { Tab(TabId), Group(GroupId) }
@@ -86,7 +88,7 @@ pub fn Menu.rect(menu: Menu, w: f32, h: f32) -> Rect {
     Rect { x: std.f32.max(0.0, std.f32.min(menu.x, w - MENU_W - 4.0)), y: std.f32.max(0.0, std.f32.min(menu.y, h - tall - 4.0)), w: MENU_W, h: tall }
 }
 
-priv struct Palette { ground: ui.Color, strip: ui.Color, raised: ui.Color, hover: ui.Color, line: ui.Color, text: ui.Color, muted: ui.Color, accent: ui.Color }
+priv struct Palette { ground: ui.Color, strip: ui.Color, raised: ui.Color, hover: ui.Color, line: ui.Color, text: ui.Color, muted: ui.Color, accent: ui.Color, bad: ui.Color }
 
 fn palette() -> Palette {
     let t = ui.terminal.Theme.dark()
@@ -100,6 +102,7 @@ fn palette() -> Palette {
         text: fg
         muted: ui.Color.over_srgb(bg, fg, 0.55)
         accent: ui.Color.from_rgb(0x5EC8B5, 1.0)
+        bad: ui.Color.from_rgb(0xE5787F, 1.0)
     }
 }
 
@@ -145,9 +148,31 @@ fn draw_panes(m: Model, p: Palette, mut v: ui.View<Command>) {
     let clip = v.style(ui.Style { clip_children: true })
     for i in 0..l.panes.len() {
         let .Some(at) = m.pane(l.panes[i].pane) else { continue }
-        place(mut v, "pane", l.panes[i].pane.raw, l.panes[i].rect, clip) { mut v => ui.terminal.view_pane(m.panes[at].state, mut v) }
+        place(mut v, "pane", l.panes[i].pane.raw, l.panes[i].rect, clip) { mut v =>
+            ui.terminal.view_pane(m.panes[at].state, mut v)
+            draw_blocks(m.panes[at], l.panes[i].rect, p, mut v)
+        }
     }
     for i in 0..l.dividers.len() { fill(mut v, "divider", i, l.dividers[i].rect, p.line, 0.0) }
+}
+
+/// A line above each command, a red edge beside those that failed and a tint over the selected one.
+fn draw_blocks(pane: Pane, r: Rect, p: Palette, mut v: ui.View<Command>) {
+    if !(pane.state.overlay is .None) { return }
+    let (scroll, rows, metrics) = (pane.state.snap.scroll, pane.state.snap.rows.len(), pane.state.metrics)
+    let top = if scroll.viewport_offset >= scroll.scrollback_len { 0 } else { scroll.scrollback_len - scroll.viewport_offset }
+    let after_run = false
+    for b in blocks(pane.state.term, top) {
+        if b.top >= top + rows { break }
+        let from = std.num.max(b.top, top) - top
+        let y = metrics.pad_y + from.to_f32() * metrics.cell_h
+        let h = (std.num.min(b.bottom, top + rows) - top - from).to_f32() * metrics.cell_h
+        if b.top > top && (b.is_run() || after_run) { fill(mut v, "block_line", b.id, Rect { x: 0.0, y, w: r.w, h: 1.0 }, p.line, 0.0) }
+        after_run = b.is_run()
+        let on = pane.selected == .Some(b.id)
+        if on { fill(mut v, "block_on", b.id, Rect { x: 0.0, y, w: r.w, h }, ui.Color.with_alpha(p.accent, 0.03), 0.0) }
+        if on || b.failed() { fill(mut v, "block_edge", b.id, Rect { x: 0.0, y, w: 2.0, h }, if b.failed() { p.bad } else { p.accent }, 0.0) }
+    }
 }
 
 fn draw_strip(m: Model, p: Palette, mut v: ui.View<Command>) {

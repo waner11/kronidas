@@ -9,7 +9,11 @@ does.
 - Rules about tabs, groups and panes go in `workspace.blood`, positions in `layout.blood`. Both stay
   free of drawing, clocks and shells so tests can call them directly.
 - Calls to `ui.terminal` and `pty` stay in `main.blood`, `shell.blood` and `draw_panes`, because
-  Blood changes often and that is where an upgrade hurts.
+  Blood changes often and that is where an upgrade hurts. `blocks.blood` only uses `vt`.
+- Command blocks come from marks any program can print, so treat them as text: copy only when a person
+  asks, and never run what a block holds. Marks from a cleared screen stay behind; `blocks` skips them.
+- Shell hooks must run after the user's own start-up files and never edit those. Try each shell in the
+  window after touching them: PowerShell 7, Windows PowerShell, cmd, Git Bash, bash, zsh and fish.
 - Output from a program must never read the clipboard, open a link or run a command. Only a key or
   a click may.
 - `session.json` is not trusted: `session.blood` checks every number and index, and shells are matched
