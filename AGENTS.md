@@ -6,6 +6,9 @@ does.
 - Before finishing: `blood test`, `blood check`, `blood lint`, then
   `blood build --release trama.main -o trama.exe` and use the window. Tests do not cover drawing or
   real shells.
+- `.github/workflows/build.yml` repeats the check, tests and release build on Windows and Linux, then
+  `tools/smoke.*` opens the packaged program and runs a command in it. Lint is left out because its
+  accepted warnings make it fail. Update the versions and SHA-256 sums there when Blood is upgraded.
 - Rules about tabs, groups and panes go in `workspace.blood`, positions in `layout.blood`. Both stay
   free of drawing, clocks and shells so tests can call them directly.
 - Calls to `ui.terminal` and `pty` stay in `main.blood`, `shell.blood` and `draw_panes`, because

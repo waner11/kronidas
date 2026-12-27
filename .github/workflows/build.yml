@@ -1,0 +1,124 @@
+# Builds and tests Trama on Windows and Linux, and keeps the results as downloads of the run.
+# It publishes no release.
+name: Build
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
+
+defaults:
+  run:
+    shell: bash
+
+env:
+  BLOOD: https://github.com/anomalyco/blood/releases/download/v0.0.24
+  WGPU: https://github.com/gfx-rs/wgpu-native/releases/download/v29.0.1.1
+
+jobs:
+  windows:
+    runs-on: windows-2025
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Install Blood
+        run: |
+          cd "$RUNNER_TEMP"
+          curl -fsSL --retry 3 -o blood.zip "$BLOOD/blood-0.0.24-windows-x86_64.zip"
+          echo "4ccd1918b849cb54553112a2b00e8241a4e9b2b5f195dd6adef20937a86e1ab2 *blood.zip" | sha256sum -c
+          7z x -bso0 -oblood blood.zip
+          cygpath -w "$PWD/blood/bin" >> "$GITHUB_PATH"
+
+      - run: blood --version && clang --version
+      - run: blood pkg fetch
+      - run: blood check
+      - run: blood test
+      - run: blood build --release trama.main -o trama.exe
+
+      - name: Package
+        run: |
+          mkdir trama-windows-x64
+          cp trama.exe LICENSE THIRD_PARTY.md trama-windows-x64
+          cp "$RUNNER_TEMP/blood/THIRD-PARTY-NOTICES.md" trama-windows-x64/BLOOD-NOTICES.md
+          7z a -bso0 trama-windows-x64.zip trama-windows-x64
+
+      - name: Use the window
+        shell: pwsh
+        run: tools/smoke.ps1 trama-windows-x64/trama.exe
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          path: trama-windows-x64.zip
+          archive: false
+          if-no-files-found: error
+
+  linux:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Install the system packages
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq --no-install-recommends clang-19 lld-19 llvm-19 libwayland-dev \
+            libxcb1-dev libxcb-randr0-dev libxkbcommon-dev libfreetype-dev libharfbuzz-dev \
+            libfontconfig-dev mesa-vulkan-drivers fonts-dejavu-core patchelf xvfb openbox xdotool
+          for tool in clang ld.lld llvm-ar; do sudo ln -sf "/usr/bin/$tool-19" "/usr/local/bin/$tool"; done
+
+      - name: Install Blood and wgpu-native
+        run: |
+          cd "$RUNNER_TEMP"
+          curl -fsSL --retry 3 -o blood.tar.gz "$BLOOD/blood-0.0.24-linux-x86_64.tar.gz"
+          curl -fsSL --retry 3 -o wgpu.zip "$WGPU/wgpu-linux-x86_64-release.zip"
+          sha256sum -c <<'SUMS'
+          e17a873659d8efbc8b772a50fdfda5d4caa34918f03d69b7bbc519028aceda94  blood.tar.gz
+          95a4d90c071005a98d03eab348beaa6b07e16eb00d1dcdb9f8348f75eb97ec5a  wgpu.zip
+          SUMS
+          mkdir blood && tar -xzf blood.tar.gz -C blood
+          unzip -q wgpu.zip -d wgpu
+          sudo cp -r wgpu/include/. /usr/local/include/
+          sudo cp wgpu/lib/libwgpu_native.so /usr/local/lib/
+          sudo ldconfig
+          echo "$PWD/blood" >> "$GITHUB_PATH"
+
+      - run: blood --version && clang --version
+      - run: blood pkg fetch
+      - run: blood check
+      - run: blood test
+      - run: blood build --release trama.main -o trama
+
+      - name: Package
+        run: |
+          mkdir trama-linux-x64
+          cp trama LICENSE THIRD_PARTY.md trama-linux-x64
+          cp "$RUNNER_TEMP/blood/THIRD-PARTY-NOTICES.md" trama-linux-x64/BLOOD-NOTICES.md
+          # Trama looks for this library beside itself, so nobody has to install it.
+          cp /usr/local/lib/libwgpu_native.so trama-linux-x64
+          patchelf --set-rpath '$ORIGIN' trama-linux-x64/trama
+          tar -czf trama-linux-x64.tar.gz trama-linux-x64
+
+      - name: Use the window
+        run: |
+          sudo rm /usr/local/lib/libwgpu_native.so && sudo ldconfig
+          ldd trama-linux-x64/trama
+          tools/smoke.sh trama-linux-x64/trama
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          path: trama-linux-x64.tar.gz
+          archive: false
+          if-no-files-found: error

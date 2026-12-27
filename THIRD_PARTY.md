@@ -1,13 +1,40 @@
 # Third-party notices
 
 Trama is built on [Blood](https://blood-lang.org/) and links its standard library and its `ui`,
-`ui.terminal`, `ui.tokens`, `vt` and `pty` packages. The font lookup and cell measuring in
+`ui.terminal`, `ui.tokens`, `vt`, `pty` and `toml` packages. The font lookup and cell measuring in
 `src/main.blood` are adapted from Blood's `bterm` app. Blood's license:
 
 ```text
 MIT License
 
 Copyright (c) 2026 Anomaly
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+```
+
+The Linux download also carries `libwgpu_native.so` from
+[wgpu-native](https://github.com/gfx-rs/wgpu-native) v29.0.1.1, unchanged, under its MIT license:
+
+```text
+MIT License
+
+Copyright (c) 2021 The gfx-rs developers
 
 Permission is hereby granted, free of charge, to any person obtaining a copy
 of this software and associated documentation files (the "Software"), to deal

@@ -29,6 +29,19 @@ A light terminal with vertical and horizontal tabs, tab groups and split panes, 
 
 There is no settings screen.
 
+## Try it
+
+There are no releases yet, but every change is built and tested on GitHub. Open the latest green run of
+[Build](https://github.com/waner11/trama/actions/workflows/build.yml?query=branch%3Amain+is%3Asuccess)
+and take `trama-windows-x64.zip` or `trama-linux-x64.tar.gz` from *Artifacts*. GitHub asks you to sign
+in for that and keeps them for 90 days.
+
+- Windows: unpack it and start `trama.exe`. It is not signed, so Windows may warn before it runs. If
+  it asks for `VCRUNTIME140.dll`, install Microsoft's
+  [Visual C++ runtime](https://aka.ms/vs/17/release/vc_redist.x64.exe).
+- Linux: it is built on Ubuntu 24.04 and needs a system about as new, a monospaced font and a Vulkan
+  driver (`mesa-vulkan-drivers` on Ubuntu). Keep `libwgpu_native.so` beside `trama`.
+
 ## Use
 
 | Action | Windows and Linux | macOS |
