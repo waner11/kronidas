@@ -1,0 +1,85 @@
+name: Bug report
+description: Something in Trama does not work as it should
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        This page is public. Remove passwords, tokens and private paths from any text or screenshot.
+
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened?
+      description: Say what you expected as well. A screenshot helps when something is drawn wrong.
+    validations:
+      required: true
+
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to reproduce
+      placeholder: |
+        1. Open a PowerShell 7 tab
+        2. Split it to the right
+        3. ...
+    validations:
+      required: true
+
+  - type: input
+    id: version
+    attributes:
+      label: Trama version
+      description: What `trama --version` prints (on Windows, `trama --version | more`). If you built it yourself, add the commit.
+      placeholder: 0.1.0 (d34d80a)
+    validations:
+      required: true
+
+  - type: dropdown
+    id: system
+    attributes:
+      label: System
+      options:
+        - Windows
+        - Linux (Wayland)
+        - Linux (X11)
+        - macOS
+    validations:
+      required: true
+
+  - type: input
+    id: system-version
+    attributes:
+      label: System version
+      description: On Linux, add the desktop. If something is drawn wrong, add the graphics card.
+      placeholder: Windows 11 25H2, or Ubuntu 24.04 with GNOME
+    validations:
+      required: true
+
+  - type: dropdown
+    id: shell
+    attributes:
+      label: Shell
+      description: Pick every shell where you saw it.
+      multiple: true
+      options:
+        - PowerShell 7
+        - Windows PowerShell
+        - Command Prompt
+        - Git Bash
+        - WSL
+        - bash
+        - zsh
+        - fish
+        - sh
+        - Another one (name it in the steps)
+        - It does not depend on the shell
+    validations:
+      required: true
+
+  - type: textarea
+    id: settings
+    attributes:
+      label: Settings
+      description: The lines you changed in `settings.toml`, if any.
+      render: toml
