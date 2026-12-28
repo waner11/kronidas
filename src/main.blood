@@ -72,6 +72,7 @@ struct App {
     bold: u8
     italic: u8
     drag: Drag
+    held: Held
     rest: Rest
     x: f32
     y: f32
@@ -146,7 +147,7 @@ fn run(folder: str) -> u8 needs { DesktopSys, std.sys.Env, std.sys.Fs, std.sys.S
     let fresh = reopened is .None
     let opened = move reopened ?? Opened { ws: Workspace.new(), waiting: [] }
     let strip: Strip = if saved.horizontal { .Horizontal } else { .Vertical }
-    let model = Model { ws: move opened.ws, panes: [], waiting: move opened.waiting, strip, side_w: saved.side_width, scroll: 0, w, h, menu: .None, rename: .None, hint: .None, drop: .None, commands: [], look: palette(settings), notice: [] }
+    let model = Model { ws: move opened.ws, panes: [], waiting: move opened.waiting, strip, side_w: saved.side_width, scroll: 0, w, h, menu: .None, picker: .None, rename: .None, hint: .None, drop: .None, commands: [], look: palette(settings), notice: [] }
     let app = App {
         model: move model
         running: []
@@ -168,6 +169,7 @@ fn run(folder: str) -> u8 needs { DesktopSys, std.sys.Env, std.sys.Fs, std.sys.S
         bold: ui.FACE_MONO
         italic: ui.FACE_MONO
         drag: .None
+        held: Held.new()
         rest: Rest { on: .None, due: .None }
         x: 0.0
         y: 0.0
@@ -264,6 +266,12 @@ fn App.use_settings(mut app: App, move next: Settings) needs { std.sys.Env, std.
     let (shells, found) = find_shells(app.settings.shell)
     app.shells = move shells
     app.model.menu = .None
+    // Closing the palette here would send what is being typed in it to the shell.
+    let open = std.mem.replace(mut app.model.picker, .None)
+    if open is .Some(p) {
+        p.use_keys(app.mac, app.settings.keys)
+        app.model.picker = .Some(move p)
+    }
     app.model.look = palette(app.settings)
     app.model.notice = []
     for p in app.settings.problems { app.model.notice.push(settings_notice(p)) }
@@ -588,6 +596,7 @@ fn App.run_queued(mut app: App) needs { std.sys.Env, std.sys.Fs, std.sys.Process
 fn App.command(mut app: App, c: Command) needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Clock, std.os.Libc, pty.PtySys, ui.WindowHost } {
     app.dirty = true
     app.model.menu = .None
+    app.model.picker = .None
     let active = app.model.ws.tabs[app.model.ws.active].id
     let focused = app.model.ws.tabs[app.model.ws.active].focused
     let cwd = if app.model.pane(focused) is .Some(p) && !app.model.panes[p].cwd.is_empty() { app.model.panes[p].cwd.clone() } else { app.home.clone() }
@@ -670,6 +679,8 @@ fn App.command(mut app: App, c: Command) needs { std.sys.Env, std.sys.Fs, std.sy
         .Paste => app.ask_pane(focused, .Paste(""))
         .Find => app.ask_pane(focused, .OpenFind)
         .OpenSettings => app.open_settings()
+        // The release belongs to what is dragged, so nothing opens over it.
+        .OpenPicker => { if app.drag is .None { app.model.picker = .Some(Picker.new(app.mac, app.settings.keys)) } }
         .CloseMenu => {}
     }
 }
@@ -829,18 +840,24 @@ fn App.event(mut app: App, ev: ui.engine.HostEvent) needs { std.sys.Env, std.sys
         if kind == ui.engine.EV_MOVE { app.pointer_move(ev) } else if kind == ui.engine.EV_DOWN { app.pointer_down(ev) } else { app.pointer_up(ev) }
     } else if kind == ui.engine.EV_SCROLL {
         app.wheel(ev)
-    } else if kind == ui.engine.EV_KEY {
-        app.key(ev)
-    } else if kind == ui.engine.EV_TEXT || kind == ui.engine.EV_COMMIT || kind == ui.engine.EV_PREEDIT {
-        if app.model.rename is .Some(r) {
-            let text = if kind == ui.engine.EV_TEXT { if ev.b >= 32 && ev.b != 127 { std.text.from_scalar(ev.b.to_u32()) } else { "" } } else if kind == ui.engine.EV_COMMIT { app.staged_text(kind) } else { "" }
-            app.model.rename = .Some(Rename { target: r.target, text: "${r.text}$text" })
-            app.dirty = true
-        } else {
-            // Linux sends Alt with a letter as text.
-            if kind == ui.engine.EV_TEXT && std.os.target() is .Linux && ui.terminal.mods_from_host_for(ev.mods, ui.terminal.HostPlatform.current()).alt && app.take_shortcut(ev.b, ev.mods) { return }
-            app.to_focused(ev)
-        }
+    } else if kind == ui.engine.EV_PREEDIT {
+        app.text(ev)
+    } else if kind == ui.engine.EV_KEY || kind == ui.engine.EV_TEXT || kind == ui.engine.EV_COMMIT {
+        let open = app.model.picker is .Some
+        let again = (ev.mods & ui.engine.MOD_REPEAT) != 0
+        // Held a moment too long, the key that opened the palette would act or type in it, and the
+        // one that closed it would act again on what it started.
+        if again && !app.held.repeats(open) { return }
+        // Only Windows says which key a text comes from, and the `a` of a commit is its length.
+        let named = kind == ui.engine.EV_KEY || (kind == ui.engine.EV_TEXT && ev.a != 0)
+        let key = if named { ev.a } else { key_typing(ev.b) }
+        if !again { app.held.press(key, open) }
+        if kind == ui.engine.EV_KEY { app.key(ev) } else { app.text(ev) }
+        if !open && app.model.picker is .Some { app.held.opened(key) }
+    } else if kind == ui.engine.EV_KEY_UP {
+        // Keys pressed in the palette are not the program's, even when it closes before they go up.
+        let took = app.held.release(ev.a)
+        if !took && app.model.picker is .None { app.to_focused(ev) }
     } else {
         if kind == ui.engine.EV_A11Y_ACTION { app.scene_input(ev) }
         app.to_focused(ev)
@@ -853,6 +870,40 @@ fn App.scene_input(mut app: App, ev: ui.engine.HostEvent) needs { std.sys.Env, s
         app.dirty = true
         app.run_queued()
     }
+}
+
+/// Text goes to the name being typed, to the palette or to the shell.
+fn App.text(mut app: App, ev: ui.engine.HostEvent) needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Clock, std.os.Libc, pty.PtySys, ui.WindowHost } {
+    if app.model.rename is .Some(r) {
+        let text = app.typed_text(ev)
+        app.model.rename = .Some(Rename { target: r.target, text: "${r.text}$text" })
+        app.dirty = true
+    } else if app.model.picker is .Some {
+        let text = app.typed_text(ev)
+        if !text.is_empty() {
+            let open = std.mem.replace(mut app.model.picker, .None)
+            if open is .Some(p) {
+                p.write(text)
+                app.model.picker = .Some(move p)
+            }
+            app.dirty = true
+        }
+    } else if !is_alt_text(ev) || !app.take_shortcut(ev.b, ev.mods) {
+        app.to_focused(ev)
+    }
+}
+
+/// Linux sends Alt with a letter as text, though it types nothing.
+fn is_alt_text(ev: ui.engine.HostEvent) -> bool {
+    ev.kind == ui.engine.EV_TEXT && std.os.target() is .Linux && ui.terminal.mods_from_host_for(ev.mods, ui.terminal.HostPlatform.current()).alt
+}
+
+/// What an event types into Trama's own boxes; text still being composed adds nothing.
+fn App.typed_text(app: App, ev: ui.engine.HostEvent) -> str needs { ui.WindowHost } {
+    if is_alt_text(ev) { return "" }
+    if ev.kind == ui.engine.EV_TEXT { if ev.b >= 32 && ev.b != 127 { std.text.from_scalar(ev.b.to_u32()) } else { "" } }
+    else if ev.kind == ui.engine.EV_COMMIT { app.staged_text(ev.kind) }
+    else { "" }
 }
 
 fn App.staged_text(app: App, kind: u32) -> str needs { ui.WindowHost } {
@@ -893,6 +944,16 @@ fn App.key(mut app: App, ev: ui.engine.HostEvent) needs { std.sys.Env, std.sys.F
         else if ev.a == ui.engine.HOST_KEY_BACKSPACE || ev.a == 8 { app.model.rename = .Some(Rename { target: r.target, text: without_last(r.text) }) }
         else if ev.a == ui.engine.HOST_KEY_SPACE { app.model.rename = .Some(Rename { target: r.target, text: "${r.text} " }) }
         app.dirty = true
+        return
+    }
+    let open = std.mem.replace(mut app.model.picker, .None)
+    if open is .Some(p) {
+        app.dirty = true
+        match p.key(ev.a) {
+            .Stay => app.model.picker = .Some(move p)
+            .Close => {}
+            .Run(c) => app.command(c)
+        }
         return
     }
     if app.model.menu is .Some && ev.a == ui.engine.HOST_KEY_ESCAPE {
@@ -954,6 +1015,11 @@ fn App.finish_rename(mut app: App) {
 fn App.pointer_down(mut app: App, ev: ui.engine.HostEvent) needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Clock, std.os.Libc, pty.PtySys, ui.WindowHost } {
     app.finish_rename()
     let button = ui.engine.button_from_mods(ev.mods)
+    if app.model.picker is .Some(p) {
+        let inside = picker_rect(app.model.w, app.model.h, p.found().len()).contains(app.x, app.y)
+        if !inside { app.command(.CloseMenu) } else if button == .Left { app.scene_input(ev) }
+        return
+    }
     if app.model.menu is .Some {
         if button == .Left { app.scene_input(ev) } else { app.command(.CloseMenu) }
         return
@@ -1038,15 +1104,15 @@ fn App.pointer_move(mut app: App, ev: ui.engine.HostEvent) needs { std.sys.Env, 
             let l = app.model.layout()
             let edge = app.model.strip == .Vertical && std.f32.abs(app.x - app.model.side_w) < DIVIDER_GRAB
             let bar = l.divider_at(app.x, app.y)
-            let cursor: ui.PointerCursor = if app.model.menu is .Some { .Default } else if edge { .ResizeEW } else if bar is .Some(d) { if d.dir == .Row { .ResizeEW } else { .ResizeNS } } else { .Default }
+            let cursor: ui.PointerCursor = if app.model.has_popup() { .Default } else if edge { .ResizeEW } else if bar is .Some(d) { if d.dir == .Row { .ResizeEW } else { .ResizeNS } } else { .Default }
             let _ = app.sh.set_cursor(cursor)
-            let over: Option<Slot> = if app.model.menu is .None && slot_at(app.model.slots(), app.x, app.y) is .Some(s) { .Some(s.slot) } else { .None }
+            let over: Option<Slot> = if !app.model.has_popup() && slot_at(app.model.slots(), app.x, app.y) is .Some(s) { .Some(s.slot) } else { .None }
             if app.rest.move_to(over, ev.t_ns) {
                 app.model.hint = .None
                 app.dirty = true
             }
             app.scene_input(ev)
-            if app.model.menu is .None && l.pane_at(app.x, app.y) is .Some(at) { app.to_pane(at.pane, ev) }
+            if !app.model.has_popup() && l.pane_at(app.x, app.y) is .Some(at) { app.to_pane(at.pane, ev) }
         }
     }
 }
@@ -1089,6 +1155,13 @@ fn App.pointer_up(mut app: App, ev: ui.engine.HostEvent) needs { std.sys.Env, st
 }
 
 fn App.wheel(mut app: App, ev: ui.engine.HostEvent) needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Clock, std.os.Libc, pty.PtySys, ui.WindowHost } {
+    let open = std.mem.replace(mut app.model.picker, .None)
+    if open is .Some(p) {
+        p.scroll(ev.b)
+        app.model.picker = .Some(move p)
+        app.dirty = true
+        return
+    }
     if app.model.menu is .Some { return }
     if app.model.layout().pane_at(app.x, app.y) is .Some(at) {
         app.to_pane(at.pane, ev)
@@ -1135,6 +1208,11 @@ fn App.frame(mut app: App, now: u64) needs { std.sys.Env, std.sys.Fs, std.sys.Pr
         if app.shown != .Some(now_shown) {
             app.model.scroll = scroll_to_active(app.model.ws, app.model.strip, app.model.side_w, app.model.w, app.model.h, app.model.scroll)
             app.shown = .Some(now_shown)
+        }
+        let open = std.mem.replace(mut app.model.picker, .None)
+        if open is .Some(p) {
+            p.show_chosen(picker_rows(app.model.h))
+            app.model.picker = .Some(move p)
         }
         app.fit_panes(now)
         let title = "${app.model.tab_label(app.model.ws.tabs[app.model.ws.active])} - Trama"

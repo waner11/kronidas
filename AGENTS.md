@@ -27,7 +27,8 @@ does.
   files would be misread.
 - `settings.toml` belongs to the person: make it when they ask and there is none, never write to one that
   exists. A bad value keeps its usual one and adds to `problems`; it never stops Trama or the other
-  settings. A new action needs only a line in `actions`, which also feeds the file Trama makes.
+  settings. A new action needs only a line in `actions`, which also feeds the file Trama makes and
+  the command palette.
 - When trying the window, point `LOCALAPPDATA` and `APPDATA` (or `XDG_STATE_HOME` and
   `XDG_CONFIG_HOME`) at scratch folders so your own session and settings are left alone. A program
   started from a background job in Git Bash ignores Ctrl+C, and so does all it starts.

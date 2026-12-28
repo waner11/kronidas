@@ -51,10 +51,31 @@ test "every action has its own name and shortcuts that can be read" {
         let count: u64 = 0
         for i in 0..all.len() {
             count += all[i].keys.split(" ").len()
-            for j in 0..i { assert all[i].name != all[j].name }
+            assert !all[i].label.is_empty()
+            for j in 0..i { assert all[i].name != all[j].name && all[i].label != all[j].label }
         }
         assert keys.len() == count
         for i in 0..keys.len() { for j in 0..i { assert keys[i].chord != keys[j].chord } }
+    }
+}
+
+test "a shortcut is written as a person reads it" {
+    let cases = [
+        ("ctrl+shift+t", false, "Ctrl+Shift+T"), ("cmd+shift+d", true, "Cmd+Shift+D"), ("cmd+alt+left", true, "Cmd+Option+Left")
+        ("ctrl++", false, "Ctrl++"), ("ctrl+shift+,", false, "Ctrl+Shift+,"), ("f2", false, "F2"), ("shift+insert", false, "Shift+Insert")
+        ("alt+pageup", false, "Alt+PageUp"), ("win+e", false, "Win+E"), ("ctrl+ñ", false, "Ctrl+Ñ")
+        ("ctrl+ı", false, "Ctrl+ı"), ("ctrl+ς", false, "Ctrl+ς"), ("ctrl+σ", false, "Ctrl+Σ"), ("ctrl+i", false, "Ctrl+I")
+    ]
+    for (written, mac, read) in cases {
+        let .Some(c) = Chord.parse(written) else { fail NotFound {} }
+        assert c.text(mac) == read
+    }
+    for mac in [false, true] {
+        for b in usual_keys(mac) { assert Chord.parse(b.chord.text(mac)) == .Some(b.chord) }
+        for (written, _, _) in cases {
+            let .Some(c) = Chord.parse(written) else { fail NotFound {} }
+            assert Chord.parse(c.text(mac)) == .Some(c)
+        }
     }
 }
 

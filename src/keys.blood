@@ -17,43 +17,46 @@ pub struct Binding { pub chord: Chord, pub command: Command }
 /// Something a person can put a shortcut on, under the name settings use.
 pub struct Action {
     pub name: str
+    /// What the command palette calls it.
+    pub label: str
     pub command: Command
     /// The usual shortcuts, separated by spaces. Outside macOS the shell owns Ctrl+letter, so
     /// Trama takes Ctrl+Shift+letter; on macOS it takes Cmd.
     pub keys: str
 }
 
-fn action(name: str, command: Command, keys: str, mac_keys: str, mac: bool) -> Action {
-    Action { name: name.clone(), command, keys: if mac { mac_keys.clone() } else { keys.clone() } }
+fn action(name: str, label: str, command: Command, keys: str, mac_keys: str, mac: bool) -> Action {
+    Action { name: name.clone(), label: label.clone(), command, keys: if mac { mac_keys.clone() } else { keys.clone() } }
 }
 
 pub fn actions(mac: bool) -> Vec<Action> {
     let out: Vec<Action> = [
-        action("new_tab", .NewTab, "ctrl+shift+t", "cmd+t", mac)
-        action("close_pane", .ClosePane, "ctrl+shift+w", "cmd+w", mac)
-        action("next_tab", .CycleTab(true), "ctrl+tab", "ctrl+tab", mac)
-        action("previous_tab", .CycleTab(false), "ctrl+shift+tab", "ctrl+shift+tab", mac)
-        action("split_right", .Split(.Row), "ctrl+shift+d", "cmd+d", mac)
-        action("split_down", .Split(.Column), "ctrl+shift+e", "cmd+shift+d", mac)
-        action("focus_left", .Focus(.Left), "alt+left", "cmd+alt+left", mac)
-        action("focus_right", .Focus(.Right), "alt+right", "cmd+alt+right", mac)
-        action("focus_up", .Focus(.Up), "alt+up", "cmd+alt+up", mac)
-        action("focus_down", .Focus(.Down), "alt+down", "cmd+alt+down", mac)
-        action("new_group", .GroupActive, "ctrl+shift+g", "cmd+g", mac)
-        action("rename_tab", .RenameActive, "ctrl+shift+r", "cmd+r", mac)
-        action("toggle_sidebar", .ToggleStrip, "ctrl+shift+b", "cmd+b", mac)
-        action("previous_command", .StepBlock(true), "ctrl+shift+up", "cmd+up", mac)
-        action("next_command", .StepBlock(false), "ctrl+shift+down", "cmd+down", mac)
-        action("copy_output", .CopyBlock(.Output), "ctrl+shift+o", "cmd+o", mac)
-        action("copy", .Copy, "ctrl+shift+c", "cmd+c", mac)
-        action("paste", .Paste, "ctrl+shift+v", "cmd+v", mac)
-        action("find", .Find, "ctrl+shift+f", "cmd+f", mac)
-        action("zoom_in", .Zoom(1), "ctrl+= ctrl++", "cmd+= cmd++", mac)
-        action("zoom_out", .Zoom(-1), "ctrl+-", "cmd+-", mac)
-        action("zoom_reset", .Zoom(0), "ctrl+0", "cmd+0", mac)
-        action("settings", .OpenSettings, "ctrl+shift+,", "cmd+,", mac)
+        action("new_tab", "New tab", .NewTab, "ctrl+shift+t", "cmd+t", mac)
+        action("close_pane", "Close pane", .ClosePane, "ctrl+shift+w", "cmd+w", mac)
+        action("next_tab", "Next tab", .CycleTab(true), "ctrl+tab", "ctrl+tab", mac)
+        action("previous_tab", "Previous tab", .CycleTab(false), "ctrl+shift+tab", "ctrl+shift+tab", mac)
+        action("split_right", "Split right", .Split(.Row), "ctrl+shift+d", "cmd+d", mac)
+        action("split_down", "Split down", .Split(.Column), "ctrl+shift+e", "cmd+shift+d", mac)
+        action("focus_left", "Go to the pane on the left", .Focus(.Left), "alt+left", "cmd+alt+left", mac)
+        action("focus_right", "Go to the pane on the right", .Focus(.Right), "alt+right", "cmd+alt+right", mac)
+        action("focus_up", "Go to the pane above", .Focus(.Up), "alt+up", "cmd+alt+up", mac)
+        action("focus_down", "Go to the pane below", .Focus(.Down), "alt+down", "cmd+alt+down", mac)
+        action("new_group", "New group with tab", .GroupActive, "ctrl+shift+g", "cmd+g", mac)
+        action("rename_tab", "Rename tab", .RenameActive, "ctrl+shift+r", "cmd+r", mac)
+        action("toggle_sidebar", "Sidebar or top bar", .ToggleStrip, "ctrl+shift+b", "cmd+b", mac)
+        action("previous_command", "Previous command", .StepBlock(true), "ctrl+shift+up", "cmd+up", mac)
+        action("next_command", "Next command", .StepBlock(false), "ctrl+shift+down", "cmd+down", mac)
+        action("copy", "Copy", .Copy, "ctrl+shift+c", "cmd+c", mac)
+        action("copy_output", "Copy output", .CopyBlock(.Output), "ctrl+shift+o", "cmd+o", mac)
+        action("paste", "Paste", .Paste, "ctrl+shift+v", "cmd+v", mac)
+        action("find", "Find", .Find, "ctrl+shift+f", "cmd+f", mac)
+        action("zoom_in", "Larger text", .Zoom(1), "ctrl+= ctrl++", "cmd+= cmd++", mac)
+        action("zoom_out", "Smaller text", .Zoom(-1), "ctrl+-", "cmd+-", mac)
+        action("zoom_reset", "Usual text size", .Zoom(0), "ctrl+0", "cmd+0", mac)
+        action("settings", "Open the settings", .OpenSettings, "ctrl+shift+,", "cmd+,", mac)
+        action("command_palette", "Command palette", .OpenPicker, "ctrl+shift+p", "cmd+p", mac)
     ]
-    for i in 1..10u64 { out.push(action("tab_$i", .SelectIndex(i - 1), "ctrl+$i", "cmd+$i", mac)) }
+    for i in 1..10u64 { out.push(action("tab_$i", "Go to tab $i", .SelectIndex(i - 1), "ctrl+$i", "cmd+$i", mac)) }
     out
 }
 
@@ -96,16 +99,39 @@ fn key_named(name: str) -> Option<i32> {
     if name.is_empty() { return .None }
     let one = std.text.decode_char(name, 0)
     if one.len == name.len() { return if one.c > 32 { .Some(one.c.to_i32()) } else { .None } }
-    let named: Vec<(str, i32)> = [
-        ("tab", ui.engine.HOST_KEY_TAB), ("enter", ui.engine.HOST_KEY_ENTER), ("escape", ui.engine.HOST_KEY_ESCAPE)
-        ("space", ui.engine.HOST_KEY_SPACE), ("backspace", ui.engine.HOST_KEY_BACKSPACE), ("plus", key_of('+'))
-        ("up", ui.engine.HOST_KEY_UP), ("down", ui.engine.HOST_KEY_DOWN), ("left", ui.engine.HOST_KEY_LEFT), ("right", ui.engine.HOST_KEY_RIGHT)
-        ("insert", ui.engine.HOST_KEY_INSERT), ("delete", ui.engine.HOST_KEY_DELETE), ("home", ui.engine.HOST_KEY_HOME), ("end", ui.engine.HOST_KEY_END)
-        ("pageup", ui.engine.HOST_KEY_PAGE_UP), ("pagedown", ui.engine.HOST_KEY_PAGE_DOWN)
-    ]
-    for (known, key) in named { if name == known { return .Some(key) } }
+    for (known, key) in named_keys() { if name == std.text.lower(known) { return .Some(key) } }
     for i in 0..12i32 { if name == "f${i + 1}" { return .Some(ui.engine.HOST_KEY_F1 + i) } }
     .None
+}
+
+/// The shortcut as a person reads it, which `Chord.parse` reads back.
+pub fn Chord.text(c: Chord, mac: bool) -> str {
+    let out = ""
+    if c.ctrl { out = "${out}Ctrl+" }
+    if c.super_key { out = if mac { "${out}Cmd+" } else { "${out}Win+" } }
+    if c.alt { out = if mac { "${out}Option+" } else { "${out}Alt+" } }
+    if c.shift { out = "${out}Shift+" }
+    // The named keys above the characters sit in the private use area.
+    if c.key > 32 && c.key != 127 && (c.key < 0xF700 || c.key > 0xF8FF) {
+        let plain = std.text.from_scalar(c.key.to_u32())
+        let capital = std.text.upper(plain)
+        // Some letters share a capital: that of `ı` would read back as `i`.
+        return if std.text.lower(capital) == plain { "$out$capital" } else { "$out$plain" }
+    }
+    for i in 0..12i32 { if c.key == ui.engine.HOST_KEY_F1 + i { return "${out}F${i + 1}" } }
+    for (known, key) in named_keys() { if c.key == key { return "$out$known" } }
+    out
+}
+
+/// The keys that go by a name, as a person reads it.
+fn named_keys() -> Vec<(str, i32)> {
+    [
+        ("Tab", ui.engine.HOST_KEY_TAB), ("Enter", ui.engine.HOST_KEY_ENTER), ("Escape", ui.engine.HOST_KEY_ESCAPE)
+        ("Space", ui.engine.HOST_KEY_SPACE), ("Backspace", ui.engine.HOST_KEY_BACKSPACE), ("Plus", key_of('+'))
+        ("Up", ui.engine.HOST_KEY_UP), ("Down", ui.engine.HOST_KEY_DOWN), ("Left", ui.engine.HOST_KEY_LEFT), ("Right", ui.engine.HOST_KEY_RIGHT)
+        ("Insert", ui.engine.HOST_KEY_INSERT), ("Delete", ui.engine.HOST_KEY_DELETE), ("Home", ui.engine.HOST_KEY_HOME), ("End", ui.engine.HOST_KEY_END)
+        ("PageUp", ui.engine.HOST_KEY_PAGE_UP), ("PageDown", ui.engine.HOST_KEY_PAGE_DOWN)
+    ]
 }
 
 /// What a key press asks for, if anything. The system may report a key as it is without Shift or as
@@ -123,6 +149,9 @@ fn Chord.is_pressed(c: Chord, code: i32, mods: vt.KeyMods) -> bool {
     // Written `ctrl+?`, or as the keys that make it: `ctrl+shift+/`.
     if c.shift { unshifted(code) == c.key } else { unshifted(c.key) != c.key && (code == c.key || code == unshifted(c.key)) }
 }
+
+/// The key a typed character comes from, as near as it can be told without the window saying so.
+pub fn key_typing(c: i32) -> i32 { unshifted(plain_code(c, false)) }
 
 fn plain_code(key: i32, ctrl: bool) -> i32 {
     if key >= key_of('A') && key <= key_of('Z') { return key + 32 }
