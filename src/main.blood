@@ -793,8 +793,8 @@ fn menu_for(ws: Workspace, slot: Slot) -> Vec<MenuItem> {
 
 fn App.event(mut app: App, ev: ui.engine.HostEvent) needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Clock, std.os.Libc, pty.PtySys, ui.WindowHost } {
     // Before anything else: a menu, a notice or a name being typed returns early further down.
-    // A letter typed on its own comes only as text, with no key event.
-    if ev.kind == ui.engine.EV_DOWN || ev.kind == ui.engine.EV_SCROLL || ev.kind == ui.engine.EV_KEY || ev.kind == ui.engine.EV_TEXT || ev.kind == ui.engine.EV_COMMIT || ev.kind == ui.engine.EV_RESIZE || ev.kind == ui.engine.EV_BLUR {
+    // A letter can come only as text, or as text being composed, with no key event.
+    if ev.kind == ui.engine.EV_DOWN || ev.kind == ui.engine.EV_SCROLL || ev.kind == ui.engine.EV_KEY || ev.kind == ui.engine.EV_TEXT || ev.kind == ui.engine.EV_COMMIT || ev.kind == ui.engine.EV_PREEDIT || ev.kind == ui.engine.EV_RESIZE || ev.kind == ui.engine.EV_BLUR {
         app.rest.stop()
         if app.model.hint is .Some {
             app.model.hint = .None
