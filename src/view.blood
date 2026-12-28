@@ -195,9 +195,9 @@ fn draw_strip(m: Model, p: Palette, mut v: ui.View<Command>) {
     }
     fill(mut v, "strip", 0, area, p.strip, 0.0)
     fill(mut v, "strip_edge", 0, edge, p.line, 0.0)
-    if m.strip == .Vertical {
-        place(mut v, "brand", 0, Rect { x: 14.0, y: 0.0, w: 80.0, h: HEAD_H }, ui.StyleId.none()) { mut v =>
-            line(mut v, "name", "Trama", 13.0, ui.FACE_SEMIBOLD, p.muted, 80.0, HEAD_H)
+    if m.strip == .Vertical && name_rect(m.side_w) is .Some(at) {
+        place(mut v, "brand", 0, at, ui.StyleId.none()) { mut v =>
+            line(mut v, "name", "Trama", 13.0, ui.FACE_SEMIBOLD, p.muted, at.w, HEAD_H)
         }
     }
     let slots = m.slots()
@@ -207,6 +207,7 @@ fn draw_strip(m: Model, p: Palette, mut v: ui.View<Command>) {
             .NewTab => tool(mut v, 0, r, p, .NewTab)
             .NewGroup => tool(mut v, 1, r, p, .GroupActive)
             .ToggleStrip => tool(mut v, 2, r, p, .ToggleStrip)
+            .OpenSettings => tool(mut v, 3, r, p, .OpenSettings)
             .Group(id) => { if m.ws.group_index(id) is .Some(g) { draw_group(m, g, r, p, mut v) } }
             .Tab(id) => { if m.ws.tab_index(id) is .Some(t) { draw_tab(m, t, r, p, mut v) } }
         }
@@ -227,6 +228,19 @@ fn tool(mut v: ui.View<Command>, ix: u64, r: Rect, p: Palette, command: Command)
             .GroupActive => {
                 fill(mut v, "bar", 0, Rect { x: c - 6.0, y: c - 5.0, w: 3.0, h: 10.0 }, p.accent, 1.0)
                 for i in 0..3u64 { fill(mut v, "bar", i + 1, Rect { x: c - 1.0, y: c - 5.0 + i.to_f32() * 4.0, w: 7.0, h: 2.0 }, p.text, 0.0) }
+            }
+            .OpenSettings => {
+                let ring = v.style(ui.Style { border_w: 1.6, border: .Some(p.text), radius: 4.5 })
+                place(mut v, "frame", 0, Rect { x: c - 4.5, y: c - 4.5, w: 9.0, h: 9.0 }, ring) { mut _v => {} }
+                fill(mut v, "bar", 0, Rect { x: c - 1.3, y: c - 6.8, w: 2.6, h: 2.9 }, p.text, 0.5)
+                fill(mut v, "bar", 1, Rect { x: c - 1.3, y: c + 3.9, w: 2.6, h: 2.9 }, p.text, 0.5)
+                fill(mut v, "bar", 2, Rect { x: c - 6.8, y: c - 1.3, w: 2.9, h: 2.6 }, p.text, 0.5)
+                fill(mut v, "bar", 3, Rect { x: c + 3.9, y: c - 1.3, w: 2.9, h: 2.6 }, p.text, 0.5)
+                for i in 0..4u64 {
+                    let dx: f32 = if i % 2 == 0 { -4.4 } else { 4.4 }
+                    let dy: f32 = if i < 2 { -4.4 } else { 4.4 }
+                    fill(mut v, "bar", i + 4, Rect { x: c + dx - 1.2, y: c + dy - 1.2, w: 2.4, h: 2.4 }, p.text, 0.5)
+                }
             }
             _ => {
                 let edge = v.style(ui.Style { border_w: 1.2, border: .Some(p.text), radius: 2.0 })

@@ -114,6 +114,7 @@ pub enum Slot {
     NewTab
     NewGroup
     ToggleStrip
+    OpenSettings
     Group(GroupId)
     Tab(TabId)
 }
@@ -123,6 +124,8 @@ pub enum Slot {
 pub const BAR_H: f32 = 38.0
 pub const HEAD_H: f32 = 40.0
 pub const BUTTON: f32 = 28.0
+/// How many buttons `strip_slots` puts first, in both layouts.
+pub const TOOLS: u64 = 4
 pub const GROUP_H: f32 = 28.0
 pub const TAB_H: f32 = 44.0
 pub const TAB_W: f32 = 190.0
@@ -140,13 +143,21 @@ pub fn content_rect(strip: Strip, side_w: f32, w: f32, h: f32) -> Rect {
     }
 }
 
+/// Where the name goes in the sidebar's header, or nothing when the sidebar is so narrow that the
+/// buttons leave no room for the whole word.
+pub fn name_rect(side_w: f32) -> Option<Rect> {
+    let room = side_w - 8.0 - TOOLS.to_f32() * (BUTTON + 2.0) - 14.0
+    if room < 42.0 { return .None }
+    .Some(Rect { x: 14.0, y: 0.0, w: std.f32.min(80.0, room), h: HEAD_H })
+}
+
 /// Every visible piece of the strip. `scroll` hides that many leading rows or tabs.
 pub fn strip_slots(ws: Workspace, strip: Strip, side_w: f32, w: f32, h: f32, scroll: u64) -> Vec<SlotRect> {
     let out: Vec<SlotRect> = []
     let right = if strip == .Vertical { side_w - 8.0 } else { w - 8.0 }
     let top = if strip == .Vertical { (HEAD_H - BUTTON) / 2.0 } else { (BAR_H - BUTTON) / 2.0 }
-    let tools = [Slot.ToggleStrip, Slot.NewGroup, Slot.NewTab]
-    for i in 0..3 {
+    let tools = [Slot.OpenSettings, Slot.ToggleStrip, Slot.NewGroup, Slot.NewTab]
+    for i in 0..TOOLS {
         let x = right - (i.to_f32() + 1.0) * BUTTON - i.to_f32() * 2.0
         out.push(SlotRect { slot: tools[i], rect: Rect { x, y: top, w: BUTTON, h: BUTTON } })
     }
@@ -161,7 +172,7 @@ pub fn strip_slots(ws: Workspace, strip: Strip, side_w: f32, w: f32, h: f32, scr
             y += tall
         }
     } else {
-        let limit = w - 8.0 - 3.0 * (BUTTON + 2.0) - 8.0
+        let limit = w - 8.0 - TOOLS.to_f32() * (BUTTON + 2.0) - 8.0
         let heads: u64 = 0
         for i in 0..entries.len() { if entries[i] is .Group { heads += 1 } }
         let tabs = entries.len() - heads
@@ -241,7 +252,7 @@ pub fn drop_at(ws: Workspace, slots: Vec<SlotRect>, strip: Strip, x: f32, y: f32
                 let before: Option<TabId> = if !after { .Some(id) } else if at + 1 < ws.tabs.len() { .Some(ws.tabs[at + 1].id) } else { .None }
                 return .Some(Drop { before, group: ws.tabs[at].group, mark: edge(s.rect, strip, after) })
             }
-            .NewTab | .NewGroup | .ToggleStrip => {}
+            .NewTab | .NewGroup | .ToggleStrip | .OpenSettings => {}
         }
     }
     let .Some(s) = last else { return .None }

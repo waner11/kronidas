@@ -148,8 +148,8 @@ test "the strip lists headers and hides folded tabs in both orientations" {
     assert strip_entries(ws) == [.Tab(ids[0]), .Group(g), .Tab(ids[1]), .Tab(ids[2]), .Tab(ids[3])]
     ws.toggle_group(g)
     assert strip_entries(ws) == [.Tab(ids[0]), .Group(g), .Tab(ids[3])]
-    assert strip_slots(ws, .Vertical, 230.0, 1000.0, 700.0, 0).len() == 6
-    assert strip_slots(ws, .Horizontal, 230.0, 1000.0, 700.0, 0).len() == 6
+    assert strip_slots(ws, .Vertical, 230.0, 1000.0, 700.0, 0).len() == 7
+    assert strip_slots(ws, .Horizontal, 230.0, 1000.0, 700.0, 0).len() == 7
 }
 
 test "strip pieces never overlap or leave the strip, even when crowded" {
@@ -158,17 +158,56 @@ test "strip pieces never overlap or leave the strip, even when crowded" {
         let (id, _) = ws.add_tab(.None)
         if i % 4 == 0 { let _ = ws.group_tab(id) }
     }
-    for strip in [Strip.Vertical, Strip.Horizontal] {
-        let slots = strip_slots(ws, strip, 230.0, 900.0, 600.0, 0)
-        for i in 0..slots.len() {
-            let a = slots[i].rect
-            assert a.x >= 0.0 && a.y >= 0.0 && a.x + a.w <= 900.0 && a.y + a.h <= 600.0
-            for k in (i + 1)..slots.len() {
-                let b = slots[k].rect
-                assert a.x + a.w <= b.x || b.x + b.w <= a.x || a.y + a.h <= b.y || b.y + b.h <= a.y
+    // At 500 points one more tab would fit under the + button if the bar left room for too few buttons.
+    for (side_w, w, h) in [(230.0f32, 900.0f32, 600.0f32), (SIDE_MIN_W, WINDOW_MIN_W, WINDOW_MIN_H), (SIDE_MIN_W, 500.0, WINDOW_MIN_H)] {
+        for strip in [Strip.Vertical, Strip.Horizontal] {
+            let slots = strip_slots(ws, strip, side_w, w, h, 0)
+            for i in 0..slots.len() {
+                let a = slots[i].rect
+                assert a.x >= 0.0 && a.y >= 0.0 && a.x + a.w <= w && a.y + a.h <= h
+                for k in (i + 1)..slots.len() {
+                    let b = slots[k].rect
+                    assert a.x + a.w <= b.x || b.x + b.w <= a.x || a.y + a.h <= b.y || b.y + b.h <= a.y
+                }
             }
         }
     }
+}
+
+test "every button is in both layouts" {
+    let ws = Workspace.new()
+    for _i in 0..29u64 { let _ = ws.add_tab(.None) }
+    for strip in [Strip.Vertical, Strip.Horizontal] {
+        for scroll in [0u64, 20] {
+            let slots = strip_slots(ws, strip, SIDE_MIN_W, WINDOW_MIN_W, WINDOW_MIN_H, scroll)
+            for button in [Slot.NewTab, Slot.NewGroup, Slot.ToggleStrip, Slot.OpenSettings] {
+                let seen: u64 = 0
+                for i in 0..slots.len() { if slots[i].slot == button { seen += 1 } }
+                assert seen == 1
+            }
+            let buttons: u64 = 0
+            for i in 0..slots.len() { if !(slots[i].slot is (.Tab | .Group)) { buttons += 1 } }
+            assert buttons == TOOLS
+            let gear = Rect { x: 0.0, y: 0.0, w: 0.0, h: 0.0 }
+            for i in 0..slots.len() { if slots[i].slot == .OpenSettings { gear = slots[i].rect } }
+            let .Some(hit) = slot_at(slots, gear.x + gear.w / 2.0, gear.y + gear.h / 2.0) else { fail NotFound {} }
+            assert hit.slot == .OpenSettings
+        }
+    }
+}
+
+test "the name gives way to the buttons in a narrow sidebar" {
+    assert name_rect(160.0) is .None
+    assert name_rect(183.0) is .None
+    let ws = Workspace.new()
+    for side_w in [184.0f32, 230.0, 420.0] {
+        let .Some(name) = name_rect(side_w) else { fail NotFound {} }
+        let slots = strip_slots(ws, .Vertical, side_w, 1000.0, 700.0, 0)
+        for i in 0..slots.len() {
+            if !(slots[i].slot is (.Tab | .Group)) { assert name.x + name.w <= slots[i].rect.x }
+        }
+    }
+    assert name_rect(230.0) == .Some(Rect { x: 14.0, y: 0.0, w: 80.0, h: HEAD_H })
 }
 
 test "dropping on a header joins the group, and below everything leaves groups" {
