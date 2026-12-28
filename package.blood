@@ -5,9 +5,9 @@ Package {
     toolchain: "0.0.24"
     entry: "trama.main"
     ffi: Ffi {
-        symbols: ["setenv"]
+        symbols: ["setenv", "trama_use_parent_console"]
         windows: Link {
-            c_sources: ["src/conpty.c"]
+            c_sources: ["src/conpty.c", "src/console.c"]
             libs: ["conpty"]
             ld_flags: ["-Wl,/SUBSYSTEM:WINDOWS", "-Lvendor/conpty", "-Wl,/DELAYLOAD:conpty.dll"]
         }
