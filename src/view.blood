@@ -346,8 +346,13 @@ pub fn Model.notice_rect(m: Model) -> Option<Rect> {
     .Some(Rect { x: area.x + area.w - w - 12.0, y: std.f32.max(area.y, area.y + area.h - h - 12.0), w, h })
 }
 
+/// How the boxes that float over the panes look.
+fn card_style(p: Palette) -> ui.Style {
+    ui.Style { overlay: true, blocks_input: false, bg: .Some(ui.Color.over_srgb(p.ground, p.text, 0.09)), radius: 9.0, border_w: 1.0, border: .Some(p.line), shadow_blur: 18.0, shadow_dy: 6.0, shadow_alpha: 0.4 }
+}
+
 fn draw_notice(m: Model, r: Rect, p: Palette, mut v: ui.View<Command>) {
-    let card = v.style(ui.Style { overlay: true, bg: .Some(ui.Color.over_srgb(p.ground, p.text, 0.09)), radius: 9.0, border_w: 1.0, border: .Some(p.line), shadow_blur: 18.0, shadow_dy: 6.0, shadow_alpha: 0.4 })
+    let card = v.style(ui.Style { blocks_input: true, ..card_style(p) })
     let ink = v.style(ui.Style { overlay: true, blocks_input: false, color: .Some(p.text), font: ui.Font.sized(12.5, ui.FACE_REGULAR) })
     place(mut v, "notice", 0, r, card) { mut v =>
         for i in 0..std.num.min(m.notice.len(), NOTICE_MOST + 1) {
@@ -369,7 +374,7 @@ fn draw_hint(m: Model, p: Palette, mut v: ui.View<Command>) {
         if slots[i].slot != slot { continue }
         let font = ui.Font.sized(12.0, ui.FACE_REGULAR)
         let r = hint_rect(slots[i].rect, v.measure_text(text, font), m.w)
-        let card = v.style(ui.Style { overlay: true, blocks_input: false, bg: .Some(ui.Color.over_srgb(p.ground, p.text, 0.09)), radius: 6.0, border_w: 1.0, border: .Some(p.line), shadow_blur: 18.0, shadow_dy: 6.0, shadow_alpha: 0.4 })
+        let card = v.style(ui.Style { radius: 6.0, ..card_style(p) })
         let ink = v.style(ui.Style { overlay: true, blocks_input: false, color: .Some(p.text), font })
         place(mut v, "hint", 0, r, card) { mut v =>
             v.row("text", ui.Box { h: .Fill, align: .Center, pad: ui.Insets.xy(10.0, 0.0) }) { mut v =>
@@ -383,7 +388,7 @@ fn draw_menu(menu: Menu, w: f32, h: f32, p: Palette, mut v: ui.View<Command>) {
     let shade = v.style(ui.Style { overlay: true })
     place(mut v, "menu_away", 0, Rect { x: 0.0, y: 0.0, w, h }, shade) { mut v => v.on_click(.CloseMenu) }
     let r = menu.rect(w, h)
-    let card = v.style(ui.Style { overlay: true, blocks_input: false, bg: .Some(ui.Color.over_srgb(p.ground, p.text, 0.09)), radius: 9.0, border_w: 1.0, border: .Some(p.line), shadow_blur: 18.0, shadow_dy: 6.0, shadow_alpha: 0.4 })
+    let card = v.style(card_style(p))
     let row = v.style(ui.Style { overlay: true, blocks_input: false, radius: 6.0, hover_bg: .Some(p.raised) })
     place(mut v, "menu", 0, r, card) { mut v =>
         for i in 0..menu.items.len() {
@@ -403,7 +408,7 @@ fn draw_picker(p: Picker, w: f32, h: f32, look: Palette, mut v: ui.View<Command>
     let r = picker_rect(w, h, found.len())
     let shade = v.style(ui.Style { overlay: true })
     place(mut v, "picker_away", 0, Rect { x: 0.0, y: 0.0, w, h }, shade) { mut _v => {} }
-    let card = v.style(ui.Style { overlay: true, blocks_input: false, bg: .Some(ui.Color.over_srgb(look.ground, look.text, 0.09)), radius: 9.0, border_w: 1.0, border: .Some(look.line), shadow_blur: 18.0, shadow_dy: 6.0, shadow_alpha: 0.4 })
+    let card = v.style(card_style(look))
     let row = v.style(ui.Style { overlay: true, blocks_input: false, radius: 6.0, hover_bg: .Some(look.raised) })
     let chosen_bg = ui.Color.with_alpha(look.accent, 0.22)
     let chosen = v.style(ui.Style { overlay: true, blocks_input: false, radius: 6.0, bg: .Some(chosen_bg), hover_bg: .Some(chosen_bg) })
