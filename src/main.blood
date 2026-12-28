@@ -770,7 +770,7 @@ fn menu_for(ws: Workspace, slot: Slot) -> Vec<MenuItem> {
             items.push(MenuItem { label: "Ungroup", command: .DissolveGroup(id) })
             items.push(MenuItem { label: "Close group and its tabs", command: .CloseGroup(id) })
         }
-        .NewTab | .NewGroup | .ToggleStrip => {}
+        .NewTab | .NewGroup | .ToggleStrip | .OpenSettings => {}
     }
     move items
 }
@@ -1047,7 +1047,7 @@ fn App.pointer_up(mut app: App, ev: ui.engine.HostEvent) needs { std.sys.Env, st
                 match slot {
                     .Tab(id) => app.model.ws.move_tab(id, d.before, d.group)
                     .Group(g) => app.model.ws.move_group(g, d.before)
-                    .NewTab | .NewGroup | .ToggleStrip => {}
+                    .NewTab | .NewGroup | .ToggleStrip | .OpenSettings => {}
                 }
             }
         }
@@ -1062,7 +1062,7 @@ fn App.wheel(mut app: App, ev: ui.engine.HostEvent) needs { std.sys.Env, std.sys
         return
     }
     let last = strip_entries(app.model.ws).len()
-    let shown: u64 = app.model.slots().len() - 3
+    let shown: u64 = app.model.slots().len() - TOOLS
     if ev.b < 0 && app.model.scroll + shown < last { app.model.scroll += 1 }
     if ev.b > 0 && app.model.scroll > 0 { app.model.scroll -= 1 }
     app.dirty = true
