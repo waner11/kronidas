@@ -4,6 +4,9 @@ Measured on December 26, 2026 with [`tools/bench.ps1`](../tools/bench.ps1). Each
 three rounds, taken in turns. This is one Windows laptop, so expect other numbers on yours; the script
 is there so you can check.
 
+Trama's three output rows and its size are from December 28, 2026, after it got
+[a newer console](#why-output-got-faster). Warp was not measured again that day.
+
 | | Trama 0.1 | Warp 2026.11.18 | |
 |---|---:|---:|---|
 | Memory, one tab | **94 MB** | 423 MB | 4.5 times less |
@@ -12,25 +15,39 @@ is there so you can check.
 | CPU while idle, of one core | **0.36 %** | 1.06 % | 2.9 times less |
 | Window created | **145 ms** | 287 ms | 2.0 times sooner |
 | Shell started | **112 ms** | 885 ms | 7.9 times sooner |
-| Size on disk | **4 MB** | 400 MB | about 100 times less |
-| Output, plain text | 17 MB/s | **54 MB/s** | 3.1 times slower |
-| Output, colored text | 16 MB/s | **55 MB/s** | 3.4 times slower |
-| CPU spent on that output | 3.5 s | **2.2 s** | 1.6 times more |
+| Size on disk | **5 MB** | 400 MB | about 80 times less |
+| Output, plain text | **89 MB/s** | 54 MB/s | 1.6 times faster |
+| Output, colored text | **71 MB/s** | 55 MB/s | 1.3 times faster |
+| CPU spent on that output | **0.8 s** | 2.2 s | 2.8 times less |
 
-Trama is much lighter. Warp is about three times faster when a program prints a lot.
+Trama is much lighter, and takes in long output faster.
 
-## Why output is slower
+## Why output got faster
 
-In a separate run, 2.9 of the 3.7 seconds of CPU went to `conhost.exe`, the console that comes with
-Windows and sits between a terminal and its shell. Trama itself used 0.9 seconds, start included. Warp
-brings its own newer console, `OpenConsole.exe`, which used 0.6 seconds for the same text.
+On December 26 Trama took in 17 MB/s and spent 3.5 seconds of CPU on it. Two things held it back, and
+neither was enough alone. These are single runs in a smaller window, of 72 x 26 characters:
+
+| Plain text | Console in Windows | Microsoft's newer console |
+|---|---:|---:|
+| Trama read 64 KB, then waited 4 ms | 17.5 MB/s | 18.5 MB/s |
+| Trama reads up to 512 KB and does not wait while more comes | 27.4 MB/s | **92 MB/s** |
+
+A console sits between a terminal and its shell. The one that comes with Windows, `conhost.exe`, did most
+of the work. Trama now brings the newer one Microsoft publishes for terminals, `OpenConsole.exe`, as Warp
+does. Without its two files Trama uses the one in Windows.
+
+The version from before, measured again on December 28 in turns with the new one, gave 17.6 MB/s and 3.4
+seconds, much as it had two days earlier. Between the two, memory went from 99 to 100 MB, and from 112 to
+113 MB after the output. Idle CPU was 0.55 % and 0.61 %, with rounds of the new one from 0.53 to 0.63.
 
 ## What was compared
 
 - Windows 11 (build 26300), Intel Core Ultra 9 275HX, 32 GB, 2560 x 1600, plugged in, Balanced power plan.
-- Trama at commit `9455930`, built with `--release`. Warp v0.2026.11.18.08.17.stable_01.
+- Trama at commit `9455930`, and for the rows of December 28 the version that brought the newer console, both
+  built with `--release`. Warp v0.2026.11.18.08.17.stable_01.
 - One window of 1280 x 800 pixels with one tab running PowerShell 7.7.1, in front and focused. The fonts
-  differ, so Trama showed 124 x 40 characters and Warp 124 x 47.
+  differ, so Trama showed 124 x 40 characters and Warp 124 x 47. On December 28 the screen was at 150 %, so
+  the window was 1920 x 1200, with the same 124 x 40 characters.
 - Trama had its usual settings. Warp was signed in, with AI features off, vertical tabs and a theme with a
   background picture. It started from a clean session, so it had no old tabs to bring back.
 

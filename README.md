@@ -37,8 +37,8 @@ With one PowerShell tab open on Windows, next to Warp on the same laptop:
 |---|---:|---:|
 | Memory | **94 MB** | 423 MB |
 | CPU while idle, of one core | **0.36 %** | 1.06 % |
-| Size on disk | **4 MB** | 400 MB |
-| Printing a lot of text | 17 MB/s | **54 MB/s** |
+| Size on disk | **5 MB** | 400 MB |
+| Printing a lot of text | **89 MB/s** | 54 MB/s |
 
 [All the numbers](docs/benchmarks.md), how they were taken and how to repeat them.
 
@@ -51,7 +51,8 @@ in for that and keeps them for 90 days.
 
 - Windows: unpack it and start `trama.exe`. It is not signed, so Windows may warn before it runs. If
   it asks for `VCRUNTIME140.dll`, install Microsoft's
-  [Visual C++ runtime](https://aka.ms/vs/17/release/vc_redist.x64.exe).
+  [Visual C++ runtime](https://aka.ms/vs/17/release/vc_redist.x64.exe). Keep `conpty.dll` and
+  `OpenConsole.exe` beside it: they are Microsoft's newer console, and without them long output is slower.
 - Linux: it is built on Ubuntu 24.04 and needs a system about as new, a monospaced font and a Vulkan
   driver (`mesa-vulkan-drivers` on Ubuntu). Keep `libwgpu_native.so` beside `trama`.
 
@@ -157,6 +158,11 @@ blood test
 blood build --release trama.main -o trama      # trama.exe on Windows
 ```
 
+On Windows the result works by itself. To print long output as fast as the download does, take
+`runtimes/win-x64/native/conpty.dll` and `build/native/runtimes/x64/OpenConsole.exe` from
+[Microsoft.Windows.Console.ConPTY 1.25.261218001](https://www.nuget.org/packages/Microsoft.Windows.Console.ConPTY/1.25.261218001),
+which is a zip file, and put both beside `trama.exe`.
+
 Blood is pre-alpha and changes without notice, so `package.blood` pins the exact version.
 
 ## How it is put together
@@ -175,6 +181,7 @@ Blood is pre-alpha and changes without notice, so `package.blood` pins the exact
 | `src/desktop.blood` | Opening the window where a Linux desktop gives it a title bar |
 | `src/view.blood` | Drawing |
 | `src/main.blood` | The window, its input, and the loop that feeds the panes |
+| `src/conpty.c` | Choosing between Microsoft's newer console and the one in Windows |
 
 ## License
 

@@ -9,6 +9,9 @@ does.
 - `.github/workflows/build.yml` repeats the check, tests and release build on Windows and Linux, then
   `tools/smoke.*` opens the packaged program and runs a command in it. Lint is left out because its
   accepted warnings make it fail. Update the versions and SHA-256 sums there when Blood is upgraded.
+- On Windows, `vendor/conpty/conpty.lib` puts Microsoft's newer console under Blood's `pty`, and
+  `src/conpty.c` falls back to the one in Windows. To upgrade it, take the `.lib` from the same package
+  as the version in `build.yml`, and update `THIRD_PARTY.md`. Try it with and without the two files.
 - Rules about tabs, groups and panes go in `workspace.blood`, positions in `layout.blood`. Both stay
   free of drawing, clocks and shells so tests can call them directly.
 - Calls to `ui.terminal` and `pty` stay in `main.blood`, `shell.blood` and `draw_panes`, because

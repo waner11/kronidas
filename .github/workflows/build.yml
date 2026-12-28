@@ -22,6 +22,8 @@ defaults:
 env:
   BLOOD: https://github.com/anomalyco/blood/releases/download/v0.0.24
   WGPU: https://github.com/gfx-rs/wgpu-native/releases/download/v29.0.1.1
+  CONSOLE: https://www.nuget.org/api/v2/package/Microsoft.Windows.Console.ConPTY/1.25.261218001
+  CONSOLE_NOTICE: https://raw.githubusercontent.com/microsoft/terminal/v1.25.3521.0/NOTICE.md
 
 jobs:
   windows:
@@ -40,6 +42,19 @@ jobs:
           7z x -bso0 -oblood blood.zip
           cygpath -w "$PWD/blood/bin" >> "$GITHUB_PATH"
 
+      - name: Get Microsoft's console
+        run: |
+          cd "$RUNNER_TEMP"
+          curl -fsSL --retry 3 -o console.zip "$CONSOLE"
+          curl -fsSL --retry 3 -o console-notice.md "$CONSOLE_NOTICE"
+          sha256sum -c <<'SUMS'
+          86e2d70f26646b6d717471d31d3c66651de9c2d96fd3e893a798e1682c9054ed *console.zip
+          e7fbaadee6ab20c28b87730a510ee5f5815d8fb4bd88d1d54d282dc2a74c0726 *console-notice.md
+          SUMS
+          7z x -bso0 -oconsole console.zip
+          # The program is linked against the copy in the repository, so both must be the same version.
+          cmp console/runtimes/win-x64/lib/uap10.0/conpty.lib "$GITHUB_WORKSPACE/vendor/conpty/conpty.lib"
+
       - run: blood --version && clang --version
       - run: blood pkg fetch
       - run: blood check
@@ -51,11 +66,17 @@ jobs:
           mkdir trama-windows-x64
           cp trama.exe LICENSE THIRD_PARTY.md trama-windows-x64
           cp "$RUNNER_TEMP/blood/THIRD-PARTY-NOTICES.md" trama-windows-x64/BLOOD-NOTICES.md
+          # Trama looks for these two beside itself, and uses the console in Windows without them.
+          cp "$RUNNER_TEMP/console/runtimes/win-x64/native/conpty.dll" trama-windows-x64
+          cp "$RUNNER_TEMP/console/build/native/runtimes/x64/OpenConsole.exe" trama-windows-x64
+          cp "$RUNNER_TEMP/console-notice.md" trama-windows-x64/CONSOLE-NOTICES.md
           7z a -bso0 trama-windows-x64.zip trama-windows-x64
 
       - name: Use the window
         shell: pwsh
-        run: tools/smoke.ps1 trama-windows-x64/trama.exe
+        run: |
+          tools/smoke.ps1 trama-windows-x64/trama.exe
+          tools/smoke.ps1 trama.exe # without Microsoft's console beside it
 
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
