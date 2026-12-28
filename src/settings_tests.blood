@@ -64,6 +64,7 @@ test "a shortcut is written as a person reads it" {
         ("ctrl+shift+t", false, "Ctrl+Shift+T"), ("cmd+shift+d", true, "Cmd+Shift+D"), ("cmd+alt+left", true, "Cmd+Option+Left")
         ("ctrl++", false, "Ctrl++"), ("ctrl+shift+,", false, "Ctrl+Shift+,"), ("f2", false, "F2"), ("shift+insert", false, "Shift+Insert")
         ("alt+pageup", false, "Alt+PageUp"), ("win+e", false, "Win+E"), ("ctrl+ñ", false, "Ctrl+Ñ")
+        ("ctrl+ı", false, "Ctrl+ı"), ("ctrl+ς", false, "Ctrl+ς"), ("ctrl+σ", false, "Ctrl+Σ"), ("ctrl+i", false, "Ctrl+I")
     ]
     for (written, mac, read) in cases {
         let .Some(c) = Chord.parse(written) else { fail NotFound {} }

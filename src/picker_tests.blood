@@ -79,6 +79,77 @@ test "the arrows go round the actions that are left and the wheel stops at the e
     assert none.at == 0
 }
 
+test "the wheel moves a row for each notch, however many events it comes in" {
+    let p = usual_picker()
+    for _ in 0..7u64 { p.scroll(-48) }
+    assert p.at == 0
+    p.scroll(-48)
+    assert p.at == 1
+    p.scroll(-384)
+    assert p.at == 2
+    p.scroll(384)
+    assert p.at == 1
+    p.scroll(0)
+    assert p.at == 1
+    p.scroll(-900)
+    assert p.at == 3
+    // Those 132 left over count towards the next row, until something is typed.
+    p.scroll(-252)
+    assert p.at == 4
+    p.scroll(-380)
+    p.write("a")
+    p.scroll(-380)
+    assert p.at == 0
+}
+
+test "new settings change the shortcuts of an open palette and nothing else" {
+    let p = typed("tab")
+    p.step(true)
+    p.step(true)
+    p.show_chosen(2)
+    let (at, top, found) = (p.at, p.top, p.found())
+    assert at == 2 && top == 1
+    let s = Settings.parse("[keys]\nnew_tab = \"f4\"\nnext_tab = []", false)?
+    p.use_keys(false, s.keys)
+    assert shown(p, "new_tab") == "F4" && shown(p, "next_tab") == "" && shown(p, "previous_tab") == "Ctrl+Shift+Tab"
+    assert p.text == "tab" && p.at == at && p.top == top && p.found() == found
+}
+
+test "a key that opened or closed the palette does not repeat on the other side" {
+    let held = Held.new()
+    assert held.repeats(false)
+    held.press(key_of('p'), false)
+    held.opened(key_of('p'))
+    assert held.repeats(false) && !held.repeats(true)
+    // Enter closes it, and so can a click while a key is held.
+    held.press(ui.engine.HOST_KEY_ENTER, true)
+    assert held.repeats(true) && !held.repeats(false)
+    held.press(ui.engine.HOST_KEY_ENTER, false)
+    assert held.repeats(false)
+}
+
+test "the palette keeps the release of the keys it took" {
+    let held = Held.new()
+    held.press(key_of('x'), false)
+    held.press(key_of('p'), false)
+    held.opened(key_of('p'))
+    held.press(key_of('t'), true)
+    held.press(key_of('t'), true)
+    held.press(ui.engine.HOST_KEY_ENTER, true)
+    assert !held.release(key_of('x'))
+    for key in [key_of('t'), key_of('p'), ui.engine.HOST_KEY_ENTER] { assert held.release(key) && !held.release(key) }
+
+    // Let go of in another window, and then pressed in the shell.
+    held.press(key_of('t'), true)
+    held.press(key_of('t'), false)
+    assert !held.release(key_of('t'))
+}
+
+test "a typed character says which key it comes from" {
+    assert key_typing(key_of('a')) == key_of('a') && key_typing(key_of('A')) == key_of('a')
+    assert key_typing(key_of('!')) == key_of('1') && key_typing(0xD1) == 0xF1
+}
+
 test "a key moves, runs or closes the palette" {
     let p = typed("split")
     assert p.key(ui.engine.HOST_KEY_ENTER) == .Run(.Split(.Row))

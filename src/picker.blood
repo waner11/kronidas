@@ -1,6 +1,9 @@
 /// The command palette: what it lists, how typing narrows it and what each key does.
 namespace trama
 
+/// One notch of a usual wheel on Windows and X11, 24 points, in the sixteenths the window counts in.
+priv const NOTCH: i32 = 384
+
 pub struct PickerItem {
     pub label: str
     pub name: str
@@ -16,9 +19,18 @@ pub struct Picker {
     pub at: u64
     /// The first row on screen.
     pub top: u64
+    /// How far the wheel has turned since it last moved a row.
+    pub turned: i32
 }
 
 pub fn Picker.new(mac: bool, keys: Vec<Binding>) -> Picker {
+    Picker { items: picker_items(mac, keys), text: "", at: 0, top: 0, turned: 0 }
+}
+
+/// Shows other shortcuts and leaves the rest as it is.
+pub fn Picker.use_keys(mut p: Picker, mac: bool, keys: Vec<Binding>) { p.items = picker_items(mac, keys) }
+
+fn picker_items(mac: bool, keys: Vec<Binding>) -> Vec<PickerItem> {
     let items: Vec<PickerItem> = []
     for a in actions(mac) {
         if a.command == .OpenPicker { continue }
@@ -26,7 +38,7 @@ pub fn Picker.new(mac: bool, keys: Vec<Binding>) -> Picker {
         for b in keys { if b.command == a.command { held.push(b.chord.text(mac)) } }
         items.push(PickerItem { label: a.label.clone(), name: a.name.clone(), keys: std.text.join(held, ", "), command: a.command })
     }
-    Picker { items, text: "", at: 0, top: 0 }
+    move items
 }
 
 /// The places in `items` of those whose label or setting name holds every word typed.
@@ -50,6 +62,7 @@ pub fn Picker.write(mut p: Picker, text: str) {
 fn Picker.rewind(mut p: Picker) {
     p.at = 0
     p.top = 0
+    p.turned = 0
 }
 
 /// One row, going round at both ends.
@@ -57,6 +70,19 @@ pub fn Picker.step(mut p: Picker, down: bool) {
     let n = p.found().len()
     if n == 0 { return }
     p.at = if down { (p.at + 1) % n } else { (p.at + n - 1) % n }
+}
+
+/// One row for each notch. A touchpad sends a single swipe as many small events.
+pub fn Picker.scroll(mut p: Picker, by: i32) {
+    p.turned += by
+    while p.turned <= -NOTCH {
+        p.turned += NOTCH
+        p.roll(true)
+    }
+    while p.turned >= NOTCH {
+        p.turned -= NOTCH
+        p.roll(false)
+    }
 }
 
 /// One row, stopping at both ends, as the wheel does.
@@ -98,4 +124,40 @@ pub fn Picker.key(mut p: Picker, key: i32) -> Answer {
     }
     else if key == ui.engine.HOST_KEY_SPACE { p.write(" ") }
     .Stay
+}
+
+/// The keys held down, and whether the palette took them, so that none acts on both sides of its
+/// opening or closing.
+pub struct Held {
+    /// Whether the palette was open when the last key went down, which is the one that repeats.
+    inside: bool
+    /// The keys the palette took and nobody has let go of.
+    taken: Vec<i32>
+}
+
+pub fn Held.new() -> Held { Held { inside: false, taken: [] } }
+
+/// A key goes down, with the palette open or not.
+pub fn Held.press(mut h: Held, key: i32, open: bool) {
+    h.inside = open
+    let _ = h.release(key)
+    if open { h.taken.push(key) }
+}
+
+/// The key that went down has opened the palette, so its release is not the program's either.
+pub fn Held.opened(mut h: Held, key: i32) {
+    let _ = h.release(key)
+    h.taken.push(key)
+}
+
+/// Whether the repeats of the last key still go where its press went.
+pub fn Held.repeats(h: Held, open: bool) -> bool { h.inside == open }
+
+/// A key was let go. True when the palette took its press, so the program never saw it.
+pub fn Held.release(mut h: Held, key: i32) -> bool {
+    let left: Vec<i32> = []
+    for k in h.taken { if k != key { left.push(k) } }
+    let took = left.len() < h.taken.len()
+    h.taken = move left
+    took
 }

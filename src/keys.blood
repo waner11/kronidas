@@ -112,7 +112,12 @@ pub fn Chord.text(c: Chord, mac: bool) -> str {
     if c.alt { out = if mac { "${out}Option+" } else { "${out}Alt+" } }
     if c.shift { out = "${out}Shift+" }
     // The named keys above the characters sit in the private use area.
-    if c.key > 32 && c.key != 127 && (c.key < 0xF700 || c.key > 0xF8FF) { return "$out${std.text.upper(std.text.from_scalar(c.key.to_u32()))}" }
+    if c.key > 32 && c.key != 127 && (c.key < 0xF700 || c.key > 0xF8FF) {
+        let plain = std.text.from_scalar(c.key.to_u32())
+        let capital = std.text.upper(plain)
+        // Some letters share a capital: that of `ı` would read back as `i`.
+        return if std.text.lower(capital) == plain { "$out$capital" } else { "$out$plain" }
+    }
     for i in 0..12i32 { if c.key == ui.engine.HOST_KEY_F1 + i { return "${out}F${i + 1}" } }
     for (known, key) in named_keys() { if c.key == key { return "$out$known" } }
     out
@@ -144,6 +149,9 @@ fn Chord.is_pressed(c: Chord, code: i32, mods: vt.KeyMods) -> bool {
     // Written `ctrl+?`, or as the keys that make it: `ctrl+shift+/`.
     if c.shift { unshifted(code) == c.key } else { unshifted(c.key) != c.key && (code == c.key || code == unshifted(c.key)) }
 }
+
+/// The key a typed character comes from, as near as it can be told without the window saying so.
+pub fn key_typing(c: i32) -> i32 { unshifted(plain_code(c, false)) }
 
 fn plain_code(key: i32, ctrl: bool) -> i32 {
     if key >= key_of('A') && key <= key_of('Z') { return key + 32 }
