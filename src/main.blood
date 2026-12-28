@@ -202,6 +202,11 @@ fn run(folder: str) -> u8 needs { DesktopSys, std.sys.Env, std.sys.Fs, std.sys.S
         }
         if quit { break }
         app.pump(std.sys.Clock.now())
+        // A tab can go while its name, or its group's, is typed. The keys go back to the shell then.
+        if app.model.rename is .Some(r) && !r.target.is_open(app.model.ws) {
+            app.model.rename = .None
+            app.dirty = true
+        }
         if app.rest.ready(std.sys.Clock.now()) is .Some(slot) {
             app.model.hint = .Some(slot)
             app.dirty = true

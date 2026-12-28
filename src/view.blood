@@ -19,6 +19,14 @@ pub struct Pane {
 
 @derive(Copy, Eq, Show) pub enum RenameTarget { Tab(TabId), Group(GroupId) }
 pub struct Rename { pub target: RenameTarget, pub text: str }
+
+pub fn RenameTarget.is_open(t: RenameTarget, ws: Workspace) -> bool {
+    match t {
+        .Tab(id) => ws.tab_index(id) is .Some
+        .Group(id) => ws.group_index(id) is .Some
+    }
+}
+
 pub struct MenuItem { pub label: str, pub command: Command }
 pub struct Menu { pub x: f32, pub y: f32, pub items: Vec<MenuItem> }
 
