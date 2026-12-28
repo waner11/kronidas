@@ -10,6 +10,7 @@ test "shortcuts leave the shell's own Ctrl keys alone" {
     let both = mods(true, true, false, false)
     assert shortcut(key_of('w'), ctrl, keys) is .None && shortcut(key_of('d'), ctrl, keys) is .None && shortcut(key_of('t'), mods(false, false, false, false), keys) is .None
     assert shortcut(key_of('w'), both, keys) == .Some(.ClosePane)
+    assert shortcut(key_of('g'), both, keys) == .Some(.GroupActive)
     assert shortcut(key_of('T'), both, keys) == .Some(.NewTab)
     assert shortcut(20, both, keys) == .Some(.NewTab)
     assert shortcut(9, ctrl, keys) == .Some(.CycleTab(true)) && shortcut(9, both, keys) == .Some(.CycleTab(false))
@@ -23,6 +24,7 @@ test "macOS uses Command for the same actions" {
     let keys = usual_keys(true)
     let cmd = mods(false, false, false, true)
     assert shortcut(key_of('t'), cmd, keys) == .Some(.NewTab)
+    assert shortcut(key_of('g'), cmd, keys) == .Some(.GroupActive)
     assert shortcut(key_of('d'), cmd, keys) == .Some(.Split(.Row))
     assert shortcut(key_of('d'), mods(false, true, false, true), keys) == .Some(.Split(.Column))
     assert shortcut(key_of('t'), mods(true, true, false, false), keys) is .None

@@ -593,9 +593,15 @@ fn App.command(mut app: App, c: Command) needs { std.sys.Env, std.sys.Fs, std.sy
             let (_, pane) = app.model.ws.add_tab(.Some(group))
             app.start_pane(pane, 0, cwd)
         }
+        .NewGroup => {
+            let (tab, pane) = app.model.ws.add_tab(.None)
+            app.start_pane(pane, 0, cwd)
+            app.command(.GroupTab(tab))
+        }
         .ShellMenu => {
             let items: Vec<MenuItem> = []
             for i in 0..app.shells.len() { items.push(MenuItem { label: app.shells[i].name.clone(), command: .NewTabWith(i) }) }
+            items.push(MenuItem { label: "New group", command: .NewGroup })
             items.push(MenuItem { label: "Edit settings", command: .OpenSettings })
             app.model.menu = .Some(Menu { x: app.x, y: app.y, items: move items })
         }
@@ -614,6 +620,8 @@ fn App.command(mut app: App, c: Command) needs { std.sys.Env, std.sys.Fs, std.sy
         .RenameGroup(id) => {
             let name = if app.model.ws.group_index(id) is .Some(i) { app.model.ws.groups[i].name.clone() } else { "" }
             app.model.rename = .Some(Rename { target: .Group(id), text: name })
+            // The header can be above a strip that already shows its tabs.
+            app.model.scroll = scroll_to_show(app.model.ws, app.model.strip, app.model.side_w, app.model.w, app.model.h, app.model.scroll, .Group(id))
         }
         .RenameActive => app.command(.RenameTab(active))
         .GroupTab(id) => { if app.model.ws.group_tab(id) is .Some(g) { app.command(.RenameGroup(g)) } }

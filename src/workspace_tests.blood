@@ -237,3 +237,68 @@ test "the strip scrolls just enough to show the active tab" {
         assert scroll_to_active(ws, strip, 230.0, 900.0, 600.0, at) == 0
     }
 }
+
+test "a group being named can be scrolled into view" {
+    let ws = Workspace.new()
+    for _i in 0..39u64 { let _ = ws.add_tab(.None) }
+    let sixth = ws.tabs[5].id
+    let .Some(g) = ws.group_tab(sixth) else { fail NotFound {} }
+    for strip in [Strip.Vertical, Strip.Horizontal] {
+        for (side_w, w, h) in [(230.0f32, 900.0f32, 600.0f32), (SIDE_MIN_W, WINDOW_MIN_W, WINDOW_MIN_H)] {
+            assert scroll_to_show(ws, strip, side_w, w, h, 20, .Group(g)) == 5
+            let slots = strip_slots(ws, strip, side_w, w, h, 5)
+            let seen: u64 = 0
+            for i in 0..slots.len() { if slots[i].slot == .Group(g) || slots[i].slot == .Tab(sixth) { seen += 1 } }
+            assert seen == 2
+            assert scroll_to_show(ws, strip, side_w, w, h, 5, .Group(g)) == 5
+            let at = scroll_to_show(ws, strip, side_w, w, h, 0, .Group(g))
+            let shown = strip_slots(ws, strip, side_w, w, h, at)
+            let heads: u64 = 0
+            for i in 0..shown.len() { if shown[i].slot == .Group(g) { heads += 1 } }
+            assert heads == 1
+            assert scroll_to_show(ws, strip, side_w, w, h, 20, .Group(GroupId { raw: 9999 })) == 20
+        }
+    }
+}
+
+test "a new tab can start a group of its own beside the active tab's group" {
+    let (ws, ids) = four_tabs()
+    let .Some(g) = ws.group_tab(ids[0]) else { fail NotFound {} }
+    ws.set_group(ids[1], .Some(g))
+    ws.select(ids[0])
+    let (made, _) = ws.add_tab(.None)
+    let .Some(own) = ws.group_tab(made) else { fail NotFound {} }
+    assert ws.tabs[2].id == made && ws.active == 2
+    assert own != g && ws.group_size(g) == 2 && ws.group_size(own) == 1
+    let .Some(was) = ws.group_index(g) else { fail NotFound {} }
+    let .Some(now) = ws.group_index(own) else { fail NotFound {} }
+    assert ws.groups[was].color != ws.groups[now].color
+
+    let (ws, ids) = four_tabs()
+    let .Some(g) = ws.group_tab(ids[0]) else { fail NotFound {} }
+    ws.set_group(ids[1], .Some(g))
+    ws.set_group(ids[2], .Some(g))
+    ws.select(ids[1])
+    let (made, _) = ws.add_tab(.None)
+    let .Some(own) = ws.group_tab(made) else { fail NotFound {} }
+    assert ws.tabs[3].id == made && ws.active == 3
+    assert ws.group_size(g) == 3 && ws.group_size(own) == 1
+
+    let (ws, ids) = four_tabs()
+    let .Some(g) = ws.group_tab(ids[0]) else { fail NotFound {} }
+    ws.set_group(ids[1], .Some(g))
+    ws.select(ids[0])
+    ws.toggle_group(g)
+    let (made, _) = ws.add_tab(.None)
+    let .Some(own) = ws.group_tab(made) else { fail NotFound {} }
+    let .Some(was) = ws.group_index(g) else { fail NotFound {} }
+    let .Some(now) = ws.group_index(own) else { fail NotFound {} }
+    assert ws.groups[was].collapsed && !ws.groups[now].collapsed
+    assert ws.tabs[2].id == made && ws.group_size(g) == 2
+
+    let (ws, ids) = four_tabs()
+    ws.select(ids[1])
+    let (made, _) = ws.add_tab(.None)
+    let .Some(own) = ws.group_tab(made) else { fail NotFound {} }
+    assert ws.tabs[2].id == made && ws.active == 2 && ws.group_size(own) == 1
+}
