@@ -1,0 +1,79 @@
+namespace trama
+
+test "a label comes after the pointer has rested on a button" {
+    let rest = Rest { on: .None, due: .None }
+    assert rest.move_to(.Some(.NewGroup), 1000)
+    assert rest.ready(1000 + HINT_AFTER - 1) is .None
+    assert rest.ready(1000 + HINT_AFTER) == .Some(.NewGroup)
+    assert rest.ready(1000 + HINT_AFTER) is .None
+}
+
+test "a label waits from when the pointer entered the button" {
+    let rest = Rest { on: .None, due: .None }
+    assert rest.move_to(.Some(.NewGroup), 1000)
+    assert !rest.move_to(.Some(.NewGroup), 1000 + HINT_AFTER / 2)
+    assert rest.ready(1000 + HINT_AFTER) == .Some(.NewGroup)
+
+    assert rest.move_to(.Some(.NewTab), 2000 + HINT_AFTER)
+    assert rest.ready(2000 + HINT_AFTER * 2 - 1) is .None
+    assert rest.ready(2000 + HINT_AFTER * 2) == .Some(.NewTab)
+}
+
+test "a label stays away after a press until the pointer leaves" {
+    let rest = Rest { on: .None, due: .None }
+    assert rest.move_to(.Some(.NewGroup), 1000)
+    rest.stop()
+    assert !rest.move_to(.Some(.NewGroup), 2000)
+    assert rest.ready(HINT_AFTER * 10) is .None
+    assert rest.move_to(.None, HINT_AFTER * 10)
+    assert rest.move_to(.Some(.NewGroup), HINT_AFTER * 11)
+    assert rest.ready(HINT_AFTER * 12) == .Some(.NewGroup)
+
+    let elsewhere = Rest { on: .None, due: .None }
+    elsewhere.stop()
+    assert elsewhere.move_to(.Some(.NewTab), 1000)
+    assert elsewhere.ready(1000 + HINT_AFTER) == .Some(.NewTab)
+}
+
+test "a label is only for the buttons" {
+    assert hint_text(.NewTab) == .Some("New tab")
+    assert hint_text(.NewGroup) == .Some("New group")
+    assert hint_text(.ToggleStrip) == .Some("Sidebar or top bar")
+    assert hint_text(.OpenSettings) == .Some("Open the settings")
+
+    let ws = Workspace.new()
+    let tab = Slot.Tab(ws.tabs[0].id)
+    let .Some(g) = ws.group_tab(ws.tabs[0].id) else { fail NotFound {} }
+    assert hint_text(tab) is .None && hint_text(.Group(g)) is .None
+
+    let rest = Rest { on: .None, due: .None }
+    assert !rest.move_to(.None, 1000)
+    assert rest.ready(1000 + HINT_AFTER) is .None
+    assert rest.move_to(.Some(tab), 2000)
+    assert rest.ready(2000 + HINT_AFTER) is .None
+    assert rest.move_to(.Some(.Group(g)), 3000)
+    assert rest.ready(3000 + HINT_AFTER) is .None
+}
+
+test "a label stays inside the window" {
+    let ws = Workspace.new()
+    let sizes = [(230.0f32, 1180.0f32, 740.0f32), (SIDE_MIN_W, WINDOW_MIN_W, WINDOW_MIN_H)]
+    for strip in [Strip.Vertical, Strip.Horizontal] {
+        for k in 0..2u64 {
+            let (side_w, w, h) = sizes[k]
+            let slots = strip_slots(ws, strip, side_w, w, h, 0)
+            for i in 0..TOOLS {
+                let button = slots[i].rect
+                let r = hint_rect(button, 100.0, w)
+                assert r.x >= 4.0 && r.x + r.w <= w - 4.0
+                assert r.y == button.y + button.h + 4.0
+            }
+        }
+    }
+    let slots = strip_slots(ws, .Vertical, 230.0, 1180.0, 740.0, 0)
+    for i in 0..TOOLS {
+        if slots[i].slot != .NewTab { continue }
+        let (button, r) = (slots[i].rect, hint_rect(slots[i].rect, 100.0, 1180.0))
+        assert r.x + r.w / 2.0 == button.x + button.w / 2.0
+    }
+}

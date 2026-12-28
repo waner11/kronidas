@@ -33,6 +33,8 @@ pub struct Model {
     pub h: f32
     pub menu: Option<Menu>
     pub rename: Option<Rename>
+    /// The button whose label shows.
+    pub hint: Option<Slot>
     pub drop: Option<Drop>
     pub commands: Vec<Command>
     pub look: Palette
@@ -152,6 +154,7 @@ pub fn draw(m: Model, mut v: ui.View<Command>) {
         draw_strip(m, p, mut v)
         if m.drop is .Some(d) { fill(mut v, "drop", 0, d.mark, p.accent, 1.0) }
         if m.notice_rect() is .Some(r) { draw_notice(m, r, p, mut v) }
+        draw_hint(m, p, mut v)
         if m.menu is .Some(menu) { draw_menu(menu, m.w, m.h, p, mut v) }
     }
 }
@@ -341,6 +344,24 @@ fn draw_notice(m: Model, r: Rect, p: Palette, mut v: ui.View<Command>) {
                 v.row("text", ui.Box { h: .Fill, align: .Center }) { mut v =>
                     v.text("t", ui.tokens.fit(text, ((r.w - 24.0) / 6.75).to_u64(), .Right), ink)
                 }
+            }
+        }
+    }
+}
+
+fn draw_hint(m: Model, p: Palette, mut v: ui.View<Command>) {
+    let .Some(slot) = m.hint else { return }
+    let .Some(text) = hint_text(slot) else { return }
+    let slots = m.slots()
+    for i in 0..slots.len() {
+        if slots[i].slot != slot { continue }
+        let font = ui.Font.sized(12.0, ui.FACE_REGULAR)
+        let r = hint_rect(slots[i].rect, v.measure_text(text, font), m.w)
+        let card = v.style(ui.Style { overlay: true, blocks_input: false, bg: .Some(ui.Color.over_srgb(p.ground, p.text, 0.09)), radius: 6.0, border_w: 1.0, border: .Some(p.line), shadow_blur: 18.0, shadow_dy: 6.0, shadow_alpha: 0.4 })
+        let ink = v.style(ui.Style { overlay: true, blocks_input: false, color: .Some(p.text), font })
+        place(mut v, "hint", 0, r, card) { mut v =>
+            v.row("text", ui.Box { h: .Fill, align: .Center, pad: ui.Insets.xy(10.0, 0.0) }) { mut v =>
+                v.text("t", text, ink)
             }
         }
     }

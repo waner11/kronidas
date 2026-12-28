@@ -72,6 +72,7 @@ struct App {
     bold: u8
     italic: u8
     drag: Drag
+    rest: Rest
     x: f32
     y: f32
     dirty: bool
@@ -145,7 +146,7 @@ fn run(folder: str) -> u8 needs { DesktopSys, std.sys.Env, std.sys.Fs, std.sys.S
     let fresh = reopened is .None
     let opened = move reopened ?? Opened { ws: Workspace.new(), waiting: [] }
     let strip: Strip = if saved.horizontal { .Horizontal } else { .Vertical }
-    let model = Model { ws: move opened.ws, panes: [], waiting: move opened.waiting, strip, side_w: saved.side_width, scroll: 0, w, h, menu: .None, rename: .None, drop: .None, commands: [], look: palette(settings), notice: [] }
+    let model = Model { ws: move opened.ws, panes: [], waiting: move opened.waiting, strip, side_w: saved.side_width, scroll: 0, w, h, menu: .None, rename: .None, hint: .None, drop: .None, commands: [], look: palette(settings), notice: [] }
     let app = App {
         model: move model
         running: []
@@ -167,6 +168,7 @@ fn run(folder: str) -> u8 needs { DesktopSys, std.sys.Env, std.sys.Fs, std.sys.S
         bold: ui.FACE_MONO
         italic: ui.FACE_MONO
         drag: .None
+        rest: Rest { on: .None, due: .None }
         x: 0.0
         y: 0.0
         dirty: true
@@ -200,6 +202,10 @@ fn run(folder: str) -> u8 needs { DesktopSys, std.sys.Env, std.sys.Fs, std.sys.S
         }
         if quit { break }
         app.pump(std.sys.Clock.now())
+        if app.rest.ready(std.sys.Clock.now()) is .Some(slot) {
+            app.model.hint = .Some(slot)
+            app.dirty = true
+        }
         app.watch_settings(std.sys.Clock.now())
         app.frame(std.sys.Clock.now())
         if app.unsaved is .Some(since) && std.sys.Clock.now() - since > SAVE_AFTER { app.save() }
@@ -786,6 +792,15 @@ fn menu_for(ws: Workspace, slot: Slot) -> Vec<MenuItem> {
 // Input.
 
 fn App.event(mut app: App, ev: ui.engine.HostEvent) needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Clock, std.os.Libc, pty.PtySys, ui.WindowHost } {
+    // Before anything else: a menu, a notice or a name being typed returns early further down.
+    // A letter typed on its own comes only as text, with no key event.
+    if ev.kind == ui.engine.EV_DOWN || ev.kind == ui.engine.EV_SCROLL || ev.kind == ui.engine.EV_KEY || ev.kind == ui.engine.EV_TEXT || ev.kind == ui.engine.EV_COMMIT || ev.kind == ui.engine.EV_RESIZE || ev.kind == ui.engine.EV_BLUR {
+        app.rest.stop()
+        if app.model.hint is .Some {
+            app.model.hint = .None
+            app.dirty = true
+        }
+    }
     app.busy_at = ev.t_ns
     let kind = ev.kind
     if kind == ui.engine.EV_RESIZE {
@@ -1020,6 +1035,11 @@ fn App.pointer_move(mut app: App, ev: ui.engine.HostEvent) needs { std.sys.Env, 
             let bar = l.divider_at(app.x, app.y)
             let cursor: ui.PointerCursor = if app.model.menu is .Some { .Default } else if edge { .ResizeEW } else if bar is .Some(d) { if d.dir == .Row { .ResizeEW } else { .ResizeNS } } else { .Default }
             let _ = app.sh.set_cursor(cursor)
+            let over: Option<Slot> = if app.model.menu is .None && slot_at(app.model.slots(), app.x, app.y) is .Some(s) { .Some(s.slot) } else { .None }
+            if app.rest.move_to(over, ev.t_ns) {
+                app.model.hint = .None
+                app.dirty = true
+            }
             app.scene_input(ev)
             if app.model.menu is .None && l.pane_at(app.x, app.y) is .Some(at) { app.to_pane(at.pane, ev) }
         }

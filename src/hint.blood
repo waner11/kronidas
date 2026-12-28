@@ -1,0 +1,40 @@
+/// When the label of a button at the top shows, and what it says.
+namespace trama
+
+/// In nanoseconds, as `HostEvent.t_ns` is.
+pub const HINT_AFTER: u64 = 500000000
+
+pub fn hint_text(slot: Slot) -> Option<str> {
+    match slot {
+        .NewTab => .Some("New tab")
+        .NewGroup => .Some("New group")
+        .ToggleStrip => .Some("Sidebar or top bar")
+        .OpenSettings => .Some("Open the settings")
+        .Tab(_) | .Group(_) => .None
+    }
+}
+
+/// What the pointer is over, and when its label is due.
+@derive(Copy, Eq, Show)
+pub struct Rest { pub on: Option<Slot>, pub due: Option<u64> }
+
+/// True when the pointer has moved to something else, which starts the wait again.
+pub fn Rest.move_to(mut r: Rest, slot: Option<Slot>, now: u64) -> bool {
+    if slot == r.on { return false }
+    r.on = slot
+    r.due = if slot is .Some(s) && hint_text(s) is .Some { .Some(now + HINT_AFTER) } else { .None }
+    true
+}
+
+pub fn Rest.stop(mut r: Rest) {
+    // `on` stays, so the label does not come back until the pointer has left.
+    r.due = .None
+}
+
+/// The button whose label is due, only once.
+pub fn Rest.ready(mut r: Rest, now: u64) -> Option<Slot> {
+    let .Some(due) = r.due else { return .None }
+    if now < due { return .None }
+    r.due = .None
+    r.on
+}

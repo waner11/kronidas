@@ -9,7 +9,7 @@ priv fn model(ws: Workspace) -> Model {
 }
 
 priv fn with_panes(ws: Workspace, move waiting: Vec<Waiting>) -> Model {
-    Model { ws: ws.clone(), panes: [], waiting: move waiting, strip: .Horizontal, side_w: 300.0, scroll: 0, w: 900.0, h: 600.0, menu: .None, rename: .None, drop: .None, commands: [], look: palette(Settings.usual(false)), notice: [] }
+    Model { ws: ws.clone(), panes: [], waiting: move waiting, strip: .Horizontal, side_w: 300.0, scroll: 0, w: 900.0, h: 600.0, menu: .None, rename: .None, hint: .None, drop: .None, commands: [], look: palette(Settings.usual(false)), notice: [] }
 }
 
 test "a window comes back as it was" {
