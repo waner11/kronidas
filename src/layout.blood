@@ -134,6 +134,7 @@ pub const GROUP_W: f32 = 116.0
 pub const SIDE_W: f32 = 230.0
 pub const SIDE_MIN_W: f32 = 160.0
 pub const SIDE_MAX_W: f32 = 420.0
+pub const HINT_H: f32 = 24.0
 
 /// The room left for the panes.
 pub fn content_rect(strip: Strip, side_w: f32, w: f32, h: f32) -> Rect {
@@ -207,8 +208,14 @@ pub fn strip_entries(ws: Workspace) -> Vec<Slot> {
 /// The nearest scroll position that shows the active tab, leaving `scroll` alone when it already does.
 pub fn scroll_to_active(ws: Workspace, strip: Strip, side_w: f32, w: f32, h: f32, scroll: u64) -> u64 {
     if ws.active >= ws.tabs.len() { return 0 }
-    let want = Slot.Tab(ws.tabs[ws.active].id)
+    scroll_to_show(ws, strip, side_w, w, h, scroll, Slot.Tab(ws.tabs[ws.active].id))
+}
+
+/// The nearest scroll position that shows `want`, leaving `scroll` alone when it already does or
+/// when the strip has no such header or tab.
+pub fn scroll_to_show(ws: Workspace, strip: Strip, side_w: f32, w: f32, h: f32, scroll: u64, want: Slot) -> u64 {
     let entries = strip_entries(ws)
+    if !entries.contains(want) { return scroll }
     let at = scroll
     for i in 0..entries.len() { if entries[i] == want && i < at { return i } }
     while at + 1 < entries.len() {
@@ -226,6 +233,13 @@ fn in_group(ws: Workspace, id: TabId) -> bool {
 pub fn slot_at(slots: Vec<SlotRect>, x: f32, y: f32) -> Option<SlotRect> {
     for i in 0..slots.len() { if slots[i].rect.contains(x, y) { return .Some(slots[i]) } }
     .None
+}
+
+/// Where a button's label goes: centred under it, but never out of a window `w` wide.
+pub fn hint_rect(button: Rect, text_w: f32, w: f32) -> Rect {
+    let wide = text_w + 20.0
+    let x = std.f32.max(4.0, std.f32.min(button.x + button.w / 2.0 - wide / 2.0, w - wide - 4.0))
+    Rect { x, y: button.y + button.h + 4.0, w: wide, h: HINT_H }
 }
 
 /// Where a dragged tab would land: in front of a tab, and in which group.

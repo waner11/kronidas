@@ -74,10 +74,11 @@ in for that and keeps them for 90 days.
 | Text size | Ctrl and + - 0 | Cmd and + - 0 |
 | Open the settings | Ctrl+Shift+, | Cmd+, |
 
-The gear beside the buttons at the top opens the settings. Right-click a tab or a group for
-everything else, and right-click **+** to pick a shell or open the settings. Right-click
-a command to copy parts of it. With a command selected and no text selected, Copy takes the command and
-its output; Escape lets go of it.
+The button beside **+** makes a new group with a new tab in it; type its name and press Enter. Rest
+the pointer on a button to see what it does. The gear beside the buttons at the top opens the
+settings. Right-click a tab or a group for everything else, and right-click **+** to pick a shell,
+make a group or open the settings. Right-click a command to copy parts of it. With a command selected
+and no text selected, Copy takes the command and its output; Escape lets go of it.
 
 `trama FOLDER` adds a tab in that folder. `TRAMA_SHELL` names the shell to start first,
 ahead of the one in the settings.
@@ -110,6 +111,8 @@ rename_tab = []               # no shortcut
   If the file cannot be read as TOML at all, the settings in use stay.
 - A shortcut needs Ctrl, Alt or Cmd, unless it is a function key, or Shift with a key such as Insert.
   Giving it to one action takes it from any other.
+- `new_group` is the shortcut that puts the open tab in a new group. The button beside **+** opens a new
+  tab instead.
 - Zooming with the keyboard is added to `font_size`, and Ctrl+0 (Cmd+0) goes back to it.
 
 ## How command blocks work
@@ -171,6 +174,7 @@ Blood is pre-alpha and changes without notice, so `package.blood` pins the exact
 |---|---|
 | `src/workspace.blood` | Tabs, groups and split panes as plain data |
 | `src/layout.blood` | Every rectangle: panes, dividers, the tab strip and drop targets |
+| `src/hint.blood` | When the label of a button shows, and what it says |
 | `src/command.blood` | What a person can ask for |
 | `src/keys.blood` | The shortcut of each action, and reading and matching them |
 | `src/settings.blood` | Reading the settings, and the file made for a new person |

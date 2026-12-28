@@ -1,0 +1,14 @@
+namespace trama
+
+test "a name can only be typed for a tab or a group that is still open" {
+    let ws = Workspace.new()
+    let first = ws.tabs[0].id
+    let (tab, pane) = ws.add_tab(.None)
+    let .Some(g) = ws.group_tab(tab) else { fail NotFound {} }
+    assert RenameTarget.Tab(tab).is_open(ws) && RenameTarget.Group(g).is_open(ws)
+
+    // As when the only shell of the group ends.
+    assert ws.close_pane(pane)
+    assert !RenameTarget.Tab(tab).is_open(ws) && !RenameTarget.Group(g).is_open(ws)
+    assert RenameTarget.Tab(first).is_open(ws)
+}

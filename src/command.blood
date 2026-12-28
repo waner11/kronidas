@@ -6,6 +6,7 @@ pub enum Command {
     NewTab
     NewTabWith(u64)
     NewTabIn(GroupId)
+    NewGroup
     ShellMenu
     ToggleStrip
     SelectTab(TabId)

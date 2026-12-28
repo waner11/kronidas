@@ -72,6 +72,7 @@ struct App {
     bold: u8
     italic: u8
     drag: Drag
+    rest: Rest
     x: f32
     y: f32
     dirty: bool
@@ -145,7 +146,7 @@ fn run(folder: str) -> u8 needs { DesktopSys, std.sys.Env, std.sys.Fs, std.sys.S
     let fresh = reopened is .None
     let opened = move reopened ?? Opened { ws: Workspace.new(), waiting: [] }
     let strip: Strip = if saved.horizontal { .Horizontal } else { .Vertical }
-    let model = Model { ws: move opened.ws, panes: [], waiting: move opened.waiting, strip, side_w: saved.side_width, scroll: 0, w, h, menu: .None, rename: .None, drop: .None, commands: [], look: palette(settings), notice: [] }
+    let model = Model { ws: move opened.ws, panes: [], waiting: move opened.waiting, strip, side_w: saved.side_width, scroll: 0, w, h, menu: .None, rename: .None, hint: .None, drop: .None, commands: [], look: palette(settings), notice: [] }
     let app = App {
         model: move model
         running: []
@@ -167,6 +168,7 @@ fn run(folder: str) -> u8 needs { DesktopSys, std.sys.Env, std.sys.Fs, std.sys.S
         bold: ui.FACE_MONO
         italic: ui.FACE_MONO
         drag: .None
+        rest: Rest { on: .None, due: .None }
         x: 0.0
         y: 0.0
         dirty: true
@@ -200,6 +202,15 @@ fn run(folder: str) -> u8 needs { DesktopSys, std.sys.Env, std.sys.Fs, std.sys.S
         }
         if quit { break }
         app.pump(std.sys.Clock.now())
+        // A tab can go while its name, or its group's, is typed. The keys go back to the shell then.
+        if app.model.rename is .Some(r) && !r.target.is_open(app.model.ws) {
+            app.model.rename = .None
+            app.dirty = true
+        }
+        if app.rest.ready(std.sys.Clock.now()) is .Some(slot) {
+            app.model.hint = .Some(slot)
+            app.dirty = true
+        }
         app.watch_settings(std.sys.Clock.now())
         app.frame(std.sys.Clock.now())
         if app.unsaved is .Some(since) && std.sys.Clock.now() - since > SAVE_AFTER { app.save() }
@@ -593,9 +604,15 @@ fn App.command(mut app: App, c: Command) needs { std.sys.Env, std.sys.Fs, std.sy
             let (_, pane) = app.model.ws.add_tab(.Some(group))
             app.start_pane(pane, 0, cwd)
         }
+        .NewGroup => {
+            let (tab, pane) = app.model.ws.add_tab(.None)
+            app.start_pane(pane, 0, cwd)
+            app.command(.GroupTab(tab))
+        }
         .ShellMenu => {
             let items: Vec<MenuItem> = []
             for i in 0..app.shells.len() { items.push(MenuItem { label: app.shells[i].name.clone(), command: .NewTabWith(i) }) }
+            items.push(MenuItem { label: "New group", command: .NewGroup })
             items.push(MenuItem { label: "Edit settings", command: .OpenSettings })
             app.model.menu = .Some(Menu { x: app.x, y: app.y, items: move items })
         }
@@ -614,6 +631,8 @@ fn App.command(mut app: App, c: Command) needs { std.sys.Env, std.sys.Fs, std.sy
         .RenameGroup(id) => {
             let name = if app.model.ws.group_index(id) is .Some(i) { app.model.ws.groups[i].name.clone() } else { "" }
             app.model.rename = .Some(Rename { target: .Group(id), text: name })
+            // The header can be above a strip that already shows its tabs.
+            app.model.scroll = scroll_to_show(app.model.ws, app.model.strip, app.model.side_w, app.model.w, app.model.h, app.model.scroll, .Group(id))
         }
         .RenameActive => app.command(.RenameTab(active))
         .GroupTab(id) => { if app.model.ws.group_tab(id) is .Some(g) { app.command(.RenameGroup(g)) } }
@@ -778,6 +797,15 @@ fn menu_for(ws: Workspace, slot: Slot) -> Vec<MenuItem> {
 // Input.
 
 fn App.event(mut app: App, ev: ui.engine.HostEvent) needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Clock, std.os.Libc, pty.PtySys, ui.WindowHost } {
+    // Before anything else: a menu, a notice or a name being typed returns early further down.
+    // A letter can come only as text, or as text being composed, with no key event.
+    if ev.kind == ui.engine.EV_DOWN || ev.kind == ui.engine.EV_SCROLL || ev.kind == ui.engine.EV_KEY || ev.kind == ui.engine.EV_TEXT || ev.kind == ui.engine.EV_COMMIT || ev.kind == ui.engine.EV_PREEDIT || ev.kind == ui.engine.EV_RESIZE || ev.kind == ui.engine.EV_BLUR {
+        app.rest.stop()
+        if app.model.hint is .Some {
+            app.model.hint = .None
+            app.dirty = true
+        }
+    }
     app.busy_at = ev.t_ns
     let kind = ev.kind
     if kind == ui.engine.EV_RESIZE {
@@ -1012,6 +1040,11 @@ fn App.pointer_move(mut app: App, ev: ui.engine.HostEvent) needs { std.sys.Env, 
             let bar = l.divider_at(app.x, app.y)
             let cursor: ui.PointerCursor = if app.model.menu is .Some { .Default } else if edge { .ResizeEW } else if bar is .Some(d) { if d.dir == .Row { .ResizeEW } else { .ResizeNS } } else { .Default }
             let _ = app.sh.set_cursor(cursor)
+            let over: Option<Slot> = if app.model.menu is .None && slot_at(app.model.slots(), app.x, app.y) is .Some(s) { .Some(s.slot) } else { .None }
+            if app.rest.move_to(over, ev.t_ns) {
+                app.model.hint = .None
+                app.dirty = true
+            }
             app.scene_input(ev)
             if app.model.menu is .None && l.pane_at(app.x, app.y) is .Some(at) { app.to_pane(at.pane, ev) }
         }

@@ -19,6 +19,14 @@ pub struct Pane {
 
 @derive(Copy, Eq, Show) pub enum RenameTarget { Tab(TabId), Group(GroupId) }
 pub struct Rename { pub target: RenameTarget, pub text: str }
+
+pub fn RenameTarget.is_open(t: RenameTarget, ws: Workspace) -> bool {
+    match t {
+        .Tab(id) => ws.tab_index(id) is .Some
+        .Group(id) => ws.group_index(id) is .Some
+    }
+}
+
 pub struct MenuItem { pub label: str, pub command: Command }
 pub struct Menu { pub x: f32, pub y: f32, pub items: Vec<MenuItem> }
 
@@ -33,6 +41,8 @@ pub struct Model {
     pub h: f32
     pub menu: Option<Menu>
     pub rename: Option<Rename>
+    /// The button whose label shows.
+    pub hint: Option<Slot>
     pub drop: Option<Drop>
     pub commands: Vec<Command>
     pub look: Palette
@@ -152,6 +162,7 @@ pub fn draw(m: Model, mut v: ui.View<Command>) {
         draw_strip(m, p, mut v)
         if m.drop is .Some(d) { fill(mut v, "drop", 0, d.mark, p.accent, 1.0) }
         if m.notice_rect() is .Some(r) { draw_notice(m, r, p, mut v) }
+        draw_hint(m, p, mut v)
         if m.menu is .Some(menu) { draw_menu(menu, m.w, m.h, p, mut v) }
     }
 }
@@ -205,7 +216,7 @@ fn draw_strip(m: Model, p: Palette, mut v: ui.View<Command>) {
         let r = slots[i].rect
         match slots[i].slot {
             .NewTab => tool(mut v, 0, r, p, .NewTab)
-            .NewGroup => tool(mut v, 1, r, p, .GroupActive)
+            .NewGroup => tool(mut v, 1, r, p, .NewGroup)
             .ToggleStrip => tool(mut v, 2, r, p, .ToggleStrip)
             .OpenSettings => tool(mut v, 3, r, p, .OpenSettings)
             .Group(id) => { if m.ws.group_index(id) is .Some(g) { draw_group(m, g, r, p, mut v) } }
@@ -225,7 +236,7 @@ fn tool(mut v: ui.View<Command>, ix: u64, r: Rect, p: Palette, command: Command)
                 fill(mut v, "bar", 0, Rect { x: c - 5.5, y: c - 0.75, w: 11.0, h: 1.5 }, p.text, 0.0)
                 fill(mut v, "bar", 1, Rect { x: c - 0.75, y: c - 5.5, w: 1.5, h: 11.0 }, p.text, 0.0)
             }
-            .GroupActive => {
+            .NewGroup => {
                 fill(mut v, "bar", 0, Rect { x: c - 6.0, y: c - 5.0, w: 3.0, h: 10.0 }, p.accent, 1.0)
                 for i in 0..3u64 { fill(mut v, "bar", i + 1, Rect { x: c - 1.0, y: c - 5.0 + i.to_f32() * 4.0, w: 7.0, h: 2.0 }, p.text, 0.0) }
             }
@@ -341,6 +352,24 @@ fn draw_notice(m: Model, r: Rect, p: Palette, mut v: ui.View<Command>) {
                 v.row("text", ui.Box { h: .Fill, align: .Center }) { mut v =>
                     v.text("t", ui.tokens.fit(text, ((r.w - 24.0) / 6.75).to_u64(), .Right), ink)
                 }
+            }
+        }
+    }
+}
+
+fn draw_hint(m: Model, p: Palette, mut v: ui.View<Command>) {
+    let .Some(slot) = m.hint else { return }
+    let .Some(text) = hint_text(slot) else { return }
+    let slots = m.slots()
+    for i in 0..slots.len() {
+        if slots[i].slot != slot { continue }
+        let font = ui.Font.sized(12.0, ui.FACE_REGULAR)
+        let r = hint_rect(slots[i].rect, v.measure_text(text, font), m.w)
+        let card = v.style(ui.Style { overlay: true, blocks_input: false, bg: .Some(ui.Color.over_srgb(p.ground, p.text, 0.09)), radius: 6.0, border_w: 1.0, border: .Some(p.line), shadow_blur: 18.0, shadow_dy: 6.0, shadow_alpha: 0.4 })
+        let ink = v.style(ui.Style { overlay: true, blocks_input: false, color: .Some(p.text), font })
+        place(mut v, "hint", 0, r, card) { mut v =>
+            v.row("text", ui.Box { h: .Fill, align: .Center, pad: ui.Insets.xy(10.0, 0.0) }) { mut v =>
+                v.text("t", text, ink)
             }
         }
     }
