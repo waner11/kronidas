@@ -88,7 +88,7 @@ struct App {
 pub fn main() -> u8 {
     provide {
         std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemStdio, std.sys.SystemProcess,
-        std.sys.Clock.Live, std.os.Libc, pty.PtySys, ui.WindowHost, DesktopSys,
+        std.sys.Clock.Live, std.os.Libc, pty.PtySys, ui.WindowHost, DesktopSys, ConsoleSys,
     } {
         let args = std.os.args()
         if args.len() > 0 && args[0] == "--version" {
@@ -110,7 +110,12 @@ fn settings_file() -> str needs { std.sys.Env } {
     if std.os.target() is .Windows { "$dir\\trama\\settings.toml" } else { std.path.join(dir, "trama/settings.toml") }
 }
 
-fn say(text: str) needs { std.sys.Stdio } {
+extern service ConsoleSys {
+    @target(os = "windows") fn use_parent_console() -> i32 = "trama_use_parent_console";
+}
+
+fn say(text: str) needs { std.sys.Stdio, ConsoleSys } {
+    if std.os.target() is .Windows { let _ = ConsoleSys.use_parent_console() }
     try { std.sys.Stdio.write_out("$text\n")? } catch { std.sys.IoError { .. } => {} }
 }
 
