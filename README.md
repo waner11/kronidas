@@ -74,8 +74,8 @@ in for that and keeps them for 90 days.
 | Text size | Ctrl and + - 0 | Cmd and + - 0 |
 | Open the settings | Ctrl+Shift+, | Cmd+, |
 
-Right-click a tab or a group for everything else, and right-click **+** to pick a shell or
-open the settings. Right-click
+The gear beside the buttons at the top opens the settings. Right-click a tab or a group for
+everything else, and right-click **+** to pick a shell or open the settings. Right-click
 a command to copy parts of it. With a command selected and no text selected, Copy takes the command and
 its output; Escape lets go of it.
 
@@ -85,8 +85,8 @@ ahead of the one in the settings.
 ## Settings
 
 They live in `trama/settings.toml`, in `%APPDATA%` on Windows and in `$XDG_CONFIG_HOME` or `~/.config`
-elsewhere. Open it from Trama and, if there is none, it is made for you with every setting listed and
-switched off. For example:
+elsewhere. Open it with the gear and, if there is none, it is made for you with every setting listed
+and switched off. For example:
 
 ```toml
 theme = "light"               # or "dark"
