@@ -18,7 +18,9 @@ priv const SAVE_AFTER: u64 = 1000 * MS
 priv const SETTINGS_EVERY: u64 = 500 * MS
 priv const OWN_FACE: u8 = ui.FACE_USER + 2
 /// Most shell output handled before the window gets a turn, so a flood cannot freeze it.
-priv const READS_PER_TURN: u64 = 16
+priv const BYTES_PER_TURN: u64 = 524288
+/// After a turn that read this much the next one starts at once, because more is on its way.
+priv const FLOOD: u64 = 65536
 /// A shell that fails this soon after starting keeps its pane open, so its message can be read.
 priv const EARLY_EXIT: u64 = 3000 * MS
 
@@ -50,6 +52,8 @@ struct App {
     shells: Vec<Shell>
     /// The folder with the start-up files for bash and zsh, or empty when they could not be written.
     hooks: str
+    /// Whether the last turn read so much that more must be waiting.
+    flooded: bool
     sh: ui.Window
     scene: ui.Scene<Command>
     tracker: ui.terminal.InputTracker
@@ -142,6 +146,7 @@ fn run(folder: str) -> u8 needs { DesktopSys, std.sys.Env, std.sys.Fs, std.sys.S
         running: []
         shells: []
         hooks
+        flooded: false
         scene: move scene
         tracker: ui.terminal.InputTracker.new()
         mac
@@ -427,6 +432,7 @@ fn App.drop_pane(mut app: App, id: PaneId) needs { std.os.Libc, pty.PtySys, ui.W
 /// Reads every shell once round and closes the panes whose shell has ended.
 fn App.pump(mut app: App, now: u64) needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Clock, std.os.Libc, pty.PtySys, ui.WindowHost } {
     let i: u64 = 0
+    app.flooded = false
     let buffer = std.bytes.Bytes.new()
     while i < app.running.len() {
         let id = app.running[i].id
@@ -435,7 +441,7 @@ fn App.pump(mut app: App, now: u64) needs { std.sys.Env, std.sys.Fs, std.sys.Pro
             if app.running[i].session.has_pending_tx() { let _ = app.running[i].session.flush_tx()? }
         } catch { std.sys.IoError { .. } => app.running[i].session.clear_tx() }
         buffer.clear()
-        for _n in 0..READS_PER_TURN {
+        while buffer.len() < BYTES_PER_TURN {
             let got = try { app.running[i].session.poll_read(mut buffer)? } catch { std.sys.IoError { .. } => ui.terminal.PollRead.Eof }
             match got {
                 .Ready(_) => {}
@@ -446,6 +452,7 @@ fn App.pump(mut app: App, now: u64) needs { std.sys.Env, std.sys.Fs, std.sys.Pro
                 }
             }
         }
+        if buffer.len() >= FLOOD { app.flooded = true }
         if buffer.len() > 0 {
             app.busy_at = now
             let actions: Vec<ui.terminal.PaneAction> = []
@@ -1135,7 +1142,7 @@ fn App.place_ime(mut app: App, l: TabLayout) needs { ui.WindowHost } {
 /// How long the window may sleep. Shells are polled, so this is short while anything happens and
 /// longer once the terminal has been quiet for a while.
 fn App.wait_ms(app: App, now: u64) -> u64 needs { ui.WindowHost } {
-    if app.dirty { return 0 }
+    if app.dirty || app.flooded { return 0 }
     let quiet = now - app.busy_at
     let wait: u64 = if quiet < 300 * MS { 4 } else if quiet < 3000 * MS { 15 } else { 30 }
     if app.scene.wants_frame() || app.sh.has_pending_submit() { wait = 8 }
