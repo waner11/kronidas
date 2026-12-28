@@ -859,7 +859,7 @@ fn App.event(mut app: App, ev: ui.engine.HostEvent) needs { std.sys.Env, std.sys
             app.to_focused(ev)
         }
     } else if kind == ui.engine.EV_KEY_UP {
-        // A program that asks for releases must not get those of keys it never saw pressed.
+        // Keys pressed in the palette are not the program's, and neither is the one that closed it.
         if ev.a == app.spent { app.spent = 0 } else if app.model.picker is .None { app.to_focused(ev) }
     } else {
         if kind == ui.engine.EV_A11Y_ACTION { app.scene_input(ev) }

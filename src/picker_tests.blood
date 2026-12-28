@@ -91,6 +91,12 @@ test "a key moves, runs or closes the palette" {
     p.write("ñ")
     assert p.key(8) == .Stay && p.text == "split"
 
+    // With only two actions, up and down would land on the same one.
+    let all = usual_picker()
+    assert all.key(ui.engine.HOST_KEY_DOWN) == .Stay && all.at == 1
+    assert all.key(ui.engine.HOST_KEY_UP) == .Stay && all.at == 0
+    assert all.key(ui.engine.HOST_KEY_UP) == .Stay && all.at == all.items.len() - 1
+
     let empty = usual_picker()
     assert empty.key(ui.engine.HOST_KEY_BACKSPACE) == .Stay && empty.text == "" && empty.at == 0
 
