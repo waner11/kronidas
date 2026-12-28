@@ -111,6 +111,8 @@ rename_tab = []               # no shortcut
   If the file cannot be read as TOML at all, the settings in use stay.
 - A shortcut needs Ctrl, Alt or Cmd, unless it is a function key, or Shift with a key such as Insert.
   Giving it to one action takes it from any other.
+- `new_group` is the shortcut that puts the open tab in a new group. The button beside **+** opens a new
+  tab instead.
 - Zooming with the keyboard is added to `font_size`, and Ctrl+0 (Cmd+0) goes back to it.
 
 ## How command blocks work
