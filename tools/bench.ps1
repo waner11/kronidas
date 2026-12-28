@@ -19,9 +19,11 @@ Add-Type -Namespace Native -Name Bench -MemberDefinition @'
 [DllImport("user32.dll")] public static extern uint MapVirtualKey(uint code, uint type);
 [DllImport("user32.dll")] public static extern IntPtr GetForegroundWindow();
 [DllImport("user32.dll")] public static extern bool SetProcessDPIAware();
+[DllImport("user32.dll")] public static extern uint GetDpiForSystem();
 [DllImport("kernel32.dll")] public static extern bool QueryProcessCycleTime(IntPtr process, out ulong cycles);
 '@
 [void][Native.Bench]::SetProcessDPIAware()
+$scale = [Native.Bench]::GetDpiForSystem() / 96 # so the window holds as much text at any screen scale
 
 function Send-Key([IntPtr]$Window, [int]$Key) {
     $scan = [long][Native.Bench]::MapVirtualKey($Key, 0) -shl 16
@@ -127,7 +129,7 @@ try {
                 Start-Sleep -Milliseconds 5
             }
             if ($terminal.HasExited -or !$handle) { throw "$name showed no window" }
-            [void][Native.Bench]::SetWindowPos($handle, [IntPtr]::Zero, 40, 40, 1280, 800, 0x10)
+            [void][Native.Bench]::SetWindowPos($handle, [IntPtr]::Zero, 40, 40, [int](1280 * $scale), [int](800 * $scale), 0x10)
             Start-Sleep $Settle
 
             $tree = Get-Tree $terminal.Id

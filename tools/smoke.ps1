@@ -1,4 +1,5 @@
-# Opens Trama, types a command into it and closes it.
+# Opens Trama, types a command into it and closes it. Also checks that it uses the console beside it, or
+# the one in Windows when there is none.
 # usage: tools/smoke.ps1 PROGRAM
 param([Parameter(Mandatory)][string]$Program)
 $ErrorActionPreference = 'Stop'
@@ -19,10 +20,13 @@ try {
     [void][Native.Window]::PostMessage($trama.MainWindowHandle, 0x100, 13, 0x1C0001)
     for ($i = 0; $i -lt 100 -and !(Test-Path "$work\done.txt"); $i++) { Start-Sleep -Milliseconds 100 }
     if (!(Test-Path "$work\done.txt")) { throw 'the shell did not get the command' }
+    $console = if (Test-Path (Join-Path (Split-Path $Program) 'conpty.dll')) { 'OpenConsole.exe' } else { 'conhost.exe' }
+    $children = (Get-CimInstance Win32_Process -Filter "ParentProcessId=$($trama.Id)").Name
+    if ($children -notcontains $console) { throw "expected $console, found $children" }
     [void]$trama.CloseMainWindow()
     if (!$trama.WaitForExit(10000)) { throw 'it did not close' }
     if ($trama.ExitCode) { throw "it ended with code $($trama.ExitCode)" }
-    'ok: the window opened, ran a command and closed'
+    "ok: the window opened, ran a command in $console and closed"
 } catch {
     "FAILED: $_"
     if (Test-Path "$work\log.txt") { Get-Content "$work\log.txt" }
