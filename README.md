@@ -53,7 +53,8 @@ in for that and keeps them for 90 days.
 - Windows: unpack it and start `trama.exe`. It is not signed, so Windows may warn before it runs. If
   it asks for `VCRUNTIME140.dll`, install Microsoft's
   [Visual C++ runtime](https://aka.ms/vs/17/release/vc_redist.x64.exe). Keep `conpty.dll` and
-  `OpenConsole.exe` beside it: they are Microsoft's newer console, and without them long output is slower.
+  `OpenConsole.exe` beside it: they are Microsoft's newer console. Without them long output is slower,
+  and Shift+Enter in Claude Code sends the message instead of adding a line.
 - Linux: it is built on Ubuntu 24.04 and needs a system about as new, a monospaced font and a Vulkan
   driver (`mesa-vulkan-drivers` on Ubuntu). Keep `libwgpu_native.so` beside `trama`.
 
@@ -185,7 +186,7 @@ Blood is pre-alpha and changes without notice, so `package.blood` pins the exact
 | `src/command.blood` | What a person can ask for |
 | `src/keys.blood` | The shortcut of each action, and reading and matching them |
 | `src/settings.blood` | Reading the settings, and the file made for a new person |
-| `src/shell.blood` | Finding and starting shells, and having them mark their commands |
+| `src/shell.blood` | Finding and starting shells, having them mark their commands, and handing them input |
 | `src/blocks.blood` | Grouping each command with its output, and reading their text |
 | `src/session.blood` | What is remembered, and checking it when it is read back |
 | `src/store.blood` | The session and settings files, and which window may write the session |

@@ -32,3 +32,30 @@ test "Command Prompt keeps its own prompt between the marks" {
     assert once.contains("133;A$$E\\$$P$$G$$E]133;B")
     assert marked_prompt("hi$$G").contains("133;A$$E\\hi$$G$$E]133;B") && marked_prompt(once) == once
 }
+
+/// What a program gets for a key, after it and the console asked for `asked`.
+fn sent(asked: str, key: vt.Key, mods: vt.KeyMods, action: vt.KeyAction) -> str {
+    let state = ui.terminal.PaneState.new(24, 80, .Dark)
+    let actions: Vec<ui.terminal.PaneAction> = []
+    state.feed(std.bytes.of_str(asked), 0, mut actions)
+    actions = []
+    let before = state.term.modes().win32_input
+    hand_input(mut state, .Key(vt.KeyEvent { key, mods, action }), 1, mut actions)
+    assert state.term.modes().win32_input == before
+    let out = ""
+    for a in actions { if a is .SendBytes(b) { out = "$out${std.text.from_utf8_lossy(b.view_of())}" } }
+    out
+}
+
+test "Shift+Enter reaches a program that asked for the kitty keyboard protocol" {
+    let (shift, none) = (vt.KeyMods { shift: true }, vt.KeyMods {})
+    let (console, both) = ("\x1b[?9001h", "\x1b[?9001h\x1b[>5u")
+    assert sent(both, .Enter, shift, .Press) == "\x1b[13;2u" && sent(both, .Enter, shift, .Release) == ""
+    // Every other key stays as the console wants it, and so does this one once the program is done.
+    assert sent(both, .Enter, none, .Press) == "\x1b[13;28;13;1;0;1_"
+    assert sent(both, .Tab, shift, .Press) == "\x1b[9;15;9;1;16;1_"
+    assert sent(console, .Enter, shift, .Press) == "\x1b[13;28;13;1;16;1_"
+    assert sent("$both\x1b[<u", .Enter, shift, .Press) == "\x1b[13;28;13;1;16;1_"
+    // Without that console, as on Linux, nothing changes.
+    assert sent("", .Enter, shift, .Press) == "\r" && sent("\x1b[>5u", .Enter, shift, .Press) == "\x1b[13;2u"
+}

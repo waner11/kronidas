@@ -107,6 +107,16 @@ pub fn power_shell_hook() -> str {
     ui.terminal.shell_integration_script(.PowerShell).replace("Get-PSReadLineKeyHandler -Key Enter -ErrorAction SilentlyContinue |", "Get-PSReadLineKeyHandler | Where-Object { $$_.Key -eq 'Enter' } |")
 }
 
+/// Hands input to a pane. The Windows console takes the Shift off Enter, so a program that asked for
+/// the kitty keyboard protocol gets Shift+Enter in that form, which the console leaves alone. The
+/// others, such as PowerShell, read the console's own keys and keep getting those.
+pub fn hand_input(mut state: ui.terminal.PaneState, input: ui.terminal.PaneInput, now: u64, mut actions: Vec<ui.terminal.PaneAction>) {
+    let console_keys = state.term.modes.win32_input
+    if input is .Key(k) && k.key is .Enter && k.mods.shift && !state.term.kitty_flags().is_empty() { state.term.modes.win32_input = false }
+    state.handle_input(input, now, mut actions)
+    state.term.modes.win32_input = console_keys
+}
+
 /// Command Prompt has no hooks, so its prompt carries the marks and the folder.
 pub fn marked_prompt(own: str) -> str {
     if own.contains("]133;") { return own.clone() }

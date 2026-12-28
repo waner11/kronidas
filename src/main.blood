@@ -928,7 +928,7 @@ fn App.to_pane(mut app: App, id: PaneId, ev: ui.engine.HostEvent) needs { std.sy
         // Panes have keys of their own for these, which the settings could not change or turn off.
         if ev.kind == ui.engine.EV_KEY && i is (.JumpPrompt(_) | .Copy | .Paste(_) | .OpenFind) { return }
         let actions: Vec<ui.terminal.PaneAction> = []
-        app.model.panes[p].state.handle_input(i, ev.t_ns, mut actions)
+        hand_input(mut app.model.panes[p].state, i, ev.t_ns, mut actions)
         app.perform(id, move actions, true)
     }
 }
