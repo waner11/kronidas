@@ -90,7 +90,8 @@ pub fn read_settings(path: str) -> Option<str> needs { std.sys.Fs } {
 pub fn make_settings(path: str, text: str) -> bool needs { std.sys.Fs } {
     if path.is_empty() { return false }
     if file_exists(path) { return true }
-    let dir = std.path.parent(path) catch { NotFound { .. } => { return false } }
+    // `std.path.parent` only knows `/`, and a Windows path uses `\`.
+    let dir = std.path.parent_in(std.path.host_flavor(), path) catch { NotFound { .. } => { return false } }
     try {
         std.sys.Fs.make_dir_all(dir)?
         std.sys.Fs.write(path, std.bytes.of_str(text))?
