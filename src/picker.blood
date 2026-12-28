@@ -21,6 +21,7 @@ pub struct Picker {
 pub fn Picker.new(mac: bool, keys: Vec<Binding>) -> Picker {
     let items: Vec<PickerItem> = []
     for a in actions(mac) {
+        if a.command == .OpenPicker { continue }
         let held: Vec<str> = []
         for b in keys { if b.command == a.command { held.push(b.chord.text(mac)) } }
         items.push(PickerItem { label: a.label.clone(), name: a.name.clone(), keys: std.text.join(held, ", "), command: a.command })

@@ -37,5 +37,8 @@ pub enum Command {
     Paste
     Find
     OpenSettings
+    /// Opens the command palette.
+    OpenPicker
+    /// Closes a menu or the command palette.
     CloseMenu
 }

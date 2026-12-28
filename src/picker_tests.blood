@@ -23,8 +23,13 @@ test "the palette lists every action with the shortcuts in use" {
     let s = Settings.parse("[keys]\nnew_tab = [\"f3\", \"ctrl+shift+n\"]\nfind = []", false)?
     let p = Picker.new(false, s.keys)
     let all = actions(false)
-    assert p.items.len() == all.len()
-    for i in 0..all.len() { assert p.items[i].name == all[i].name && p.items[i].label == all[i].label && p.items[i].command == all[i].command }
+    assert p.items.len() == all.len() - 1
+    let at = 0u64
+    for a in all {
+        if a.command == .OpenPicker { continue }
+        assert p.items[at].name == a.name && p.items[at].label == a.label && p.items[at].command == a.command
+        at += 1
+    }
     assert shown(p, "new_tab") == "F3, Ctrl+Shift+N"
     assert shown(p, "find") == ""
     assert shown(p, "split_right") == "Ctrl+Shift+D"
@@ -33,7 +38,7 @@ test "the palette lists every action with the shortcuts in use" {
 }
 
 test "typing keeps the actions that have every word" {
-    assert usual_picker().found().len() == actions(false).len()
+    assert usual_picker().found().len() == actions(false).len() - 1
     assert labels(typed("split r")) == "Split right"
     assert labels(typed("RIGHT split")) == "Split right"
     assert labels(typed("focus")) == "Go to the pane on the left, Go to the pane on the right, Go to the pane above, Go to the pane below"
@@ -41,7 +46,7 @@ test "typing keeps the actions that have every word" {
     assert labels(typed("tab_3")) == "Go to tab 3"
     assert labels(typed("tab 3")) == "Go to tab 3"
     assert labels(typed("copy")) == "Copy, Copy output"
-    assert typed("  ").found().len() == actions(false).len()
+    assert typed("  ").found().len() == actions(false).len() - 1
 }
 
 test "the arrows go round the actions that are left and the wheel stops at the ends" {
@@ -152,4 +157,19 @@ test "the palette stays inside the window" {
         }
     }
     assert picker_rect(300.0, 740.0, 3).w == 276.0
+}
+
+test "the palette has a shortcut of its own and is not in its own list" {
+    let held = vt.KeyMods { ctrl: true, shift: true }
+    assert shortcut(key_of('p'), held, usual_keys(false)) == .Some(.OpenPicker)
+    assert shortcut(key_of('p'), vt.KeyMods { super_key: true }, usual_keys(true)) == .Some(.OpenPicker)
+    assert shortcut(key_of('p'), vt.KeyMods { ctrl: true }, usual_keys(false)) is .None
+
+    let s = Settings.parse("[keys]\ncommand_palette = \"f2\"", false)?
+    assert shortcut(ui.engine.HOST_KEY_F1 + 1, vt.KeyMods {}, s.keys) == .Some(.OpenPicker)
+    assert shortcut(key_of('p'), held, s.keys) is .None
+
+    let p = usual_picker()
+    for i in 0..p.items.len() { assert p.items[i].command != .OpenPicker }
+    assert p.items.len() == actions(false).len() - 1
 }

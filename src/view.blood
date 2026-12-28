@@ -40,6 +40,7 @@ pub struct Model {
     pub w: f32
     pub h: f32
     pub menu: Option<Menu>
+    pub picker: Option<Picker>
     pub rename: Option<Rename>
     /// The button whose label shows.
     pub hint: Option<Slot>
@@ -61,6 +62,8 @@ pub fn Model.pane(m: Model, id: PaneId) -> Option<u64> {
     for i in 0..m.panes.len() { if m.panes[i].id == id { return .Some(i) } }
     .None
 }
+
+pub fn Model.has_popup(m: Model) -> bool { m.menu is .Some || m.picker is .Some }
 
 fn Model.waiting_index(m: Model, id: PaneId) -> Option<u64> {
     for i in 0..m.waiting.len() { if m.waiting[i].id == id { return .Some(i) } }
@@ -164,6 +167,7 @@ pub fn draw(m: Model, mut v: ui.View<Command>) {
         if m.notice_rect() is .Some(r) { draw_notice(m, r, p, mut v) }
         draw_hint(m, p, mut v)
         if m.menu is .Some(menu) { draw_menu(menu, m.w, m.h, p, mut v) }
+        if m.picker is .Some(picker) { draw_picker(picker, m.w, m.h, p, mut v) }
     }
 }
 
@@ -391,5 +395,78 @@ fn draw_menu(menu: Menu, w: f32, h: f32, p: Palette, mut v: ui.View<Command>) {
                 }
             }
         }
+    }
+}
+
+fn draw_picker(p: Picker, w: f32, h: f32, look: Palette, mut v: ui.View<Command>) {
+    let found = p.found()
+    let r = picker_rect(w, h, found.len())
+    let shade = v.style(ui.Style { overlay: true })
+    place(mut v, "picker_away", 0, Rect { x: 0.0, y: 0.0, w, h }, shade) { mut _v => {} }
+    let card = v.style(ui.Style { overlay: true, blocks_input: false, bg: .Some(ui.Color.over_srgb(look.ground, look.text, 0.09)), radius: 9.0, border_w: 1.0, border: .Some(look.line), shadow_blur: 18.0, shadow_dy: 6.0, shadow_alpha: 0.4 })
+    let row = v.style(ui.Style { overlay: true, blocks_input: false, radius: 6.0, hover_bg: .Some(look.raised) })
+    let chosen_bg = ui.Color.with_alpha(look.accent, 0.22)
+    let chosen = v.style(ui.Style { overlay: true, blocks_input: false, radius: 6.0, bg: .Some(chosen_bg), hover_bg: .Some(chosen_bg) })
+    let ink = v.style(ui.Style { overlay: true, blocks_input: false, color: .Some(look.text), font: ui.Font.sized(12.5, ui.FACE_REGULAR) })
+    let faint = v.style(ui.Style { overlay: true, blocks_input: false, color: .Some(look.muted), font: ui.Font.sized(12.5, ui.FACE_REGULAR) })
+    place(mut v, "picker", 0, r, card) { mut v =>
+        draw_picker_head(p, found.len(), r.w, look, mut v)
+        fill(mut v, "picker_line", 0, Rect { x: 0.0, y: PICKER_HEAD, w: r.w, h: 1.0 }, look.line, 0.0)
+        let wide = r.w - 10.0
+        // The line under the typed text takes the first of the 6 points around the rows.
+        let top = PICKER_HEAD + 1.0
+        if found.is_empty() {
+            place(mut v, "picker_none", 0, Rect { x: 5.0, y: top, w: wide, h: PICKER_ROW }, ui.StyleId.none()) { mut v =>
+                v.row("text", ui.Box { h: .Fill, align: .Center, pad: ui.Insets.xy(10.0, 0.0) }) { mut v =>
+                    v.text("t", "No action matches", faint)
+                }
+            }
+        }
+        let end = std.num.min(found.len(), p.top + picker_rows(h))
+        for i in p.top..end {
+            let at = found[i]
+            let y = top + (i - p.top).to_f32() * PICKER_ROW
+            place(mut v, "picker_item", at, Rect { x: 5.0, y, w: wide, h: PICKER_ROW }, if i == p.at { chosen } else { row }) { mut v =>
+                v.on_click(p.items[at].command)
+                v.row("text", ui.Box { h: .Fill, align: .Center, pad: ui.Insets.xy(10.0, 0.0) }) { mut v =>
+                    v.text("t", p.items[at].label, ink)
+                }
+                let font = ui.Font.sized(12.5, ui.FACE_REGULAR)
+                let cells = std.f32.max(1.0, wide / 2.0 / (12.5 * 0.54)).to_u64()
+                let keys = ui.tokens.fit(p.items[at].keys, cells, .Right)
+                if !keys.is_empty() {
+                    // The muted color cannot be read over the accent.
+                    let taken = v.measure_text(keys, font)
+                    place(mut v, "keys", 0, Rect { x: wide - 10.0 - taken, y: 0.0, w: taken, h: PICKER_ROW }, ui.StyleId.none()) { mut v =>
+                        v.row("text", ui.Box { h: .Fill, align: .Center }) { mut v => v.text("t", keys, if i == p.at { ink } else { faint }) }
+                    }
+                }
+            }
+        }
+    }
+}
+
+/// What has been typed and, at the right, which of the rows found is chosen.
+fn draw_picker_head(p: Picker, found: u64, width: f32, look: Palette, mut v: ui.View<Command>) {
+    let font = ui.Font.sized(13.0, ui.FACE_REGULAR)
+    let ink = v.style(ui.Style { overlay: true, blocks_input: false, color: .Some(look.text), font })
+    let faint = v.style(ui.Style { overlay: true, blocks_input: false, color: .Some(look.muted), font })
+    let small = v.style(ui.Style { overlay: true, blocks_input: false, color: .Some(look.muted), font: ui.Font.sized(11.0, ui.FACE_REGULAR) })
+    let note = if found == 0 { "" } else { "${p.at + 1} of $found" }
+    let taken = if note.is_empty() { 0.0 } else { v.measure_text(note, ui.Font.sized(11.0, ui.FACE_REGULAR)) }
+    let room = width - 38.0 - taken
+    place(mut v, "picker_text", 0, Rect { x: 14.0, y: 0.0, w: room, h: PICKER_HEAD }, ui.StyleId.none()) { mut v =>
+        v.row("text", ui.Box { h: .Fill, align: .Center }) { mut v =>
+            if p.text.is_empty() {
+                v.text("caret", "▏", ink)
+                v.text("t", "Search actions", faint)
+            } else {
+                v.text("t", ui.tokens.fit("${p.text}▏", std.f32.max(1.0, room / (13.0 * 0.54)).to_u64(), .Left), ink)
+            }
+        }
+    }
+    if note.is_empty() { return }
+    place(mut v, "picker_count", 0, Rect { x: width - 14.0 - taken, y: 0.0, w: taken, h: PICKER_HEAD }, ui.StyleId.none()) { mut v =>
+        v.row("text", ui.Box { h: .Fill, align: .Center }) { mut v => v.text("t", note, small) }
     }
 }

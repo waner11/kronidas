@@ -54,6 +54,7 @@ pub fn actions(mac: bool) -> Vec<Action> {
         action("zoom_out", "Smaller text", .Zoom(-1), "ctrl+-", "cmd+-", mac)
         action("zoom_reset", "Usual text size", .Zoom(0), "ctrl+0", "cmd+0", mac)
         action("settings", "Open the settings", .OpenSettings, "ctrl+shift+,", "cmd+,", mac)
+        action("command_palette", "Command palette", .OpenPicker, "ctrl+shift+p", "cmd+p", mac)
     ]
     for i in 1..10u64 { out.push(action("tab_$i", "Go to tab $i", .SelectIndex(i - 1), "ctrl+$i", "cmd+$i", mac)) }
     out
