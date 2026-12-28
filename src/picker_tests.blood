@@ -50,16 +50,23 @@ test "typing keeps the actions that have every word" {
 }
 
 test "the arrows go round the actions that are left and the wheel stops at the ends" {
-    let p = typed("split")
+    let p = typed("focus")
     p.step(false)
-    assert p.at == 1
+    assert p.at == 3
     p.step(true)
+    assert p.at == 0
+    p.step(true)
+    assert p.at == 1
+    p.step(false)
     assert p.at == 0
     p.roll(false)
     assert p.at == 0
     p.roll(true)
-    p.roll(true)
     assert p.at == 1
+    for _ in 0..4u64 { p.roll(true) }
+    assert p.at == 3
+    p.roll(false)
+    assert p.at == 2
 
     let none = typed("zz")
     none.step(true)

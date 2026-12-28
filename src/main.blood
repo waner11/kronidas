@@ -72,7 +72,7 @@ struct App {
     bold: u8
     italic: u8
     drag: Drag
-    /// The key that closed the command palette, while it is held.
+    /// The key that opened or closed the command palette, while it is held.
     spent: i32
     rest: Rest
     x: f32
@@ -914,7 +914,8 @@ fn App.to_focused(mut app: App, ev: ui.engine.HostEvent) needs { std.sys.Env, st
 }
 
 fn App.key(mut app: App, ev: ui.engine.HostEvent) needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Clock, std.os.Libc, pty.PtySys, ui.WindowHost } {
-    // Held a moment too long, the key that closed the palette would act again on what it started.
+    // Held a moment too long, the key that opened the palette would act in it, and the one that
+    // closed it would act again on what it started.
     if ev.a == app.spent && (ev.mods & ui.engine.MOD_REPEAT) != 0 { return }
     app.spent = 0
     if app.model.rename is .Some(r) {
@@ -942,7 +943,10 @@ fn App.key(mut app: App, ev: ui.engine.HostEvent) needs { std.sys.Env, std.sys.F
         app.command(.CloseMenu)
         return
     }
-    if app.take_shortcut(ev.a, ev.mods) { return }
+    if app.take_shortcut(ev.a, ev.mods) {
+        if app.model.picker is .Some { app.spent = ev.a }
+        return
+    }
     let .Some(id) = app.model.ws.focused_pane() else { return }
     if app.model.pane(id) is .Some(p) && app.model.panes[p].ended && ev.a == ui.engine.HOST_KEY_ENTER {
         app.command(.ClosePane)
