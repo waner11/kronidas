@@ -182,6 +182,7 @@ Blood is pre-alpha and changes without notice, so `package.blood` pins the exact
 | `src/view.blood` | Drawing |
 | `src/main.blood` | The window, its input, and the loop that feeds the panes |
 | `src/conpty.c` | Choosing between Microsoft's newer console and the one in Windows |
+| `src/console.c` | Printing the version and usage in the Windows console Trama was started from |
 
 ## License
 
