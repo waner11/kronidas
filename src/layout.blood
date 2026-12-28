@@ -242,6 +242,27 @@ pub fn hint_rect(button: Rect, text_w: f32, w: f32) -> Rect {
     Rect { x, y: button.y + button.h + 4.0, w: wide, h: HINT_H }
 }
 
+pub const PICKER_W: f32 = 440.0
+pub const PICKER_Y: f32 = 48.0
+pub const PICKER_HEAD: f32 = 40.0
+pub const PICKER_ROW: f32 = 30.0
+pub const PICKER_MOST: u64 = 10
+
+/// How many of the command palette's rows fit in a window `h` tall.
+pub fn picker_rows(h: f32) -> u64 {
+    // 6 under the rows and 8 between the box and the window's edge.
+    let fit = std.f32.floor((h - PICKER_Y - PICKER_HEAD - 6.0 - 8.0) / PICKER_ROW)
+    std.f32.min(PICKER_MOST.to_f32(), std.f32.max(1.0, fit)).to_u64()
+}
+
+/// Where the command palette goes with `found` actions to list.
+pub fn picker_rect(w: f32, h: f32, found: u64) -> Rect {
+    let wide = std.f32.min(PICKER_W, w - 24.0)
+    // One row stays to say that nothing was found.
+    let rows = std.num.max(1, std.num.min(found, picker_rows(h)))
+    Rect { x: (w - wide) / 2.0, y: PICKER_Y, w: wide, h: PICKER_HEAD + rows.to_f32() * PICKER_ROW + 6.0 }
+}
+
 /// Where a dragged tab would land: in front of a tab, and in which group.
 @derive(Copy, Eq, Show)
 pub struct Drop { pub before: Option<TabId>, pub group: Option<GroupId>, pub mark: Rect }

@@ -1,0 +1,155 @@
+namespace trama
+
+priv fn usual_picker() -> Picker { Picker.new(false, usual_keys(false)) }
+
+priv fn labels(p: Picker) -> str {
+    let out: Vec<str> = []
+    for i in p.found() { out.push(p.items[i].label.clone()) }
+    std.text.join(out, ", ")
+}
+
+priv fn typed(text: str) -> Picker {
+    let p = usual_picker()
+    p.write(text)
+    move p
+}
+
+priv fn shown(p: Picker, name: str) -> str {
+    for i in 0..p.items.len() { if p.items[i].name == name { return p.items[i].keys.clone() } }
+    "no such action"
+}
+
+test "the palette lists every action with the shortcuts in use" {
+    let s = Settings.parse("[keys]\nnew_tab = [\"f3\", \"ctrl+shift+n\"]\nfind = []", false)?
+    let p = Picker.new(false, s.keys)
+    let all = actions(false)
+    assert p.items.len() == all.len()
+    for i in 0..all.len() { assert p.items[i].name == all[i].name && p.items[i].label == all[i].label && p.items[i].command == all[i].command }
+    assert shown(p, "new_tab") == "F3, Ctrl+Shift+N"
+    assert shown(p, "find") == ""
+    assert shown(p, "split_right") == "Ctrl+Shift+D"
+    assert shown(p, "zoom_in") == "Ctrl+=, Ctrl++"
+    assert shown(Picker.new(true, usual_keys(true)), "new_tab") == "Cmd+T"
+}
+
+test "typing keeps the actions that have every word" {
+    assert usual_picker().found().len() == actions(false).len()
+    assert labels(typed("split r")) == "Split right"
+    assert labels(typed("RIGHT split")) == "Split right"
+    assert labels(typed("focus")) == "Go to the pane on the left, Go to the pane on the right, Go to the pane above, Go to the pane below"
+    assert labels(typed("pane zoom")) == ""
+    assert labels(typed("tab_3")) == "Go to tab 3"
+    assert labels(typed("tab 3")) == "Go to tab 3"
+    assert labels(typed("copy")) == "Copy, Copy output"
+    assert typed("  ").found().len() == actions(false).len()
+}
+
+test "the arrows go round the actions that are left and the wheel stops at the ends" {
+    let p = typed("split")
+    p.step(false)
+    assert p.at == 1
+    p.step(true)
+    assert p.at == 0
+    p.roll(false)
+    assert p.at == 0
+    p.roll(true)
+    p.roll(true)
+    assert p.at == 1
+
+    let none = typed("zz")
+    none.step(true)
+    assert none.at == 0
+    none.step(false)
+    assert none.at == 0
+    none.roll(true)
+    assert none.at == 0
+    none.roll(false)
+    assert none.at == 0
+}
+
+test "a key moves, runs or closes the palette" {
+    let p = typed("split")
+    assert p.key(ui.engine.HOST_KEY_ENTER) == .Run(.Split(.Row))
+    assert p.key(ui.engine.HOST_KEY_DOWN) == .Stay
+    assert p.key(ui.engine.HOST_KEY_ENTER) == .Run(.Split(.Column))
+    assert p.key(ui.engine.HOST_KEY_DOWN) == .Stay && p.at == 0
+    assert p.key(ui.engine.HOST_KEY_UP) == .Stay && p.at == 1
+    assert p.key(ui.engine.HOST_KEY_ESCAPE) == .Close
+
+    for other in [ui.engine.HOST_KEY_TAB, ui.engine.HOST_KEY_HOME, ui.engine.HOST_KEY_F1 + 4] {
+        assert p.key(other) == .Stay && p.text == "split" && p.at == 1
+    }
+
+    assert p.key(ui.engine.HOST_KEY_SPACE) == .Stay && p.text == "split " && p.at == 0
+    p.step(true)
+    assert p.key(ui.engine.HOST_KEY_BACKSPACE) == .Stay && p.text == "split" && p.at == 0
+    p.write("ñ")
+    assert p.key(8) == .Stay && p.text == "split"
+
+    let empty = usual_picker()
+    assert empty.key(ui.engine.HOST_KEY_BACKSPACE) == .Stay && empty.text == "" && empty.at == 0
+
+    let none = typed("zz")
+    assert none.key(ui.engine.HOST_KEY_ENTER) == .Stay
+    assert none.key(ui.engine.HOST_KEY_UP) == .Stay && none.key(ui.engine.HOST_KEY_DOWN) == .Stay && none.at == 0
+    assert none.key(ui.engine.HOST_KEY_ESCAPE) == .Close
+}
+
+test "the chosen action stays in view" {
+    let p = usual_picker()
+    let count = p.items.len()
+    for _ in 0..9u64 {
+        p.step(true)
+        p.show_chosen(10)
+    }
+    assert p.at == 9 && p.top == 0
+    p.step(true)
+    p.show_chosen(10)
+    assert p.at == 10 && p.top == 1
+
+    while p.at + 1 < count {
+        p.step(true)
+        p.show_chosen(10)
+    }
+    p.step(true)
+    p.show_chosen(10)
+    assert p.at == 0 && p.top == 0
+
+    p.step(false)
+    p.show_chosen(10)
+    assert p.at == count - 1 && p.top == count - 10
+    for _ in 0..9u64 {
+        p.step(false)
+        p.show_chosen(10)
+    }
+    assert p.top == count - 10
+    p.step(false)
+    p.show_chosen(10)
+    assert p.top == count - 11
+
+    p.step(false)
+    p.step(true)
+    while p.at + 1 < count { p.step(true) }
+    p.show_chosen(6)
+    assert p.top == count - 6
+    p.show_chosen(10)
+    assert p.top == count - 10
+
+    p.write("a")
+    assert p.at == 0 && p.top == 0
+}
+
+test "the palette stays inside the window" {
+    assert picker_rows(740.0) == 10 && picker_rows(300.0) == 6 && picker_rows(50.0) == 1
+    let sizes = [(1180.0f32, 740.0f32), (WINDOW_MIN_W, WINDOW_MIN_H)]
+    for k in 0..2u64 {
+        let (w, h) = sizes[k]
+        for (found, rows) in [(0u64, 1u64), (3, 3), (32, picker_rows(h))] {
+            let r = picker_rect(w, h, found)
+            assert r.x >= 8.0 && r.x + r.w <= w - 8.0 && r.y + r.h <= h - 8.0
+            assert r.x + r.w / 2.0 == w / 2.0 && r.y == PICKER_Y
+            assert r.h == PICKER_HEAD + rows.to_f32() * PICKER_ROW + 6.0
+        }
+    }
+    assert picker_rect(300.0, 740.0, 3).w == 276.0
+}
