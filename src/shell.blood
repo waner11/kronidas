@@ -117,6 +117,27 @@ pub fn hand_input(mut state: ui.terminal.PaneState, input: ui.terminal.PaneInput
     state.term.modes.win32_input = console_keys
 }
 
+/// Hands a pane what its shell printed. A program that is killed cannot take back its request for
+/// the kitty keyboard protocol, and Shift+Enter would then type `;2u` in a shell that reads the
+/// console's own keys. So a new prompt there takes the request back.
+pub fn hand_output(mut state: ui.terminal.PaneState, data: [u8], now: u64, mut actions: Vec<ui.terminal.PaneAction>) {
+    let (main, other) = (newest_prompt(state.term.primary.marks), newest_prompt(state.term.alt.marks))
+    state.feed_deferred(data, now, mut actions)
+    if state.term.modes.win32_input && (newest_prompt(state.term.primary.marks) > main || newest_prompt(state.term.alt.marks) > other) {
+        state.term.primary.kitty.reset()
+        state.term.alt.kitty.reset()
+    }
+}
+
+/// When the last prompt was marked, counted in marks. Zero without one.
+fn newest_prompt(marks: vt.PromptMarks) -> u64 {
+    let newest: u64 = 0
+    for i in 0..marks.len() {
+        if marks.get(i) is .Some(m) && m.phase is .Prompt { newest = std.num.max(newest, marks.sequence_at(i) ?? 0) }
+    }
+    newest
+}
+
 /// Command Prompt has no hooks, so its prompt carries the marks and the folder.
 pub fn marked_prompt(own: str) -> str {
     if own.contains("]133;") { return own.clone() }

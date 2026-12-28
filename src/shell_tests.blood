@@ -33,11 +33,11 @@ test "Command Prompt keeps its own prompt between the marks" {
     assert marked_prompt("hi$$G").contains("133;A$$E\\hi$$G$$E]133;B") && marked_prompt(once) == once
 }
 
-/// What a program gets for a key, after it and the console asked for `asked`.
+/// What a program gets for a key, after the pane read `asked`. A `|` parts what comes at different times.
 fn sent(asked: str, key: vt.Key, mods: vt.KeyMods, action: vt.KeyAction) -> str {
     let state = ui.terminal.PaneState.new(24, 80, .Dark)
     let actions: Vec<ui.terminal.PaneAction> = []
-    state.feed(std.bytes.of_str(asked), 0, mut actions)
+    for part in asked.split("|") { hand_output(mut state, std.bytes.of_str(part), 0, mut actions) }
     actions = []
     let before = state.term.modes().win32_input
     hand_input(mut state, .Key(vt.KeyEvent { key, mods, action }), 1, mut actions)
@@ -56,6 +56,12 @@ test "Shift+Enter reaches a program that asked for the kitty keyboard protocol" 
     assert sent(both, .Tab, shift, .Press) == "\x1b[9;15;9;1;16;1_"
     assert sent(console, .Enter, shift, .Press) == "\x1b[13;28;13;1;16;1_"
     assert sent("$both\x1b[<u", .Enter, shift, .Press) == "\x1b[13;28;13;1;16;1_"
+    // Killed programs do not say when they are done, but the shell's next prompt does. The marks
+    // around the output are no prompt.
+    let (prompt, ran) = ("\x1b]133;A\x07$$ \x1b]133;B\x07", "\x1b]133;C\x07")
+    assert sent("$prompt$ran$both\r\n$prompt", .Enter, shift, .Press) == "\x1b[13;28;13;1;16;1_"
+    assert sent("$prompt$ran$both\x1b[?1049h\x1b[>5u$prompt", .Enter, shift, .Press) == "\x1b[13;28;13;1;16;1_"
+    assert sent("$prompt$ran|$both$ran|text", .Enter, shift, .Press) == "\x1b[13;2u"
     // Without that console, as on Linux, nothing changes.
     assert sent("", .Enter, shift, .Press) == "\r" && sent("\x1b[>5u", .Enter, shift, .Press) == "\x1b[13;2u"
 }

@@ -186,7 +186,7 @@ Blood is pre-alpha and changes without notice, so `package.blood` pins the exact
 | `src/command.blood` | What a person can ask for |
 | `src/keys.blood` | The shortcut of each action, and reading and matching them |
 | `src/settings.blood` | Reading the settings, and the file made for a new person |
-| `src/shell.blood` | Finding and starting shells, having them mark their commands, and handing them input |
+| `src/shell.blood` | Finding and starting shells, having them mark their commands, and what passes between them and a pane |
 | `src/blocks.blood` | Grouping each command with its output, and reading their text |
 | `src/session.blood` | What is remembered, and checking it when it is read back |
 | `src/store.blood` | The session and settings files, and which window may write the session |
