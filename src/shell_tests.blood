@@ -49,6 +49,18 @@ fn sent(asked: str, key: vt.Key, mods: vt.KeyMods, action: vt.KeyAction) -> str 
     out
 }
 
+/// What a program gets for a paste, after the pane read `asked`. A `?` follows when the pane asks first.
+fn pasted(asked: str, shell: ShellKind, text: str) -> str {
+    let state = ui.terminal.PaneState.new(24, 80, .Dark)
+    let actions: Vec<ui.terminal.PaneAction> = []
+    hand_output(mut state, std.bytes.of_str(asked), 0, mut actions)
+    actions = []
+    hand_paste(mut state, text, shell, 1, mut actions)
+    let out = ""
+    for a in actions { if a is .SendBytes(b) { out = "$out${std.text.from_utf8_lossy(b.view_of())}" } }
+    if state.overlay is .SafePaste(_) { "$out?" } else { out }
+}
+
 test "Shift+Enter reaches a program that asked for the kitty keyboard protocol" {
     let (shift, none) = (vt.KeyMods { shift: true }, vt.KeyMods {})
     let (console, both) = ("\x1b[?9001h", "\x1b[?9001h\x1b[>5u")
@@ -66,4 +78,65 @@ test "Shift+Enter reaches a program that asked for the kitty keyboard protocol" 
     assert sent("$prompt$ran|$both$ran|text", .Enter, shift, .Press) == "\x1b[13;2u"
     // Without that console, as on Linux, nothing changes.
     assert sent("", .Enter, shift, .Press) == "\r" && sent("\x1b[>5u", .Enter, shift, .Press) == "\x1b[13;2u"
+}
+
+test "a paste goes in marked where the program asked for it" {
+    let on = "\x1b[?2004h"
+    assert pasted(on, .Bash, "one") == "\x1b[200~one\x1b[201~"
+    assert pasted(on, .Bash, "a\r\nb\nc\rd") == "\x1b[200~a\rb\rc\rd\x1b[201~"
+    assert pasted(on, .Bash, "one\n") == "\x1b[200~one\r\x1b[201~"
+}
+
+test "line breaks still raise a question where they would run" {
+    assert pasted("", .Bash, "one") == "one" && pasted("", .Bash, "one\r\n") == "one"
+    assert pasted("", .Bash, "a\nb") == "?"
+}
+
+test "control characters raise a question everywhere" {
+    let on = "\x1b[?2004h"
+    assert pasted(on, .Bash, "a\nb\x1b[201~") == "?"
+    assert pasted(on, .Bash, "a\x03") == "?" && pasted(on, .Bash, "a\nb\x03") == "?"
+}
+
+test "a request left by a killed program does not let lines run in PowerShell" {
+    let (on, console) = ("\x1b[?2004h", "\x1b[?9001h")
+    let (prompt, ran) = ("\x1b]133;A\x07$$ \x1b]133;B\x07", "\x1b]133;C\x07")
+    let claude = "$console$on\x1b]0;✳ Claude Code\x07"
+    assert pasted("$on$prompt", .PowerShell, "a\nb") == "?"
+    assert pasted("$on$prompt", .Bash, "a\nb") == "\x1b[200~a\rb\x1b[201~"
+    assert pasted("$prompt$ran$on", .PowerShell, "a\nb") == "\x1b[200~a\rb\x1b[201~"
+    assert pasted(prompt, .PowerShell, "one\r\n") == "one" && pasted(prompt, .PowerShell, "a\nb") == "?"
+    assert pasted("$on$prompt", .PowerShell, "one\r\n") == "?"
+    assert pasted("$claude$prompt", .PowerShell, "") == ""
+}
+
+test "a picture is Alt+V in Claude Code on Windows and nothing elsewhere" {
+    let (on, console) = ("\x1b[?2004h", "\x1b[?9001h")
+    let claude = "$console$on\x1b]0;✳ Claude Code\x07"
+    let alt_v = "\x1b[86;47;118;1;2;1_"
+    assert pasted(claude, .PowerShell, "") == alt_v
+    for title in ["◐ Fix the tests", "◑ Fix the tests"] { assert pasted("$console$on\x1b]0;$title\x07", .PowerShell, "") == alt_v }
+    assert pasted("$console\x1b]0;✳ Claude Code\x07", .PowerShell, "") == ""
+    assert pasted("$on\x1b]0;✳ Claude Code\x07", .PowerShell, "") == ""
+    for title in ["Claude Code", "vim"] { assert pasted("$console$on\x1b]0;$title\x07", .PowerShell, "") == "" }
+    assert pasted("$claude\x1b]0;\x07", .PowerShell, "") == ""
+}
+
+test "with the find box open a paste goes to the box" {
+    let claude = "\x1b[?9001h\x1b[?2004h\x1b]0;✳ Claude Code\x07"
+    let state = ui.terminal.PaneState.new(24, 80, .Dark)
+    let actions: Vec<ui.terminal.PaneAction> = []
+    hand_output(mut state, std.bytes.of_str(claude), 0, mut actions)
+    state.handle_input(.OpenFind, 1, mut actions)
+    actions = []
+    hand_paste(mut state, "a\nb", .PowerShell, 2, mut actions)
+    assert actions.is_empty() && state.overlay is .Find(_)
+    hand_paste(mut state, "", .PowerShell, 3, mut actions)
+    assert actions.is_empty() && state.overlay is .Find(_)
+}
+
+test "Ctrl+V reaches a program as it is" {
+    let ctrl = vt.KeyMods { ctrl: true }
+    assert sent("", .Char(118), ctrl, .Press) == "\x16"
+    assert sent("\x1b[?9001h", .Char(118), ctrl, .Press) == "\x1b[86;47;22;1;8;1_"
 }

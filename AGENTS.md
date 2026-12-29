@@ -24,6 +24,9 @@ does.
   asks, and never run what a block holds. Marks from a cleared screen stay behind; `blocks` skips them.
 - Shell hooks must run after the user's own start-up files and never edit those. Try each shell in the
   window after touching them: PowerShell 7, Windows PowerShell, cmd, Git Bash, bash, zsh and fish.
+- Claude Code on Windows takes pictures with Alt+V and does nothing with Ctrl+V. `hand_paste` in
+  `shell.blood` knows it by the mark at the start of its title. Try a picture in it after touching
+  that, or when its marks change.
 - Output from a program must never read the clipboard, open a link or run a command. Only a key or
   a click may.
 - `session.json` is not trusted: `session.blood` checks every number and index, and shells are matched

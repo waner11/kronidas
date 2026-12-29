@@ -581,10 +581,12 @@ fn App.perform(mut app: App, id: PaneId, move actions: Vec<ui.terminal.PaneActio
             }
             .CopyText(text) => { let _ = app.sh.clipboard_write(text) }
             .RequestPaste => {
-                if by_user && app.sh.clipboard_read() is .Some(text) && !text.is_empty() {
-                    app.call_off(id)
+                if by_user {
+                    let text = app.sh.clipboard_read() ?? ""
+                    let kind = app.model.panes[p].kind
                     let more: Vec<ui.terminal.PaneAction> = []
-                    app.model.panes[p].state.handle_input(.Paste(text), std.sys.Clock.now(), mut more)
+                    hand_paste(mut app.model.panes[p].state, text, kind, std.sys.Clock.now(), mut more)
+                    if !text.is_empty() || !more.is_empty() { app.call_off(id) }
                     app.perform(id, move more, false)
                 }
             }
@@ -1222,6 +1224,7 @@ fn App.take_shortcut(mut app: App, key: i32, bits: u32) -> bool needs { std.sys.
     if c is .Focus(_) && app.model.layout().panes.len() < 2 { return false }
     // Someone who copies with Ctrl+C still needs it to stop a program.
     if c is .Copy && mods.ctrl && !mods.shift && !app.has_selection() { return false }
+    if c is .Paste && is_left_to_program(key, mods, app.can_paste()) { return false }
     let held = (bits & ui.engine.MOD_REPEAT) != 0
     if !held || c is (.CycleTab(_) | .Focus(_) | .Zoom(_) | .StepBlock(_)) { app.command(c) }
     true
@@ -1230,6 +1233,13 @@ fn App.take_shortcut(mut app: App, key: i32, bits: u32) -> bool needs { std.sys.
 fn App.has_selection(app: App) -> bool {
     let .Some(id) = app.model.ws.focused_pane() else { return false }
     app.model.pane(id) is .Some(p) && (app.model.panes[p].selected is .Some || app.model.panes[p].state.selection is .Some)
+}
+
+/// The pane is asked first, so the clipboard is not read when that is enough.
+fn App.can_paste(app: App) -> bool needs { ui.WindowHost } {
+    let .Some(id) = app.model.ws.focused_pane() else { return false }
+    if app.model.pane(id) is .Some(p) && takes_alt_v(app.model.panes[p].state, app.model.panes[p].kind) { return true }
+    app.sh.clipboard_read() is .Some(text) && !text.is_empty()
 }
 
 /// Drops the last character, however many bytes it takes.

@@ -21,12 +21,17 @@ pub struct Action {
     pub label: str
     pub command: Command
     /// The usual shortcuts, separated by spaces. Outside macOS the shell owns Ctrl+letter, so
-    /// Trama takes Ctrl+Shift+letter; on macOS it takes Cmd.
+    /// Trama takes Ctrl+Shift+letter (and Ctrl+V to paste on Windows); on macOS it takes Cmd.
     pub keys: str
 }
 
 fn action(name: str, label: str, command: Command, keys: str, mac_keys: str, mac: bool) -> Action {
     Action { name: name.clone(), label: label.clone(), command, keys: if mac { mac_keys.clone() } else { keys.clone() } }
+}
+
+/// People expect Ctrl+V to paste on Windows; elsewhere the programs use it.
+pub fn paste_keys(windows: bool) -> str {
+    if windows { "ctrl+v ctrl+shift+v" } else { "ctrl+shift+v" }
 }
 
 pub fn actions(mac: bool) -> Vec<Action> {
@@ -48,7 +53,7 @@ pub fn actions(mac: bool) -> Vec<Action> {
         action("next_command", "Next command", .StepBlock(false), "ctrl+shift+down", "cmd+down", mac)
         action("copy", "Copy", .Copy, "ctrl+shift+c", "cmd+c", mac)
         action("copy_output", "Copy output", .CopyBlock(.Output), "ctrl+shift+o", "cmd+o", mac)
-        action("paste", "Paste", .Paste, "ctrl+shift+v", "cmd+v", mac)
+        action("paste", "Paste", .Paste, paste_keys(std.os.target() is .Windows), "cmd+v", mac)
         action("find", "Find", .Find, "ctrl+shift+f", "cmd+f", mac)
         action("search", "Search tabs, groups and files", .OpenSearch, "ctrl+shift+s", "cmd+s", mac)
         action("zoom_in", "Larger text", .Zoom(1), "ctrl+= ctrl++", "cmd+= cmd++", mac)
@@ -148,6 +153,12 @@ pub fn shortcut(key: i32, mods: vt.KeyMods, keys: Vec<Binding>) -> Option<Comman
     let code = plain_code(key, mods.ctrl)
     for b in keys { if b.chord.is_pressed(code, mods) { return .Some(b.command) } }
     .None
+}
+
+/// With no text to paste, Ctrl+V goes on to the program, which may take a picture with it.
+pub fn is_left_to_program(key: i32, mods: vt.KeyMods, can_paste: bool) -> bool {
+    let only_ctrl = mods.ctrl && !mods.shift && !mods.alt && !mods.super_key
+    !can_paste && only_ctrl && plain_code(key, mods.ctrl) == key_of('v')
 }
 
 fn Chord.is_pressed(c: Chord, code: i32, mods: vt.KeyMods) -> bool {
