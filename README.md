@@ -95,8 +95,9 @@ beside them in the top bar, where a narrow window leaves only its icon.
 Once you type, it also lists files under the folder of the pane you are in, after the tabs and
 groups. Choosing one writes its path where you are typing, with the quotes needed by the shell the
 pane was opened with, and does not press Enter, which is handy for giving a file to an AI agent. What
-`.gitignore` leaves out does not show. It stops at 200 files; type more to narrow it. In WSL, and in a
-shell Trama does not know, it finds no files.
+`.gitignore` leaves out does not show, unless the pane is in a folder that is itself left out. It stops
+at 200 files; type more to narrow it. It finds no files in WSL, in a shell Trama does not know, or in a
+network folder without a drive letter, such as `\\server\share`.
 
 The button beside **+** makes a new group with a new tab in it; type its name and press Enter. Rest
 the pointer on a button to see what it does. The gear beside the buttons at the top opens the

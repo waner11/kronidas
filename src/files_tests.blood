@@ -150,6 +150,44 @@ test "a search does not follow links" {
     }
 }
 
+test "a .gitignore that is a link is not read" {
+    provide { std.sys.MemFs } {
+        put_text("/outside/rules", "a.txt\n")?
+        put(["/w/a.txt", "/w/sub/a.txt"])?
+        std.sys.Fs.symlink("/outside/rules", "/w/.gitignore")?
+        assert listed("/w", "") == ["a.txt", "sub/a.txt"]
+        put(["/w/.git/config"])?
+        assert listed("/w/sub", "") == ["a.txt"]
+        put_text("/w/sub/.gitignore", "a.txt\n")?
+        assert listed("/w", "") == ["a.txt", "sub/.gitignore"]
+    }
+}
+
+test "a .gitignore that is a link is not read from a real disk" {
+    // Windows lets only some people make links.
+    if std.os.target() is .Windows { return }
+    provide { std.sys.Host } {
+        let dir = std.r#test.TempDir.new()?
+        defer dir.close_quiet()
+        let folder = dir.path()
+        put_text("$folder/rules", "a.txt\n")?
+        put(["$folder/w/.git/config", "$folder/w/a.txt", "$folder/w/sub/a.txt"])?
+        std.sys.Fs.symlink("$folder/rules", "$folder/w/.gitignore")?
+        assert listed("$folder/w", "") == ["a.txt", "sub/a.txt"]
+        assert listed("$folder/w/sub", "") == ["a.txt"]
+    }
+}
+
+test "the files of a folder that .gitignore leaves out are found from inside it" {
+    provide { std.sys.MemFs } {
+        put_text("/w/.gitignore", "out/\n*.log\n")?
+        put(["/w/.git/config", "/w/out/a.txt", "/w/out/a.log", "/w/out/sub/b.txt"])?
+        assert listed("/w", "") == [".gitignore"]
+        assert listed("/w/out", "") == ["a.txt", "sub/b.txt"]
+        assert listed("/w/out/sub", "") == ["b.txt"]
+    }
+}
+
 test "a search leaves out names it cannot write" {
     provide { std.sys.MemFs } {
         put(["/w/100%.txt"])?

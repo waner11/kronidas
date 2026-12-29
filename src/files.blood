@@ -70,8 +70,9 @@ priv fn is_plain(text: str, kind: ShellKind) -> bool {
     true
 }
 
-/// Whether files may be listed under `folder`. A program can report any folder, and reading one on
-/// the network would sign in there.
+/// Whether files may be listed under `folder`. A program can report any folder, and reading
+/// `\\server\share` would sign in to a computer of its choice. A drive letter only leads where this
+/// person connected it.
 pub fn can_look_in(folder: str, windows: bool) -> bool {
     if !windows { return folder.starts_with("/") }
     on_drive(folder) && folder.len() > 2 && (folder.byte(2) == '/' || folder.byte(2) == '\\')
@@ -144,10 +145,20 @@ pub fn FileSearch.new(ask: FileAsk) -> FileSearch {
     FileSearch { walker: walk.Walk.new(options), ask: ask.clone(), given: 0, full: false }
 }
 
+/// The disk without the ignore files that are links, which git does not read either: they can lead
+/// out of the folder. `walk` opens ignore files, and nothing else, with `ReadNonBlock`.
+priv layer LinkedRulesUnread: std.sys.Fs needs { std.sys.Fs } {
+    fn open(path: str, how: std.sys.OpenHow) -> std.os.Fd fails { std.sys.IoError } {
+        if how is .ReadNonBlock && std.sys.Fs.stat(path)?.kind is .Symlink { fail std.sys.io(.NotFound, path) }
+        std.sys.Fs.open(path, how)?
+    }
+    ..
+}
+
 /// Looks at one entry more.
 pub fn FileSearch.next(mut s: FileSearch) -> FileStep needs { std.sys.Fs } {
     if s.full { return .Limit }
-    let entry = s.walker.next()
+    let entry = provide { LinkedRulesUnread } { s.walker.next() }
     // Folders that cannot be read are passed over, and their list would grow without end.
     s.walker.errors.clear()
     let .Some(found) = entry else { return .End }
