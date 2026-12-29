@@ -115,7 +115,7 @@ priv fn codex_session_in(id: std.Uuid, text: [u8], name: str, windows: bool) -> 
         title = plain_title(person_message(text[from..end]))
     }
     if title.is_empty() { title = NO_TITLE }
-    .Some(AgentSession { agent: .Codex, id, title: move title, folder: move folder })
+    .Some(AgentSession { agent: .Codex, id, title: move title, folder: move folder, path: "" })
 }
 
 /// The folder in the first line of a session that a person started.
@@ -144,7 +144,7 @@ priv const REQUEST_MARK: str = "## My request for Codex:"
 priv fn person_message(line: [u8]) -> str {
     if !holds_word(line, "user_message") && !holds_word(line, "UserMessage") { return "" }
     if !(text_field(line, "type") is .Some(kind) && kind == "event_msg") { return "" }
-    let found: Option<str> = try { event_text(line)? } catch { std.json.Bad { .. } => .None }
+    let found: Option<str> = try { event_text(line, BY_PERSON)? } catch { std.json.Bad { .. } => .None }
     let message = found ?? ""
     // A person can quote the mark. What Codex adds starts with a heading and has the mark on a line of its own.
     if !message.starts_with("#") { return typed_command(message) }
@@ -167,18 +167,40 @@ priv fn in_tag(text: str, tag: str) -> str {
     rest[0..to].clone()
 }
 
-/// The text of either form that a message of the person has.
-priv fn event_text(line: [u8]) -> Option<str> fails { std.json.Bad } {
+/// The names in the two forms a message has: an event of type `event`, or an item of type `item` with
+/// parts of type `part`. `between` goes between the texts of the parts.
+priv struct MessageForm { event: str, item: str, part: str, between: str }
+
+priv const BY_PERSON: MessageForm = MessageForm { event: "user_message", item: "UserMessage", part: "text", between: " " }
+
+/// Codex writes the type of its own parts with a capital.
+priv const BY_CODEX: MessageForm = MessageForm { event: "agent_message", item: "AgentMessage", part: "Text", between: "\n" }
+
+/// The text of a message in either form.
+priv fn event_text(line: [u8], form: MessageForm) -> Option<str> fails { std.json.Bad } {
     let .Some(payload) = std.json.Cursor.new(line).opt_field("payload")? else { return .None }
     let kind = payload.opt_str("type")? ?? ""
-    if kind == "user_message" { return payload.opt_str("message")? }
+    if kind == form.event { return payload.opt_str("message")? }
     if kind != "item_completed" { return .None }
     let .Some(item) = payload.opt_field("item")? else { return .None }
-    if (item.opt_str("type")? ?? "") != "UserMessage" { return .None }
+    if (item.opt_str("type")? ?? "") != form.item { return .None }
     let .Some(content) = item.opt_field("content")? else { return .None }
     let texts: Vec<str> = []
     while content.next_elem()? is .Some(part) {
-        if (part.opt_str("type")? ?? "") == "text" { texts.push(part.opt_str("text")? ?? "") }
+        if (part.opt_str("type")? ?? "") == form.part { texts.push(part.opt_str("text")? ?? "") }
     }
-    .Some(std.text.join(texts, " "))
+    .Some(std.text.join(texts, form.between))
+}
+
+/// What the person or Codex wrote, if `line` is a message of theirs.
+priv fn codex_message(line: [u8]) -> str {
+    let by_agent = holds_word(line, "agent_message") || holds_word(line, "AgentMessage")
+    if !by_agent && !holds_word(line, "user_message") && !holds_word(line, "UserMessage") { return "" }
+    // A field can be read from a line whose end is missing.
+    let _ = std.json.Cursor.new(line).raw() catch { std.json.Bad { .. } => { return "" } }
+    let asked = person_message(line)
+    if !asked.is_empty() { return if is_from_program(asked) { "" } else { asked } }
+    if !by_agent || !(text_field(line, "type") is .Some(kind) && kind == "event_msg") { return "" }
+    let answer: Option<str> = try { event_text(line, BY_CODEX)? } catch { std.json.Bad { .. } => .None }
+    answer ?? ""
 }

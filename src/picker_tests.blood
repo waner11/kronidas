@@ -662,13 +662,13 @@ test "a row gives the text to write" {
 priv fn add_sessions(mut p: Picker, m: Model, list: Vec<(u64, str, str)>) fails { std.Malformed } {
     for i in 0..list.len() {
         let (n, title, folder) = list[i]
-        p.add_session(AgentSession { agent: .Claude, id: made_uuid(n)?, title: title.clone(), folder: folder.clone() }, "/home/ana")
+        p.add_session(AgentSession { agent: .Claude, id: made_uuid(n)?, title: title.clone(), folder: folder.clone(), path: "" }, "/home/ana")
     }
     p.refresh(m, "/home/ana")
 }
 
 priv fn add_codex_session(mut p: Picker, m: Model, n: u64, title: str, folder: str) fails { std.Malformed } {
-    p.add_session(AgentSession { agent: .Codex, id: made_uuid(n)?, title: title.clone(), folder: folder.clone() }, "/home/ana")
+    p.add_session(AgentSession { agent: .Codex, id: made_uuid(n)?, title: title.clone(), folder: folder.clone(), path: "" }, "/home/ana")
     p.refresh(m, "/home/ana")
 }
 

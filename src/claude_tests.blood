@@ -186,3 +186,65 @@ test "broken lines and files are passed over" {
         assert search.next() is .End
     }
 }
+
+/// A line with a message. `marks` are other fields, each with a comma after it. Lines of the agent have
+/// the message before the type.
+priv fn claude_line(kind: str, message: str, marks: str) -> str {
+    if kind == "assistant" { return "{\"parentUuid\":null,$marks\"message\":$message,\"type\":\"$kind\",\"cwd\":\"/w\"}" }
+    "{\"parentUuid\":null,$marks\"type\":\"$kind\",\"message\":$message,\"cwd\":\"/w\"}"
+}
+
+/// A message with this content, in JSON.
+priv fn with_content(role: str, content: str) -> str { "{\"role\":\"$role\",\"model\":\"m\",\"content\":$content}" }
+
+test "what the person and Claude Code wrote counts and nothing else" {
+    let hello = with_content("user", r#""hello""#)
+    let (one, two) = (r#"{"type":"text","text":"one"}"#, r#"{"type":"text","text":"two"}"#)
+    let image = r#"{"type":"image","source":{"type":"base64","data":"image"}}"#
+    let result = r#"{"tool_use_id":"t","type":"tool_result","content":[{"type":"text","text":"result"}]}"#
+    let thinking = r#"{"type":"thinking","thinking":"thought"}"#
+    let tool = r#"{"type":"tool_use","id":"t","name":"Bash","input":{"text":"input"}}"#
+    let command = r#""<command-message>review-pr</command-message>\n<command-name>/review-pr</command-name>\n<command-args>44</command-args>""#
+    let answer = with_content("assistant", "[$one]")
+    for (line, text) in [
+        (claude_line("user", hello, ""), "hello"),
+        (claude_line("user", with_content("user", "[$one,$image,$result,$two]"), ""), "one\ntwo"),
+        (claude_line("user", with_content("user", "[$result]"), ""), ""),
+        (claude_line("user", hello, r#""isMeta":true,"#), ""),
+        (claude_line("user", hello, r#""isCompactSummary":true,"#), ""),
+        (claude_line("user", hello, r#""isSidechain":true,"#), ""),
+        (claude_line("user", hello, r#""isMeta":false,"isCompactSummary":false,"isSidechain":false,"#), "hello"),
+        (claude_line("user", with_content("user", r#"[{"type":"text","text":"<ide_opened_file>a.txt</ide_opened_file>"},{"type":"text","text":"one"}]"#), ""), "one"),
+        (claude_line("user", with_content("user", command), ""), "/review-pr 44"),
+        (claude_line("user", with_content("user", "[{\"type\":\"text\",\"text\":$command}]"), ""), "/review-pr 44"),
+        (claude_line("assistant", with_content("assistant", "[$thinking,$one,$tool,$two]"), ""), "one\ntwo"),
+        (claude_line("assistant", with_content("assistant", "[$thinking,$tool]"), ""), ""),
+        // Only the person's place is used by programs.
+        (claude_line("assistant", with_content("assistant", r#"[{"type":"text","text":"<ide_ is a tag"}]"#), ""), "<ide_ is a tag"),
+        (claude_line("assistant", answer.replace(r#""model":"m""#, r#""model":"<synthetic>""#), ""), ""),
+        (claude_line("assistant", answer, r#""isSidechain":true,"#), ""),
+        (claude_line("assistant", answer, r#""isSidechain":false,"#), "one"),
+        (claude_line("user", r#""hello""#, ""), ""),
+        (claude_line("user", "null", ""), ""),
+        (claude_line("user", "[$hello]", ""), ""),
+        (claude_line("assistant", r#""hello""#, ""), ""),
+        (r#"{"type":"user"}"#, ""),
+        (r#"{"type":"user","message":{"role":"user"}}"#, ""),
+        (r#"{"type":"user","message":{"role":"user","content":7}}"#, ""),
+        (r#"{"type":"user","message":{"role":"user","content":"hello"},"cwd":"/w""#, ""),
+        (r#"{"type":"user","message":{"role":"user","content":"hel"#, ""),
+        (r#"no JSON "user""#, ""),
+        ("", ""),
+        (claude_line("attachment", hello, ""), ""),
+        (claude_line("system", hello, ""), ""),
+        (r#"{"type":"ai-title","aiTitle":"hello","message":{"type":"user","role":"user","content":"hello"}}"#, ""),
+        (r#"{"message":{"type":"user","role":"user","content":"hello"}}"#, ""),
+    ] { assert claude_message(std.bytes.of_str(line)) == text }
+
+    for start in ["<task-notification>", "<system-reminder>", "<local-command-stdout>", "<bash-stdout>", "<bash-stderr>", "<ide_selection>", "[Request interrupted by user for tool use]"] {
+        assert claude_message(std.bytes.of_str(claude_line("user", with_content("user", "\"$start done\""), ""))) == ""
+        assert claude_message(std.bytes.of_str(claude_line("user", with_content("user", "\"see $start\""), ""))) == "see $start"
+        let parts = "[{\"type\":\"text\",\"text\":\"$start done\"},$two]"
+        assert claude_message(std.bytes.of_str(claude_line("user", with_content("user", parts), ""))) == "two"
+    }
+}

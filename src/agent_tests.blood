@@ -127,6 +127,28 @@ test "a search lists the sessions of both agents, the newest first" {
     }
 }
 
+test "a search says which file each session is in" {
+    provide { std.sys.MemFs } {
+        put_at("/c/projects/w/${made_id(1)}.jsonl", "$IN_W\n$TITLE_MADE\n", 3)?
+        put_packed("${rollout("/x", "2026/12/20", 2)}.zst", codex_talk("packed"), 2)?
+        put_at(rollout("/x", "2026/12/20", 3), codex_talk("plain"), 1)?
+        let search = AgentSearch.new("/c", "/x", false)
+        let paths: Vec<str> = []
+        loop {
+            match search.next() {
+                .Session(session) => paths.push(session.path.clone()),
+                .Passed => {}
+                .End => break
+            }
+        }
+        assert paths == [
+            "/c/projects/w/0b9c1f52-7a3e-4d18-9c60-5f2e8a1b7d31.jsonl",
+            "/x/sessions/2026/12/20/rollout-2026-12-20T19-59-28-0b9c1f52-7a3e-4d18-9c60-5f2e8a1b7d32.jsonl.zst",
+            "/x/sessions/2026/12/20/rollout-2026-12-20T19-59-28-0b9c1f52-7a3e-4d18-9c60-5f2e8a1b7d33.jsonl",
+        ]
+    }
+}
+
 test "a conversation with several files is read from the one Codex would resume" {
     let day = "/x/sessions/2026/12/20"
     // The times of the two files say nothing, as after they are copied.
