@@ -173,6 +173,17 @@ fn pane_of(id: PaneId, said: str) -> Pane {
 
 fn told(said: str) -> Option<Status> { pane_of(PaneId { raw: 1 }, said).reports.shown() }
 
+/// The state after `said`, and how many replies and other actions it left to do.
+fn given(said: str) -> (Option<Status>, u64, u64) {
+    let state = ui.terminal.PaneState.new(24, 80, .Dark)
+    let reports = Reports.new()
+    let actions: Vec<ui.terminal.PaneAction> = []
+    hand_output(mut state, mut reports, std.bytes.of_str(said), 0, mut actions)
+    let replies: u64 = 0
+    for i in 0..actions.len() { if actions[i] is .SendBytes(_) { replies += 1 } }
+    (reports.shown(), replies, actions.len() - replies)
+}
+
 fn report(fields: str) -> str { "\x1b]7501;$fields\x1b\\" }
 
 priv const NEW_PROMPT: str = "\x1b]133;A\x07"
@@ -198,6 +209,8 @@ test "a program that dies while working leaves nothing at the next prompt" {
         assert told("$said$NEW_PROMPT") is .None && told("$said|$NEW_PROMPT") is .None
         assert told("$NEW_PROMPT$said$NEW_PROMPT") is .None && told("$NEW_PROMPT|$said|$NEW_PROMPT") is .None
         assert told("$said$NEW_PROMPT${std.text.repeat("a\r\n", 12_000)}") is .None
+        // The other screen has marks of its own.
+        assert told("\x1b[?1049h$said$NEW_PROMPT") is .None && told("\x1b[?1049h$said|$NEW_PROMPT") is .None
         // The next escape ends a report that was left without its end.
         let open = "\x1b]7501;$fields"
         assert told("$open$NEW_PROMPT") is .None && told("$open|$NEW_PROMPT") is .None
@@ -217,6 +230,10 @@ test "what comes after the prompt stays" {
     assert told("$NEW_PROMPT$working") == .Some(.Working) && told("$NEW_PROMPT|$working") == .Some(.Working)
     assert told("\x1b]133;|A\x07$working") == .Some(.Working) && told("\x1b]133;A|\x07$working") == .Some(.Working)
     assert told("$working$NEW_PROMPT${report("state=blocked")}") == .Some(.Waiting(.Unsaid))
+    // One prompt counts once, however much comes after it.
+    let many = std.text.repeat("\x1b[m", 1_000)
+    assert told("$NEW_PROMPT$working$many") == .Some(.Working)
+    assert told("\x1b[?1049h$NEW_PROMPT$working$many") == .Some(.Working)
     // Once seen, a failure goes only if a prompt came after it.
     let failed = report("state=error")
     let (before, after) = (pane_of(PaneId { raw: 1 }, "$failed$NEW_PROMPT"), pane_of(PaneId { raw: 1 }, "$NEW_PROMPT$failed"))
@@ -235,6 +252,7 @@ test "a full reset takes the reports away" {
         assert told("$said$reset$working") == .Some(.Working) && told("$said|$reset$working") == .Some(.Working)
     }
     assert told("$reset$working") == .Some(.Working) && told("$reset|$working") == .Some(.Working)
+    assert told("$reset$working$reset") is .None
     // The marks are counted from the start again after a reset.
     assert told("$NEW_PROMPT$reset$working$NEW_PROMPT") is .None
     assert told("$NEW_PROMPT$reset${report("state=done")}$NEW_PROMPT") == .Some(.Done)
@@ -248,4 +266,16 @@ test "the last of a flood of reports counts" {
     let noisy = round.replace("\x1b]7501", "\x1b]0;hi\x07\x07\x1b]7501")
     assert told("${std.text.repeat(noisy, 200)}$last") == .Some(.Done)
     assert told("${std.text.repeat(report("state=working"), 20_000)}$NEW_PROMPT") is .None
+    // What a flood leaves to do has a limit, and the state at its end still counts.
+    let (working, done) = (report("state=working"), report("state=done"))
+    for ask in ["\x1b[c", "\x1b]7501;?\x07"] {
+        let asked = std.text.repeat(ask, 20_000)
+        assert given("$working$asked$done") == (.Some(.Done), 256, 0)
+        assert given("$asked$NEW_PROMPT$asked") == (.None, 256, 0)
+    }
+    let bells = std.text.repeat("\x07", 20_000)
+    assert given("$working$bells$done") == (.Some(.Done), 0, 768)
+    assert given("$working${std.text.repeat("\x1b]0;hi\x07", 20_000)}$done") == (.Some(.Done), 0, 768)
+    // Bells do not crowd out a reply.
+    assert given("$working$bells${report("?")}") == (.Some(.Working), 1, 768)
 }

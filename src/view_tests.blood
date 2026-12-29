@@ -119,10 +119,10 @@ test "each state has a shape and a color of its own" {
     assert bars.len() == 2
     assert bars[0].rect == Rect { x: 1.0, y: 0.0, w: 3.0, h: 10.0 } && bars[0].radius == 1.0 && !bars[0].ring
     assert bars[1].rect == Rect { x: 6.0, y: 0.0, w: 3.0, h: 10.0 } && bars[1].radius == 1.0 && !bars[1].ring
-    let cross = mark_bits(.Failed)
-    assert cross.len() == 2
-    assert cross[0].rect == Rect { x: 3.5, y: 0.0, w: 3.0, h: 6.0 } && cross[0].radius == 1.0 && !cross[0].ring
-    assert cross[1].rect == Rect { x: 3.5, y: 7.0, w: 3.0, h: 3.0 } && cross[1].radius == 1.5 && !cross[1].ring
+    let bang = mark_bits(.Failed)
+    assert bang.len() == 2
+    assert bang[0].rect == Rect { x: 3.5, y: 0.0, w: 3.0, h: 6.0 } && bang[0].radius == 1.0 && !bang[0].ring
+    assert bang[1].rect == Rect { x: 3.5, y: 7.0, w: 3.0, h: 3.0 } && bang[1].radius == 1.5 && !bang[1].ring
     for need in [Need.Permission, Need.Question, Need.SignIn] {
         let same = mark_bits(.Waiting(need))
         assert same.len() == 2

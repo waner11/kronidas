@@ -167,6 +167,9 @@ pub fn hand_output(mut state: ui.terminal.PaneState, mut reports: Reports, data:
     if reset is .Some(at) { always.push(at + 1) }
     let full = std.bytes.find(data, 0, data.len(), b"]7501;") < data.len()
     let (main, other) = (newest_prompt(state.term.primary.marks), newest_prompt(state.term.alt.marks))
+    // The terminal limits what one piece can ask for. The same limits hold for the whole read, because
+    // each reply can make the window wait.
+    let (replies, others) = (vt.MAX_QUEUED_REPLIES, vt.MAX_QUEUED_EVENTS - vt.MAX_QUEUED_REPLIES)
     let from: u64 = 0
     while from < data.len() {
         if reset is .Some(at) && from == at + 1 { reports.clear() }
@@ -186,7 +189,18 @@ pub fn hand_output(mut state: ui.terminal.PaneState, mut reports: Reports, data:
         for action in move fresh {
             match move action {
                 .OscExt(.ProgramStatus { status: .Report { state: said, fields }, .. }) => reports.take(said, fields)
-                rest => actions.push(move rest)
+                .SendBytes(bytes) => {
+                    if replies > 0 {
+                        actions.push(.SendBytes(move bytes))
+                        replies -= 1
+                    }
+                }
+                rest => {
+                    if others > 0 {
+                        actions.push(move rest)
+                        others -= 1
+                    }
+                }
             }
         }
         from = to
@@ -194,7 +208,8 @@ pub fn hand_output(mut state: ui.terminal.PaneState, mut reports: Reports, data:
 }
 
 /// The terminal keeps a limited number of events between two pieces and drops the newest, which would
-/// be the state that counts. An escape or a bell gives at most two events.
+/// be the state that counts. An escape or a bell gives at most two events, but one that sets many
+/// colors gives one for each.
 priv const PIECE_MARKS: u64 = 256
 
 /// Where the piece that starts at `from` ends: at the nearest place of `always`, at the end of the

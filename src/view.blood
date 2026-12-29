@@ -414,7 +414,7 @@ fn draw_group(m: Model, g: u64, r: Rect, p: Palette, mut v: ui.View<Command>) {
     let color = group_color(m.ws.groups[g].color)
     let st = v.style(ui.Style { radius: 6.0, bg: if m.strip == .Horizontal { .Some(ui.Color.with_alpha(color, 0.16)) } else { .None }, hover_bg: .Some(ui.Color.with_alpha(color, 0.24)) })
     let editing = m.editing(.Group(id))
-    // An open group says nothing: its tabs are there to.
+    // An open group shows no mark: its tabs show their own.
     let state: Option<Status> = if m.ws.groups[g].collapsed { m.group_state(id) } else { .None }
     let room = if state is .Some { r.w - 68.0 } else { r.w - 54.0 }
     place(mut v, "group", id.raw, r, st) { mut v =>
