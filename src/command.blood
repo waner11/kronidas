@@ -36,6 +36,8 @@ pub enum Command {
     CopyBlock(BlockPart)
     Copy
     Paste
+    /// Writes the path of a file of the open search, by the id of its row.
+    WritePath(u64)
     Find
     OpenSettings
     /// Opens the command palette.
