@@ -121,13 +121,13 @@ pub fn hand_input(mut state: ui.terminal.PaneState, input: ui.terminal.PaneInput
 
 /// Hands a pane a paste. No text means the clipboard may hold a picture. Line breaks need no question
 /// where the program marks pastes, so Blood's question is opened and answered at once.
-pub fn hand_paste(mut state: ui.terminal.PaneState, text: str, shell: ShellKind, now: u64, mut actions: Vec<ui.terminal.PaneAction>) {
+pub fn hand_paste(mut state: ui.terminal.PaneState, text: str, now: u64, mut actions: Vec<ui.terminal.PaneAction>) {
     if text.is_empty() {
         // Blood answers an empty paste by asking for the clipboard again.
-        if takes_alt_v(state, shell) { hand_input(mut state, .Key(vt.KeyEvent { key: .Char(118), mods: vt.KeyMods { alt: true }, action: .Press }), now, mut actions) }
+        if takes_alt_v(state) { hand_input(mut state, .Key(vt.KeyEvent { key: .Char(118), mods: vt.KeyMods { alt: true }, action: .Press }), now, mut actions) }
         return
     }
-    if state.overlay is .None && marks_pastes(state, shell) && vt.check_paste(text) is .Unsafe { has_newline, has_control, has_bracket_end } && has_newline && !has_control && !has_bracket_end {
+    if state.overlay is .None && state.term.modes().bracketed_paste && vt.check_paste(text) is .Unsafe { has_newline, has_control, has_bracket_end } && has_newline && !has_control && !has_bracket_end {
         state.handle_input(.Paste(text.replace("\r\n", "\r").replace("\n", "\r")), now, mut actions)
         state.confirm_paste(mut actions)
         return
@@ -137,40 +137,25 @@ pub fn hand_paste(mut state: ui.terminal.PaneState, text: str, shell: ShellKind,
 
 /// Claude Code takes pictures with Alt+V on Windows. It is known by the mark at the start of its
 /// title, which stays when the rest changes.
-pub fn takes_alt_v(state: ui.terminal.PaneState, shell: ShellKind) -> bool {
-    if !(state.overlay is .None && state.term.modes().win32_input && marks_pastes(state, shell)) { return false }
+fn takes_alt_v(state: ui.terminal.PaneState) -> bool {
+    if !(state.overlay is .None && state.term.modes().win32_input && state.term.modes().bracketed_paste) { return false }
     let title = state.term.title()
     title.starts_with("✳ ") || title.starts_with("◐ ") || title.starts_with("◑ ")
 }
 
-/// PowerShell never asks for marked pastes, so at its prompt the request is left from a program that
-/// was killed, and each line would run.
-fn marks_pastes(state: ui.terminal.PaneState, shell: ShellKind) -> bool {
-    if !state.term.modes().bracketed_paste { return false }
-    if !(shell is .PowerShell) { return true }
-    let marks = state.term.prompt_marks()
-    let newest: u64 = 0
-    let at_prompt = false
-    for i in 0..marks.len() {
-        let seen = marks.sequence_at(i) ?? 0
-        if marks.get(i) is .Some(m) && seen >= newest {
-            newest = seen
-            at_prompt = m.phase is .Prompt || m.phase is .Input
-        }
-    }
-    !at_prompt
-}
-
 /// Hands a pane what its shell printed. A program that is killed cannot take back its request for
 /// the kitty keyboard protocol, and Shift+Enter would then type `;2u` in a shell that reads the
-/// console's own keys. So a new prompt there takes the request back.
-pub fn hand_output(mut state: ui.terminal.PaneState, data: [u8], now: u64, mut actions: Vec<ui.terminal.PaneAction>) {
+/// console's own keys. So a new prompt there takes the request back. The same goes for marked pastes
+/// in PowerShell and Command Prompt, which never ask for them and would run each line.
+pub fn hand_output(mut state: ui.terminal.PaneState, data: [u8], shell: ShellKind, now: u64, mut actions: Vec<ui.terminal.PaneAction>) {
     let (main, other) = (newest_prompt(state.term.primary.marks), newest_prompt(state.term.alt.marks))
     state.feed_deferred(data, now, mut actions)
-    if state.term.modes.win32_input && (newest_prompt(state.term.primary.marks) > main || newest_prompt(state.term.alt.marks) > other) {
+    if newest_prompt(state.term.primary.marks) <= main && newest_prompt(state.term.alt.marks) <= other { return }
+    if state.term.modes.win32_input {
         state.term.primary.kitty.reset()
         state.term.alt.kitty.reset()
     }
+    if shell is (.PowerShell | .CommandPrompt) { state.term.modes.bracketed_paste = false }
 }
 
 /// When the last prompt was marked, counted in marks. Zero without one.

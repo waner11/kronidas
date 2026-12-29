@@ -39,7 +39,7 @@ test "Command Prompt keeps its own prompt between the marks" {
 fn sent(asked: str, key: vt.Key, mods: vt.KeyMods, action: vt.KeyAction) -> str {
     let state = ui.terminal.PaneState.new(24, 80, .Dark)
     let actions: Vec<ui.terminal.PaneAction> = []
-    for part in asked.split("|") { hand_output(mut state, std.bytes.of_str(part), 0, mut actions) }
+    for part in asked.split("|") { hand_output(mut state, std.bytes.of_str(part), .PowerShell, 0, mut actions) }
     actions = []
     let before = state.term.modes().win32_input
     hand_input(mut state, .Key(vt.KeyEvent { key, mods, action }), 1, mut actions)
@@ -49,13 +49,13 @@ fn sent(asked: str, key: vt.Key, mods: vt.KeyMods, action: vt.KeyAction) -> str 
     out
 }
 
-/// What a program gets for a paste, after the pane read `asked`. A `?` follows when the pane asks first.
+/// The same for a paste. A `?` follows when the pane asks first.
 fn pasted(asked: str, shell: ShellKind, text: str) -> str {
     let state = ui.terminal.PaneState.new(24, 80, .Dark)
     let actions: Vec<ui.terminal.PaneAction> = []
-    hand_output(mut state, std.bytes.of_str(asked), 0, mut actions)
+    for part in asked.split("|") { hand_output(mut state, std.bytes.of_str(part), shell, 0, mut actions) }
     actions = []
-    hand_paste(mut state, text, shell, 1, mut actions)
+    hand_paste(mut state, text, 1, mut actions)
     let out = ""
     for a in actions { if a is .SendBytes(b) { out = "$out${std.text.from_utf8_lossy(b.view_of())}" } }
     if state.overlay is .SafePaste(_) { "$out?" } else { out }
@@ -102,23 +102,26 @@ test "control characters raise a question everywhere" {
 test "a second paste does not answer the question about the first" {
     let state = ui.terminal.PaneState.new(24, 80, .Dark)
     let actions: Vec<ui.terminal.PaneAction> = []
-    hand_output(mut state, std.bytes.of_str("\x1b[?2004h"), 0, mut actions)
+    hand_output(mut state, std.bytes.of_str("\x1b[?2004h"), .Bash, 0, mut actions)
     actions = []
-    hand_paste(mut state, "a\x03", .Bash, 1, mut actions)
-    hand_paste(mut state, "a\nb", .Bash, 2, mut actions)
+    hand_paste(mut state, "a\x03", 1, mut actions)
+    hand_paste(mut state, "a\nb", 2, mut actions)
     assert actions.is_empty() && state.overlay is .SafePaste(asked) && asked.text == "a\nb"
 }
 
-test "a request left by a killed program does not let lines run in PowerShell" {
-    let (on, console) = ("\x1b[?2004h", "\x1b[?9001h")
-    let (prompt, ran) = ("\x1b]133;A\x07$$ \x1b]133;B\x07", "\x1b]133;C\x07")
-    let claude = "$console$on\x1b]0;✳ Claude Code\x07"
-    assert pasted("$on$prompt", .PowerShell, "a\nb") == "?"
-    assert pasted("$on$prompt", .Bash, "a\nb") == "\x1b[200~a\rb\x1b[201~"
-    assert pasted("$prompt$ran$on", .PowerShell, "a\nb") == "\x1b[200~a\rb\x1b[201~"
-    assert pasted(prompt, .PowerShell, "one\r\n") == "one" && pasted(prompt, .PowerShell, "a\nb") == "?"
-    assert pasted("$on$prompt", .PowerShell, "one\r\n") == "?"
-    assert pasted("$claude$prompt", .PowerShell, "") == ""
+test "a request left by a killed program does not let lines run in PowerShell or Command Prompt" {
+    let on = "\x1b[?2004h"
+    let claude = "\x1b[?9001h$on\x1b]0;✳ Claude Code\x07"
+    // Command Prompt marks that a command runs in the prompt itself.
+    let power_shell = "\x1b]133;A\x07$$ \x1b]133;B\x07"
+    let command_prompt = "\x1b]133;D\x1b\\\x1b]133;A\x1b\\C:\\>\x1b]133;B\x1b\\\x1b]133;C\x1b\\"
+    // Bash asks for itself, before each prompt.
+    assert pasted("$on$power_shell", .Bash, "a\nb") == "\x1b[200~a\rb\x1b[201~"
+    for (shell, prompt) in [(ShellKind.PowerShell, power_shell), (ShellKind.CommandPrompt, command_prompt)] {
+        assert pasted("$prompt|$on", shell, "a\nb") == "\x1b[200~a\rb\x1b[201~"
+        assert pasted("$prompt|$on|$prompt", shell, "a\nb") == "?" && pasted("$prompt|$on|$prompt", shell, "one\r\n") == "one"
+        assert pasted("$prompt|$claude", shell, "") == "\x1b[86;47;118;1;2;1_" && pasted("$prompt|$claude|$prompt", shell, "") == ""
+    }
 }
 
 test "a picture is Alt+V in Claude Code on Windows and nothing elsewhere" {
@@ -137,12 +140,12 @@ test "with the find box open a paste goes to the box" {
     let claude = "\x1b[?9001h\x1b[?2004h\x1b]0;✳ Claude Code\x07"
     let state = ui.terminal.PaneState.new(24, 80, .Dark)
     let actions: Vec<ui.terminal.PaneAction> = []
-    hand_output(mut state, std.bytes.of_str(claude), 0, mut actions)
+    hand_output(mut state, std.bytes.of_str(claude), .PowerShell, 0, mut actions)
     state.handle_input(.OpenFind, 1, mut actions)
     actions = []
-    hand_paste(mut state, "a\nb", .PowerShell, 2, mut actions)
+    hand_paste(mut state, "a\nb", 2, mut actions)
     assert actions.is_empty() && state.overlay is .Find(bar) && !bar.query.is_empty()
-    hand_paste(mut state, "", .PowerShell, 3, mut actions)
+    hand_paste(mut state, "", 3, mut actions)
     assert actions.is_empty() && state.overlay is .Find(_)
 }
 

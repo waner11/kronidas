@@ -46,11 +46,11 @@ test "the settings can give Ctrl+V back to the program" {
     assert shortcut(key_of('v'), mods(true, true, false, false), s.keys) == .Some(.Paste)
 }
 
-test "Ctrl+V is left to the program only when nothing can be pasted" {
+test "Ctrl+V is told from other keys that paste" {
     let ctrl = mods(true, false, false, false)
-    for key in [key_of('v'), key_of('V'), 22] { assert is_left_to_program(key, ctrl, false) && !is_left_to_program(key, ctrl, true) }
-    assert !is_left_to_program(key_of('v'), mods(true, true, false, false), false) && !is_left_to_program(key_of('v'), mods(true, false, true, false), false)
-    assert !is_left_to_program(key_of('c'), ctrl, false) && !is_left_to_program(key_of('v'), mods(false, false, false, false), false)
+    for key in [key_of('v'), key_of('V'), 22] { assert is_ctrl_v(key, ctrl) }
+    assert !is_ctrl_v(key_of('v'), mods(true, true, false, false)) && !is_ctrl_v(key_of('v'), mods(true, false, true, false))
+    assert !is_ctrl_v(key_of('c'), ctrl) && !is_ctrl_v(key_of('v'), mods(false, false, false, false))
 }
 
 test "signs count however the system reports them" {

@@ -155,10 +155,8 @@ pub fn shortcut(key: i32, mods: vt.KeyMods, keys: Vec<Binding>) -> Option<Comman
     .None
 }
 
-/// With no text to paste, Ctrl+V goes on to the program, which may take a picture with it.
-pub fn is_left_to_program(key: i32, mods: vt.KeyMods, can_paste: bool) -> bool {
-    let only_ctrl = mods.ctrl && !mods.shift && !mods.alt && !mods.super_key
-    !can_paste && only_ctrl && plain_code(key, mods.ctrl) == key_of('v')
+pub fn is_ctrl_v(key: i32, mods: vt.KeyMods) -> bool {
+    mods.ctrl && !mods.shift && !mods.alt && !mods.super_key && plain_code(key, mods.ctrl) == key_of('v')
 }
 
 fn Chord.is_pressed(c: Chord, code: i32, mods: vt.KeyMods) -> bool {
