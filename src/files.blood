@@ -16,9 +16,7 @@ pub fn typed_path(path: str, kind: ShellKind) -> Option<str> {
     if kind is .CommandPrompt && (path.contains("%") || path.contains("\"")) { return .None }
     // Both take `\` for a separator, so they would read another path.
     if windows_shell && path.contains("\\") { return .None }
-    // Quotes do not stop a program from taking `-name` for an option, `+name` for a command (vim) or
-    // `@name` for a file of options.
-    let text = if path.starts_with("-") || path.starts_with("+") || path.starts_with("@") { "./$path" } else { path.clone() }
+    let text = if starts_like_a_name(path) { path.clone() } else { "./$path" }
     // Command Prompt takes `/` for the start of an option.
     if kind is .CommandPrompt { text = text.replace("/", "\\") }
     if is_plain(text, kind) { return .Some(move text) }
@@ -50,6 +48,13 @@ priv fn can_be_shown(path: str) -> bool {
         if control || turns || c == 0xFFFD { return false }
     }
     true
+}
+
+/// False when a program could take the path for something else, quotes or not: `-name` for an
+/// option, `+name` for a command (vim), `|name` for a program to run (perl).
+priv fn starts_like_a_name(path: str) -> bool {
+    for c in path.chars() { return std.text.is_alphanumeric(c) || c == '_' || c == '.' }
+    false
 }
 
 /// Whether the shell reads `text` as it is, without quotes.
