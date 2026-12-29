@@ -24,6 +24,7 @@ A light terminal with vertical and horizontal tabs, tab groups and split panes, 
   failed. Click one, or jump between them with the keyboard, and copy the command, its output or both.
 - A command palette: type part of an action's name and run it.
 - A search box for your tabs and groups: type part of a name, a folder or a shell and go there.
+  It is always in view at the top.
 - New tabs and panes open in the folder you are in. WSL, and plain sh outside Linux, do not report it.
 - Your tabs, groups, panes, folders, text size and layout come back when you reopen it. Each shell
   starts when you first look at its tab, so remembered tabs cost next to nothing.
@@ -88,6 +89,8 @@ Escape closes it.
 The second one searches your tabs and groups. Type parts of a tab's name, its group's name, or the
 folder or shell of any of its panes. Every word must match, in any order. Choosing a tab goes to it,
 and to the pane that has those words. Choosing a group goes to its first tab. A folded group opens.
+A click on the box that says *Search* opens it as well. It is under the buttons of the sidebar, or
+beside them in the top bar, where a narrow window leaves only its icon.
 
 The button beside **+** makes a new group with a new tab in it; type its name and press Enter. Rest
 the pointer on a button to see what it does. The gear beside the buttons at the top opens the
