@@ -152,36 +152,36 @@ test "a typed character says which key it comes from" {
 
 test "a key moves, runs or closes the palette" {
     let p = typed("split")
-    assert p.key(ui.engine.HOST_KEY_ENTER, vt.KeyMods {}) == .Run(.Split(.Row))
-    assert p.key(ui.engine.HOST_KEY_DOWN, vt.KeyMods {}) == .Stay
-    assert p.key(ui.engine.HOST_KEY_ENTER, vt.KeyMods {}) == .Run(.Split(.Column))
-    assert p.key(ui.engine.HOST_KEY_DOWN, vt.KeyMods {}) == .Stay && p.at == 0
-    assert p.key(ui.engine.HOST_KEY_UP, vt.KeyMods {}) == .Stay && p.at == 1
-    assert p.key(ui.engine.HOST_KEY_ESCAPE, vt.KeyMods {}) == .Close
+    assert p.key(ui.engine.HOST_KEY_ENTER, vt.KeyMods {}, false) == .Run(.Split(.Row))
+    assert p.key(ui.engine.HOST_KEY_DOWN, vt.KeyMods {}, false) == .Stay
+    assert p.key(ui.engine.HOST_KEY_ENTER, vt.KeyMods {}, false) == .Run(.Split(.Column))
+    assert p.key(ui.engine.HOST_KEY_DOWN, vt.KeyMods {}, false) == .Stay && p.at == 0
+    assert p.key(ui.engine.HOST_KEY_UP, vt.KeyMods {}, false) == .Stay && p.at == 1
+    assert p.key(ui.engine.HOST_KEY_ESCAPE, vt.KeyMods {}, false) == .Close
 
     for other in [ui.engine.HOST_KEY_TAB, ui.engine.HOST_KEY_HOME, ui.engine.HOST_KEY_F1 + 4] {
-        assert p.key(other, vt.KeyMods {}) == .Stay && p.text == "split" && p.at == 1
+        assert p.key(other, vt.KeyMods {}, false) == .Stay && p.text == "split" && p.at == 1
     }
 
-    assert p.key(ui.engine.HOST_KEY_SPACE, vt.KeyMods {}) == .Stay && p.text == "split " && p.at == 0
+    assert p.key(ui.engine.HOST_KEY_SPACE, vt.KeyMods {}, false) == .Stay && p.text == "split " && p.at == 0
     p.step(true)
-    assert p.key(ui.engine.HOST_KEY_BACKSPACE, vt.KeyMods {}) == .Stay && p.text == "split" && p.at == 0
+    assert p.key(ui.engine.HOST_KEY_BACKSPACE, vt.KeyMods {}, false) == .Stay && p.text == "split" && p.at == 0
     p.write("ñ")
-    assert p.key(8, vt.KeyMods {}) == .Stay && p.text == "split"
+    assert p.key(8, vt.KeyMods {}, false) == .Stay && p.text == "split"
 
     // With only two actions, up and down would land on the same one.
     let all = usual_picker()
-    assert all.key(ui.engine.HOST_KEY_DOWN, vt.KeyMods {}) == .Stay && all.at == 1
-    assert all.key(ui.engine.HOST_KEY_UP, vt.KeyMods {}) == .Stay && all.at == 0
-    assert all.key(ui.engine.HOST_KEY_UP, vt.KeyMods {}) == .Stay && all.at == all.items.len() - 1
+    assert all.key(ui.engine.HOST_KEY_DOWN, vt.KeyMods {}, false) == .Stay && all.at == 1
+    assert all.key(ui.engine.HOST_KEY_UP, vt.KeyMods {}, false) == .Stay && all.at == 0
+    assert all.key(ui.engine.HOST_KEY_UP, vt.KeyMods {}, false) == .Stay && all.at == all.items.len() - 1
 
     let empty = usual_picker()
-    assert empty.key(ui.engine.HOST_KEY_BACKSPACE, vt.KeyMods {}) == .Stay && empty.text == "" && empty.at == 0
+    assert empty.key(ui.engine.HOST_KEY_BACKSPACE, vt.KeyMods {}, false) == .Stay && empty.text == "" && empty.at == 0
 
     let none = typed("zz")
-    assert none.key(ui.engine.HOST_KEY_ENTER, vt.KeyMods {}) == .Stay
-    assert none.key(ui.engine.HOST_KEY_UP, vt.KeyMods {}) == .Stay && none.key(ui.engine.HOST_KEY_DOWN, vt.KeyMods {}) == .Stay && none.at == 0
-    assert none.key(ui.engine.HOST_KEY_ESCAPE, vt.KeyMods {}) == .Close
+    assert none.key(ui.engine.HOST_KEY_ENTER, vt.KeyMods {}, false) == .Stay
+    assert none.key(ui.engine.HOST_KEY_UP, vt.KeyMods {}, false) == .Stay && none.key(ui.engine.HOST_KEY_DOWN, vt.KeyMods {}, false) == .Stay && none.at == 0
+    assert none.key(ui.engine.HOST_KEY_ESCAPE, vt.KeyMods {}, false) == .Close
 }
 
 test "the chosen action stays in view" {
@@ -360,13 +360,13 @@ test "the search goes to the pane that has the typed words" {
     assert search(m, "").folder_text(4, 40) == "C:\\Srv\\left" && search(m, "right").folder_text(4, 40) == "C:\\Srv\\right"
 
     let p = search(m, "right")
-    assert p.key(ui.engine.HOST_KEY_ENTER, vt.KeyMods {}) == .Run(.GoTo(.Pane(right)))
-    assert p.key(ui.engine.HOST_KEY_BACKSPACE, vt.KeyMods {}) == .Stay && p.text == "righ"
-    assert p.key(ui.engine.HOST_KEY_ENTER, vt.KeyMods {}) == .Run(.GoTo(.Pane(right)))
+    assert p.key(ui.engine.HOST_KEY_ENTER, vt.KeyMods {}, false) == .Run(.GoTo(.Pane(right)))
+    assert p.key(ui.engine.HOST_KEY_BACKSPACE, vt.KeyMods {}, false) == .Stay && p.text == "righ"
+    assert p.key(ui.engine.HOST_KEY_ENTER, vt.KeyMods {}, false) == .Run(.GoTo(.Pane(right)))
     let group = search(m, "work")
-    assert group.key(ui.engine.HOST_KEY_ENTER, vt.KeyMods {}) == .Run(.GoTo(.Group(m.ws.groups[0].id)))
-    assert group.key(ui.engine.HOST_KEY_DOWN, vt.KeyMods {}) == .Stay
-    assert group.key(ui.engine.HOST_KEY_ENTER, vt.KeyMods {}) == .Run(.GoTo(.Tab(m.ws.tabs[1].id)))
+    assert group.key(ui.engine.HOST_KEY_ENTER, vt.KeyMods {}, false) == .Run(.GoTo(.Group(m.ws.groups[0].id)))
+    assert group.key(ui.engine.HOST_KEY_DOWN, vt.KeyMods {}, false) == .Stay
+    assert group.key(ui.engine.HOST_KEY_ENTER, vt.KeyMods {}, false) == .Run(.GoTo(.Tab(m.ws.tabs[1].id)))
 
     m.ws.tabs[3].focused = right
     assert search(m, "srv").command_of(4) == .GoTo(.Pane(right))
@@ -583,7 +583,7 @@ test "the chosen file stays chosen when a new search finds it too" {
     p.look(true)
     p.refresh(m, "/home/ana")
     add_files(mut p, m, ["src/one.txt"])
-    assert p.key(ui.engine.HOST_KEY_ENTER, vt.KeyMods {}) == .Run(.WritePath(three))
+    assert p.key(ui.engine.HOST_KEY_ENTER, vt.KeyMods {}, false) == .Run(.WritePath(three))
     add_files(mut p, m, ["src/two.txt", "src/three.txt"])
     p.looked(false)
     p.refresh(m, "/home/ana")
@@ -805,17 +805,33 @@ test "Tab and Shift+Tab go through the kinds and keep the text" {
     let p = search(four_places(), "api")
     for (mods, kinds) in [(vt.KeyMods {}, [SearchKind.Tabs, .Files, .Sessions, .All]), (vt.KeyMods { shift: true }, [SearchKind.Sessions, .Files, .Tabs, .All])] {
         for kind in kinds {
-            assert p.key(ui.engine.HOST_KEY_TAB, mods) == .Stay && p.kind == kind && p.text == "api"
+            assert p.key(ui.engine.HOST_KEY_TAB, mods, false) == .Stay && p.kind == kind && p.text == "api"
             p.write("x")
             assert p.text == "apix"
-            assert p.key(ui.engine.HOST_KEY_BACKSPACE, vt.KeyMods {}) == .Stay && p.text == "api"
+            assert p.key(ui.engine.HOST_KEY_BACKSPACE, vt.KeyMods {}, false) == .Stay && p.text == "api"
         }
     }
 
     p.step(true)
     for mods in [vt.KeyMods { ctrl: true }, vt.KeyMods { alt: true }, vt.KeyMods { super_key: true }, vt.KeyMods { ctrl: true, shift: true }, vt.KeyMods { alt: true, shift: true }, vt.KeyMods { super_key: true, shift: true }] {
-        assert p.key(ui.engine.HOST_KEY_TAB, mods) == .Stay && p.kind == .All && p.at == 1
+        assert p.key(ui.engine.HOST_KEY_TAB, mods, false) == .Stay && p.kind == .All && p.at == 1
     }
+}
+
+test "holding Tab changes the kind once" {
+    for (mods, kind) in [(vt.KeyMods {}, SearchKind.Tabs), (vt.KeyMods { shift: true }, .Sessions)] {
+        let p = search(four_places(), "api")
+        assert p.key(ui.engine.HOST_KEY_TAB, mods, false) == .Stay && p.kind == kind
+        for _ in 0..5 {
+            assert p.key(ui.engine.HOST_KEY_TAB, mods, true) == .Stay && p.kind == kind && p.text == "api"
+        }
+        assert p.key(ui.engine.HOST_KEY_TAB, mods, false) == .Stay && p.kind == .Files
+    }
+
+    // The other keys repeat.
+    let p = search(four_places(), "api")
+    assert p.key(ui.engine.HOST_KEY_DOWN, vt.KeyMods {}, true) == .Stay && p.at == 1
+    assert p.key(ui.engine.HOST_KEY_BACKSPACE, vt.KeyMods {}, true) == .Stay && p.text == "ap"
 }
 
 test "another kind starts at its first result" {
@@ -827,10 +843,10 @@ test "another kind starts at its first result" {
     p.step(true)
     p.show_chosen(1)
     assert p.at == 2 && p.top == 2
-    assert p.key(ui.engine.HOST_KEY_TAB, vt.KeyMods {}) == .Stay && p.at == 0 && p.top == 0
+    assert p.key(ui.engine.HOST_KEY_TAB, vt.KeyMods {}, false) == .Stay && p.at == 0 && p.top == 0
     let first = chosen_id(p)
     assert p.session(first) is .Some(s) && s.title == "Fix the api"
-    assert p.key(ui.engine.HOST_KEY_ENTER, vt.KeyMods {}) == .Run(.ResumeSession(first))
+    assert p.key(ui.engine.HOST_KEY_ENTER, vt.KeyMods {}, false) == .Run(.ResumeSession(first))
 
     p.step(true)
     p.show_chosen(1)
@@ -919,7 +935,7 @@ test "the palette has no kinds" {
     p.step(true)
     let before = labels(p)
     for mods in [vt.KeyMods {}, vt.KeyMods { shift: true }] {
-        assert p.key(ui.engine.HOST_KEY_TAB, mods) == .Stay
+        assert p.key(ui.engine.HOST_KEY_TAB, mods, false) == .Stay
         assert p.kind == .All && p.text == "focus" && p.at == 1 && labels(p) == before
     }
     p.choose_kind(.Files)

@@ -1211,9 +1211,8 @@ fn App.key(mut app: App, ev: ui.engine.HostEvent) needs { std.sys.Env, std.sys.F
     let open = std.mem.replace(mut app.model.picker, .None)
     if open is .Some(p) {
         app.dirty = true
-        // Holding Tab changes the kind once.
-        let held_tab = ev.a == ui.engine.HOST_KEY_TAB && (ev.mods & ui.engine.MOD_REPEAT) != 0
-        let answer: Answer = if held_tab { .Stay } else { p.key(ev.a, ui.terminal.mods_from_host_for(ev.mods, ui.terminal.HostPlatform.current())) }
+        let held = (ev.mods & ui.engine.MOD_REPEAT) != 0
+        let answer = p.key(ev.a, ui.terminal.mods_from_host_for(ev.mods, ui.terminal.HostPlatform.current()), held)
         // A command can need what the box holds, and closes it itself.
         if !(answer is .Close) { app.model.picker = .Some(move p) }
         if answer is .Run(c) { app.command(c) }

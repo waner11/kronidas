@@ -459,7 +459,8 @@ pub enum Answer {
     Run(Command)
 }
 
-pub fn Picker.key(mut p: Picker, key: i32, mods: vt.KeyMods) -> Answer {
+/// `held` says that the key repeats. Holding Tab changes the kind once; the other keys repeat.
+pub fn Picker.key(mut p: Picker, key: i32, mods: vt.KeyMods, held: bool) -> Answer {
     if key == ui.engine.HOST_KEY_ESCAPE { return .Close }
     if key == ui.engine.HOST_KEY_ENTER {
         let found = p.found()
@@ -472,7 +473,7 @@ pub fn Picker.key(mut p: Picker, key: i32, mods: vt.KeyMods) -> Answer {
         p.rewind()
     }
     else if key == ui.engine.HOST_KEY_SPACE { p.write(" ") }
-    else if key == ui.engine.HOST_KEY_TAB && !mods.ctrl && !mods.alt && !mods.super_key {
+    else if key == ui.engine.HOST_KEY_TAB && !held && !mods.ctrl && !mods.alt && !mods.super_key {
         let next = p.kind.step(!mods.shift)
         p.choose_kind(next)
     }
