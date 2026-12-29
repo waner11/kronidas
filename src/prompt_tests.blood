@@ -100,6 +100,13 @@ test "a prompt starts at its first line with text" {
     // Bash lists what Tab could write and draws its prompt again below, with only the second mark.
     assert first_row(10, "$A> ${B}cd \r\na/ b/\r\nc/ d/\r\n> ${B}cd ") == .Some(3)
     assert first_row(10, "${A}me\r\n> ${B}cd \r\na/ b/\r\nc/ d/\r\nme\r\n> ${B}cd ") == .Some(4)
+    // Ctrl+L on the row where the prompt was announced marks its command there a second time.
+    assert first_row(12, "$A> ${B}cd \r\na/ b/\r\nc/ d/\r\n> ${B}cd \x1b[H\x1b[2J> ${B}cd \r\na/ b/\r\n> ${B}cd ") == .Some(2)
+    assert first_row(12, "${A}me\r\n> ${B}cd \r\na/ b/\r\nc/ d/\r\nme\r\n> ${B}cd \x1b[H\x1b[2Jme\r\n> ${B}cd \r\na/ b/\r\nme\r\n> ${B}cd ") == .Some(3)
+    assert first_row(10, "${A}me\r\n\r\n> $B") == .Some(0)
+    // Ctrl+L can put the command's mark on or below the row of the old announcement.
+    assert first_row(10, "x\r\n${A}me\r\n> $B\x1b[H\x1b[2Jme\r\n> $B") == .Some(0)
+    assert first_row(10, "x\r\n${A}me\r\non main\r\n> $B\x1b[H\x1b[2Jme\r\non main\r\n> $B") == .Some(0)
     let t = term(4, 20, "1\r\n2\r\n3\r\n4\r\n5\r\n${prompted("> ")}")
     assert open_prompt(t) is .Some(_)
     t.scroll(.Delta(1))
@@ -142,7 +149,7 @@ test "a prompt shows the folder whole, shortened or by its last part" {
     assert shows_folder("ñu>", "/srv/ñu", "/home/ana")
     assert !shows_folder("ñus>", "/srv/ñu", "/home/ana")
     // Icons touch the name in many prompts, and are no letters.
-    for text in ["\u{E0B6}trama\u{E0B0}", "trama\u{1F512}", "\u{F024B}trama>"] { assert shows_folder(text, "/srv/trama", "/home/ana") }
+    for text in ["\u{E0B6}trama\u{E0B0}", "trama\u{1F512}", "\u{F024B}trama>", "\u{1F5C2}\u{FE0F}trama>"] { assert shows_folder(text, "/srv/trama", "/home/ana") }
     for text in ["tramá trama2", "trama\u{20000}>", "日trama>"] { assert !shows_folder(text, "/srv/trama", "/home/ana") }
     assert shows_folder("~ $$", "/home/ana", "/home/ana")
     assert shows_folder("/c $$", "c:/", home)
