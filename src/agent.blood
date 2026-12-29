@@ -1,0 +1,231 @@
+/// What the sessions of any agent need: one search over them, the command that resumes one and the
+/// folder it needs. Their files are another program's, so a title is only shown and a folder only opened.
+namespace trama
+
+@derive(Copy, Eq, Hash) pub enum Agent { Claude, Codex }
+
+/// What a row shows.
+pub fn Agent.title(a: Agent) -> str {
+    match a {
+        .Claude => "Claude Code",
+        .Codex => "Codex",
+    }
+}
+
+pub struct AgentSession {
+    pub agent: Agent
+    /// Not a text, because it goes into a command: this type holds two numbers and nothing else.
+    pub id: std.Uuid
+    pub title: str
+    pub folder: str
+}
+
+/// Command Prompt runs a program of the folder it is in before an installed one, and that folder can
+/// hold a program of someone else. Windows has a setting against it, given to this command alone.
+pub fn resume_command(agent: Agent, id: std.Uuid, kind: ShellKind) -> str {
+    let command = match agent {
+        .Claude => "claude --resume ${id.text()}",
+        .Codex => "codex resume ${id.text()}",
+    }
+    if kind is .CommandPrompt { "\"%ComSpec%\" /d /c \"set NoDefaultCurrentDirectoryInExePath=1&$command\"" } else { command }
+}
+
+/// The id that `text` is, whole and nothing else.
+priv fn whole_id(text: str) -> Option<std.Uuid> {
+    let id = std.Uuid.parse(text) catch { std.Malformed { .. } => { return .None } }
+    // Capitals would be read too, and the command would then name another file.
+    if id.text() == text { .Some(id) } else { .None }
+}
+
+/// The most sessions the search lists.
+pub const SESSIONS_MOST: u64 = 1000
+
+/// One step of a search. `Passed` gives no session, so whoever asks gets a turn in between.
+pub enum AgentStep { Session(AgentSession), Passed, End }
+
+priv struct AgentFile { agent: Agent, id: std.Uuid, path: str, changed: i64 }
+
+@derive(Copy)
+priv enum AgentStage { Start, Projects, Files }
+
+/// The sessions of every project, the newest first.
+pub struct AgentSearch {
+    priv folder: str
+    priv windows: bool
+    priv stage: AgentStage
+    /// The folders still to list.
+    priv projects: Vec<str>
+    priv files: Vec<AgentFile>
+    /// How many of `files` have been read.
+    priv done: u64
+}
+
+pub fn AgentSearch.new(folder: str, windows: bool) -> AgentSearch {
+    AgentSearch { folder: "$folder/projects", windows, stage: .Start, projects: [], files: [], done: 0 }
+}
+
+/// Lists one folder, puts the files in order or reads one of them.
+pub fn AgentSearch.next(mut s: AgentSearch) -> AgentStep needs { std.sys.Fs } {
+    match s.stage {
+        .Start => {
+            s.stage = .Projects
+            let entries = std.sys.Fs.list(s.folder) catch {
+                std.sys.IoError { .. } => {
+                    s.stage = .Files
+                    return .End
+                }
+            }
+            for entry in entries {
+                if entry.kind is .Dir { s.projects.push("${s.folder}/${entry.name}") }
+            }
+        }
+        .Projects => {
+            let project = s.projects.pop() catch {
+                NotFound { .. } => {
+                    s.files = newest_first(std.mem.take(mut s.files), SESSIONS_MOST)
+                    s.stage = .Files
+                    return .Passed
+                }
+            }
+            let entries = std.sys.Fs.list(project) catch { std.sys.IoError { .. } => { return .Passed } }
+            for entry in entries {
+                if entry.kind is .File && claude_id(entry.name) is .Some(id) {
+                    let path = "$project/${entry.name}"
+                    let found = std.sys.Fs.stat(path) catch { std.sys.IoError { .. } => { continue } }
+                    s.files.push(AgentFile { agent: .Claude, id, path: move path, changed: found.modified.ns })
+                }
+            }
+        }
+        .Files => {
+            if s.done == s.files.len() { return .End }
+            let file = s.files[s.done]
+            let session = match file.agent {
+                .Claude => read_claude(file.path, file.id, s.windows),
+                .Codex => Option<AgentSession>.None,
+            }
+            s.done += 1
+            if move session is .Some(found) { return .Session(move found) }
+        }
+    }
+    .Passed
+}
+
+priv fn newest_first(move files: Vec<AgentFile>, most: u64) -> Vec<AgentFile> {
+    files.sort_by({ (a: AgentFile, b: AgentFile) -> Ordering =>
+        if a.changed == b.changed { a.path.cmp(b.path) } else { b.changed.cmp(a.changed) }
+    })
+    let seen = std.Set.new<(Agent, std.Uuid)>()
+    let kept: Vec<AgentFile> = []
+    for file in move files {
+        if kept.len() == most { break }
+        if seen.insert((file.agent, file.id)) { kept.push(move file) }
+    }
+    kept
+}
+
+/// The first `start` bytes of a file and its last `end` bytes. A file no longer than both is given
+/// whole in the first part, with the second empty.
+priv fn read_ends(path: str, start: u64, end: u64) -> Option<(Vec<u8>, Vec<u8>)> needs { std.sys.Fs } {
+    let fd = std.sys.Fs.open(path, .ReadNonBlockNoFollow) catch { std.sys.IoError { .. } => { return .None } }
+    defer std.sys.Fs.close_quiet(move fd)
+    try {
+        let found = std.sys.Fs.stat_fd(fd)?
+        if !(found.kind is .File) { return .None }
+        if found.len <= start + end {
+            let whole = std.sys.Fs.read_exact_at(fd, 0, found.len)?
+            return .Some((move whole, []))
+        }
+        let first = std.sys.Fs.read_exact_at(fd, 0, start)?
+        let last = std.sys.Fs.read_exact_at(fd, found.len - end, end)?
+        .Some((move first, move last))
+    } catch { std.sys.IoError { .. } => .None }
+}
+
+/// Whether `word` is in `line` between quotes. Reading the fields of every line would take longer.
+priv fn holds_word(line: [u8], word: str) -> bool {
+    std.bytes.find(line, 0, line.len(), "\"$word\"") < line.len()
+}
+
+/// The text in a field of the object that `line` is, not of one inside it.
+priv fn text_field(line: [u8], name: str) -> Option<str> {
+    if !holds_word(line, name) { return .None }
+    try { std.json.Cursor.new(line).opt_str(name)? } catch { std.json.Bad { .. } => .None }
+}
+
+/// A path on the network counts, so that the session is listed and choosing it can say why it is
+/// not resumed.
+priv fn is_whole_path(path: str, windows: bool) -> bool {
+    can_look_in(path, windows) || (windows && (path.starts_with("\\\\") || path.starts_with("//")))
+}
+
+/// The most letters of a title.
+priv const TITLE_MOST: u64 = 200
+
+priv const NO_TITLE: str = "Untitled session"
+
+/// `text` as one line that shows what it says.
+priv fn plain_title(text: str) -> str {
+    let title = ""
+    let letters: u64 = 0
+    let space = false
+    for c in text.chars() {
+        if c <= ' ' || (c >= 127 && c <= 159) || c == 0x2028 || c == 0x2029 {
+            space = letters > 0
+        } else if !is_hidden(c) {
+            letters += if space { 2 } else { 1 }
+            if letters > TITLE_MOST { break }
+            if space { title.push(" ") }
+            title.push(std.text.from_scalar(c))
+            space = false
+        }
+    }
+    title
+}
+
+/// Whether the folder of a session can be opened: `Here` has its full path.
+pub enum ResumeFolder { Here(str), Gone, Network }
+
+/// `remote` says whether the drive of a path is on another computer. Only the window can ask that.
+priv fn resume_folder(folder: str, windows: bool, remote: str -> bool) -> ResumeFolder needs { std.sys.Fs } {
+    if !can_look_in(folder, windows) || (windows && leads_away(folder, remote)) { return .Network }
+    let full = std.sys.Fs.resolve(folder) catch { std.sys.IoError { .. } => { return .Gone } }
+    let at = if full.starts_with("\\\\?\\") { full[4..full.len()].clone() } else { full }
+    let found = std.sys.Fs.stat(at) catch { std.sys.IoError { .. } => { return .Gone } }
+    if found.kind is .Dir { .Here(move at) } else { .Gone }
+}
+
+/// Whether a path of Windows is on another computer, itself or through a link. Only asking the disk
+/// about a path there would sign in to that computer, so each part is checked before it is asked about.
+priv fn leads_away(path: str, remote: str -> bool) -> bool needs { std.sys.Fs } {
+    let walk = std.path.resolve_start_in(.Windows, "", path)
+    while std.path.resolve_next(mut walk) is .Some(at) {
+        if !can_look_in(at, true) || remote(at) { return true }
+        let target = std.sys.Fs.read_link(at) catch { std.sys.IoError { .. } => { continue } }
+        // It fails for links that go in a circle, which lead nowhere.
+        std.path.resolve_link(mut walk, target, at) catch { std.sys.IoError { .. } => { return false } }
+    }
+    // A link to the top of a drive or of a share leaves no part to check.
+    let end = std.path.resolve_finish(walk)
+    !can_look_in(end, true) || remote(end)
+}
+
+/// Where the shell of a new pane started.
+@derive(Copy)
+pub enum OpenedIn { NoShell, ThatFolder, AnotherFolder }
+
+/// `cwd` is the folder of the new pane and `at` the one it was asked for. They differ when that one
+/// has just gone, since a shell then starts in the home folder.
+priv fn opened_in(running: bool, cwd: str, at: str) -> OpenedIn {
+    if !running { .NoShell } else if cwd == at { .ThatFolder } else { .AnotherFolder }
+}
+
+/// Whether a shell that says it is in `cwd` is still in `at`, where it started. A start-up file can
+/// take it to another folder. An agent works in the folder its shell is in, and Claude Code finds a
+/// session only in its own.
+priv fn still_in(cwd: str, at: str, windows: bool, remote: str -> bool) -> bool needs { std.sys.Fs } {
+    if same_path(trimmed_path(cwd), trimmed_path(at), windows) { return true }
+    // Git Bash has names of its own for some folders, such as `/tmp`, and they tell nothing here.
+    if !is_whole_path(cwd, windows) { return true }
+    // The same folder can have another name through a link.
+    resume_folder(cwd, windows, remote) is .Here(full) && same_path(trimmed_path(full), trimmed_path(at), windows)
+}

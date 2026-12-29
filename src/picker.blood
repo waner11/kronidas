@@ -20,7 +20,7 @@ pub struct PickerItem {
     /// The panes of a tab, the focused one first.
     pub panes: Vec<PickerPane>
     pub file: Option<FoundFile>
-    pub session: Option<ClaudeSession>
+    pub session: Option<AgentSession>
 }
 
 pub struct PickerPane {
@@ -145,14 +145,14 @@ pub fn Picker.add_file(mut p: Picker, move file: FoundFile) {
     p.files.push(PickerItem { id, label: move label, also: "", note: "File", command: .WritePath(id), panes: [], file: .Some(move file), session: .None })
 }
 
-pub fn Picker.add_session(mut p: Picker, move s: ClaudeSession, home: str) {
+pub fn Picker.add_session(mut p: Picker, move s: AgentSession, home: str) {
     let id = p.next_session
     p.next_session += 1
-    p.sessions.push(PickerItem { id, label: s.title.clone(), also: short_folder(s.folder, home), note: "Claude Code", command: .ResumeSession(id), panes: [], file: .None, session: .Some(move s) })
+    p.sessions.push(PickerItem { id, label: s.title.clone(), also: short_folder(s.folder, home), note: s.agent.title(), command: .ResumeSession(id), panes: [], file: .None, session: .Some(move s) })
 }
 
 /// The session of row `id`.
-pub fn Picker.session(p: Picker, id: u64) -> Option<ClaudeSession> {
+pub fn Picker.session(p: Picker, id: u64) -> Option<AgentSession> {
     for i in 0..p.items.len() {
         if p.items[i].id == id && p.items[i].session is .Some(s) { return .Some(s.clone()) }
     }

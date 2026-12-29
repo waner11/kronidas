@@ -645,24 +645,31 @@ test "a row gives the text to write" {
 priv fn add_sessions(mut p: Picker, m: Model, list: Vec<(u64, str, str)>) fails { std.Malformed } {
     for i in 0..list.len() {
         let (n, title, folder) = list[i]
-        p.add_session(ClaudeSession { id: made_uuid(n)?, title: title.clone(), folder: folder.clone() }, "/home/ana")
+        p.add_session(AgentSession { agent: .Claude, id: made_uuid(n)?, title: title.clone(), folder: folder.clone() }, "/home/ana")
     }
+    p.refresh(m, "/home/ana")
+}
+
+priv fn add_codex_session(mut p: Picker, m: Model, n: u64, title: str, folder: str) fails { std.Malformed } {
+    p.add_session(AgentSession { agent: .Codex, id: made_uuid(n)?, title: title.clone(), folder: folder.clone() }, "/home/ana")
     p.refresh(m, "/home/ana")
 }
 
 test "sessions come after the tabs and groups and before the files" {
     let m = four_places()
     let p = with_files(m, "api", ["src/api.blood"])
-    add_sessions(mut p, m, [(1u64, "Fix the api", "/w/one"), (2u64, "Old api", "/w/two")])?
+    add_sessions(mut p, m, [(1u64, "Fix the api", "/w/one")])?
+    add_codex_session(mut p, m, 2, "Old api", "/w/two")?
     assert labels(p) == "api, api, Fix the api, Old api, api.blood"
     let found = p.found()
-    for row in 2..4u64 {
+    for (row, agent) in [(2u64, "Claude Code"), (3u64, "Codex")] {
         let at = found[row]
-        assert p.items[at].note == "Claude Code" && p.command_of(at) == .ResumeSession(p.items[at].id)
+        assert p.items[at].note == agent && p.command_of(at) == .ResumeSession(p.items[at].id)
     }
 
     let all = search(m, "")
-    add_sessions(mut all, m, [(1u64, "Fix the api", "/w/one"), (2u64, "Old api", "/w/two")])?
+    add_sessions(mut all, m, [(1u64, "Fix the api", "/w/one")])?
+    add_codex_session(mut all, m, 2, "Old api", "/w/two")?
     assert labels(all) == "notes, work, api, api, web, Fix the api, Old api"
 }
 
@@ -673,9 +680,10 @@ test "a session is found by its title or its folder" {
         add_sessions(mut p, m, [(1u64, "Fix the login", "/home/ana/shop/web")])?
         assert labels(p) == "Fix the login"
     }
-    for text in ["login zsh", "claude"] {
+    for text in ["login zsh", "claude", "codex"] {
         let p = search(m, text)
         add_sessions(mut p, m, [(1u64, "Fix the login", "/home/ana/shop/web")])?
+        add_codex_session(mut p, m, 2, "Fix the login", "/home/ana/shop/web")?
         assert labels(p) == ""
     }
 }

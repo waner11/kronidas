@@ -6,7 +6,7 @@ priv fn put_talk(folder: str, path: str, title: str, time: i64) needs { std.sys.
 }
 
 /// Whether the thread ends by itself within 10 s.
-priv fn ended_soon(f: ClaudeFinder) -> bool needs { std.sys.Clock } {
+priv fn ended_soon(f: AgentFinder) -> bool needs { std.sys.Clock } {
     let end = std.sys.Clock.now() + 10_000_000_000
     while !f.has_ended() && std.sys.Clock.now() < end { std.sys.Clock.sleep(std.time.millis(1)) }
     f.has_ended()
@@ -22,7 +22,7 @@ test "a thread lists the sessions and ends by itself" {
         put_talk(folder, "one/${made_id(3)}", "c", 3_000_000_000)?
         put_talk(folder, "two/${made_id(4)}", "d", 2_000_000_000)?
         put_talk(folder, "one/${made_id(5)}", "e", 1_000_000_000)?
-        let .Some(finder) = ClaudeFinder.start(folder, false) else { assert false; return }
+        let .Some(finder) = AgentFinder.start(folder, false) else { assert false; return }
 
         assert ended_soon(finder)
         let titles: Vec<str> = []
@@ -40,10 +40,10 @@ test "the thread that reads sessions ends when the search closes" {
         let folder = dir.path()
         // Four digits more make the last part of an id.
         for i in 1000..1200 { put_talk(folder, "one/0b9c1f52-7a3e-4d18-9c60-5f2e8a1b$i", "t", 1_000_000_000)? }
-        let .Some(busy) = ClaudeFinder.start(folder, false) else { assert false; return }
+        let .Some(busy) = AgentFinder.start(folder, false) else { assert false; return }
         join_soon(busy.stop())
 
-        let .Some(idle) = ClaudeFinder.start("$folder/nowhere", false) else { assert false; return }
+        let .Some(idle) = AgentFinder.start("$folder/nowhere", false) else { assert false; return }
         join_soon(idle.stop())
     }
 }
@@ -56,7 +56,7 @@ test "no session is read once the search has closed" {
         for i in 1..4 { put_talk(folder, "one/${made_id(i)}", "t", 1_000_000_000)? }
         let stopped = std.sync.Channel.unbounded<()>()
         std.sync.Sink.release(stopped.sink())
-        let answers = std.sync.Channel.unbounded<ClaudeSession>()
+        let answers = std.sync.Channel.unbounded<AgentSession>()
         read_sessions(move stopped, answers.sink(), folder, false)
         assert answers.into_vec().is_empty()
     }

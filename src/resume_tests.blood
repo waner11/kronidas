@@ -4,7 +4,7 @@ priv const SECOND: u64 = 1000000000
 
 /// A session chosen at `since` that waits for its prompt.
 priv fn chosen(n: u64, pane: u64, since: u64) -> Resumed fails { std.Malformed } {
-    Resumed { id: made_uuid(n)?, pane: PaneId { raw: pane }, folder: "/w", step: .Waiting { since } }
+    Resumed { agent: .Claude, id: made_uuid(n)?, pane: PaneId { raw: pane }, folder: "/w", step: .Waiting { since } }
 }
 
 test "a session is resumed once the prompt waits" {
@@ -84,12 +84,14 @@ test "a resumed session is over when its command has ended" {
 
 test "a session is looked for among those resumed" {
     let waiting = chosen(1, 7, 0)?
-    let running = chosen(2, 8, 0)?
+    let running = Resumed { agent: .Codex, ..chosen(1, 8, 0)? }
     assert running.look(term(10, 20, ""), .Sh, 0) is .Type
-    let all: [Resumed] = [move waiting, move running]
-    assert resumed_in(all, made_uuid(1)?) == .Some(PaneId { raw: 7 })
-    assert resumed_in(all, made_uuid(2)?) == .Some(PaneId { raw: 8 })
-    assert resumed_in(all, made_uuid(3)?) == .None
+    let all: [Resumed] = [move waiting, move running, chosen(2, 9, 0)?]
+    assert resumed_in(all, .Claude, made_uuid(1)?) == .Some(PaneId { raw: 7 })
+    assert resumed_in(all, .Codex, made_uuid(1)?) == .Some(PaneId { raw: 8 })
+    assert resumed_in(all, .Claude, made_uuid(2)?) == .Some(PaneId { raw: 9 })
+    assert resumed_in(all, .Codex, made_uuid(2)?) == .None
+    assert resumed_in(all, .Claude, made_uuid(3)?) == .None
 }
 
 test "only a session that still waits is called off" {

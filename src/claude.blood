@@ -1,146 +1,35 @@
-/// Finds the sessions Claude Code keeps on the disk, and says where and how each can be resumed.
-/// Their files are another program's, so a title is only shown and a folder only opened.
+/// Finds what Claude Code keeps on the disk: where its sessions are and what the file of each says.
 namespace trama
-
-pub struct ClaudeSession {
-    /// Not a text, because it goes into a command: this type holds two numbers and nothing else.
-    pub id: std.Uuid
-    pub title: str
-    pub folder: str
-}
 
 /// Where Claude Code keeps its files. `config` is what `CLAUDE_CONFIG_DIR` says.
 pub fn claude_folder(config: str, home: str) -> str {
     if config.is_empty() { "$home/.claude" } else { config.clone() }
 }
 
-/// Command Prompt runs a program of the folder it is in before an installed one, and that folder can
-/// hold a `claude` of someone else. Windows has a setting against it, given to this command alone.
-pub fn resume_command(id: std.Uuid, kind: ShellKind) -> str {
-    let command = "claude --resume ${id.text()}"
-    if kind is .CommandPrompt { "\"%ComSpec%\" /d /c \"set NoDefaultCurrentDirectoryInExePath=1&$command\"" } else { command }
-}
-
 /// The id in the name of a session's file. Other files, such as those of agents, have other names.
-priv fn session_id(name: str) -> Option<std.Uuid> {
+priv fn claude_id(name: str) -> Option<std.Uuid> {
     if !name.ends_with(".jsonl") { return .None }
-    let stem = name[0..name.len() - 6]
-    let id = std.Uuid.parse(stem) catch { std.Malformed { .. } => { return .None } }
-    // Capitals would be read too, and the command would then name another file.
-    if id.text() == stem { .Some(id) } else { .None }
-}
-
-/// The most sessions the search lists.
-pub const SESSIONS_MOST: u64 = 1000
-
-/// One step of a search. `Passed` gives no session, so whoever asks gets a turn in between.
-pub enum ClaudeStep { Session(ClaudeSession), Passed, End }
-
-priv struct ClaudeFile { id: std.Uuid, path: str, changed: i64 }
-
-@derive(Copy)
-priv enum ClaudeStage { Start, Projects, Files }
-
-/// The sessions of every project, the newest first.
-pub struct ClaudeSearch {
-    priv folder: str
-    priv windows: bool
-    priv stage: ClaudeStage
-    /// The folders still to list.
-    priv projects: Vec<str>
-    priv files: Vec<ClaudeFile>
-    /// How many of `files` have been read.
-    priv done: u64
-}
-
-pub fn ClaudeSearch.new(folder: str, windows: bool) -> ClaudeSearch {
-    ClaudeSearch { folder: "$folder/projects", windows, stage: .Start, projects: [], files: [], done: 0 }
-}
-
-/// Lists one folder, puts the files in order or reads one of them.
-pub fn ClaudeSearch.next(mut s: ClaudeSearch) -> ClaudeStep needs { std.sys.Fs } {
-    match s.stage {
-        .Start => {
-            s.stage = .Projects
-            let entries = std.sys.Fs.list(s.folder) catch {
-                std.sys.IoError { .. } => {
-                    s.stage = .Files
-                    return .End
-                }
-            }
-            for entry in entries {
-                if entry.kind is .Dir { s.projects.push("${s.folder}/${entry.name}") }
-            }
-        }
-        .Projects => {
-            let project = s.projects.pop() catch {
-                NotFound { .. } => {
-                    s.files = newest_first(std.mem.take(mut s.files), SESSIONS_MOST)
-                    s.stage = .Files
-                    return .Passed
-                }
-            }
-            let entries = std.sys.Fs.list(project) catch { std.sys.IoError { .. } => { return .Passed } }
-            for entry in entries {
-                if entry.kind is .File && session_id(entry.name) is .Some(id) {
-                    let path = "$project/${entry.name}"
-                    let found = std.sys.Fs.stat(path) catch { std.sys.IoError { .. } => { continue } }
-                    s.files.push(ClaudeFile { id, path: move path, changed: found.modified.ns })
-                }
-            }
-        }
-        .Files => {
-            if s.done == s.files.len() { return .End }
-            let file = s.files[s.done]
-            let session = read_session(file.path, file.id, s.windows)
-            s.done += 1
-            if move session is .Some(found) { return .Session(move found) }
-        }
-    }
-    .Passed
-}
-
-priv fn newest_first(move files: Vec<ClaudeFile>, most: u64) -> Vec<ClaudeFile> {
-    files.sort_by({ (a: ClaudeFile, b: ClaudeFile) -> Ordering =>
-        if a.changed == b.changed { a.path.cmp(b.path) } else { b.changed.cmp(a.changed) }
-    })
-    let seen = std.Set.new<std.Uuid>()
-    let kept: Vec<ClaudeFile> = []
-    for file in move files {
-        if kept.len() == most { break }
-        if seen.insert(file.id) { kept.push(move file) }
-    }
-    kept
+    whole_id(name[0..name.len() - 6])
 }
 
 /// How much of each end of a big file is read. The rest can be many megabytes of conversation.
 priv const END_SIZE: u64 = 65536
 
 /// The session in a file, or nothing when it cannot be read or understood.
-priv fn read_session(path: str, id: std.Uuid, windows: bool) -> Option<ClaudeSession> needs { std.sys.Fs } {
-    let fd = std.sys.Fs.open(path, .ReadNonBlockNoFollow) catch { std.sys.IoError { .. } => { return .None } }
-    defer std.sys.Fs.close_quiet(move fd)
-    try {
-        let found = std.sys.Fs.stat_fd(fd)?
-        if !(found.kind is .File) { return .None }
-        if found.len <= END_SIZE * 2 {
-            let whole = std.sys.Fs.read_exact_at(fd, 0, found.len)?
-            return session_in(id, whole, [], windows)
-        }
-        let start = std.sys.Fs.read_exact_at(fd, 0, END_SIZE)?
-        let end = std.sys.Fs.read_exact_at(fd, found.len - END_SIZE, END_SIZE)?
-        // The lines at the two cuts are not whole, and a cut can split a letter.
-        let start_to = std.bytes.rfind_byte(start, '\n') ?? 0
-        let end_from = std.bytes.find_byte(end, 0, end.len(), '\n')
-        session_in(id, start[0..start_to], end[end_from..end.len()], windows)
-    } catch { std.sys.IoError { .. } => .None }
+priv fn read_claude(path: str, id: std.Uuid, windows: bool) -> Option<AgentSession> needs { std.sys.Fs } {
+    let .Some((start, end)) = read_ends(path, END_SIZE, END_SIZE) else { return .None }
+    if end.is_empty() { return claude_session_in(id, start, [], windows) }
+    // The lines at the two cuts are not whole, and a cut can split a letter.
+    let start_to = std.bytes.rfind_byte(start, '\n') ?? 0
+    let end_from = std.bytes.find_byte(end, 0, end.len(), '\n')
+    claude_session_in(id, start[0..start_to], end[end_from..end.len()], windows)
 }
 
 /// The types of line that hold a title and the field it is in. The first that has one counts.
 priv const TITLE_LINES: [(str, str); 3] = [("custom-title", "customTitle"), ("ai-title", "aiTitle"), ("last-prompt", "lastPrompt")]
 
 /// The session in the whole lines of the two ends of a file.
-priv fn session_in(id: std.Uuid, start: [u8], end: [u8], windows: bool) -> Option<ClaudeSession> {
+priv fn claude_session_in(id: std.Uuid, start: [u8], end: [u8], windows: bool) -> Option<AgentSession> {
     // A first message with a picture in it can be longer than the start that is read.
     let named: Option<str> = if first_folder(start) is .Some(f) { .Some(f) } else { first_folder(end) }
     let .Some(folder) = named else { return .None }
@@ -155,9 +44,9 @@ priv fn session_in(id: std.Uuid, start: [u8], end: [u8], windows: bool) -> Optio
         }
     }
     for title in titles {
-        if !title.is_empty() { return .Some(ClaudeSession { id, title: title.clone(), folder: move folder }) }
+        if !title.is_empty() { return .Some(AgentSession { agent: .Claude, id, title: title.clone(), folder: move folder }) }
     }
-    .Some(ClaudeSession { id, title: "Untitled session", folder: move folder })
+    .Some(AgentSession { agent: .Claude, id, title: NO_TITLE, folder: move folder })
 }
 
 priv fn first_folder(lines: [u8]) -> Option<str> {
@@ -180,90 +69,4 @@ priv fn keep_title(line: [u8], mut titles: Vec<str>) {
             if !title.is_empty() { titles[i] = move title }
         }
     }
-}
-
-/// Whether `word` is in `line` between quotes. Reading the fields of every line would take longer.
-priv fn holds_word(line: [u8], word: str) -> bool {
-    std.bytes.find(line, 0, line.len(), "\"$word\"") < line.len()
-}
-
-/// The text in a field of the object that `line` is, not of one inside it.
-priv fn text_field(line: [u8], name: str) -> Option<str> {
-    if !holds_word(line, name) { return .None }
-    try { std.json.Cursor.new(line).opt_str(name)? } catch { std.json.Bad { .. } => .None }
-}
-
-/// A path on the network counts, so that the session is listed and choosing it can say why it is
-/// not resumed.
-priv fn is_whole_path(path: str, windows: bool) -> bool {
-    can_look_in(path, windows) || (windows && (path.starts_with("\\\\") || path.starts_with("//")))
-}
-
-/// The most letters of a title.
-priv const TITLE_MOST: u64 = 200
-
-/// `text` as one line that shows what it says.
-priv fn plain_title(text: str) -> str {
-    let title = ""
-    let letters: u64 = 0
-    let space = false
-    for c in text.chars() {
-        if c <= ' ' || (c >= 127 && c <= 159) || c == 0x2028 || c == 0x2029 {
-            space = letters > 0
-        } else if !is_hidden(c) {
-            letters += if space { 2 } else { 1 }
-            if letters > TITLE_MOST { break }
-            if space { title.push(" ") }
-            title.push(std.text.from_scalar(c))
-            space = false
-        }
-    }
-    title
-}
-
-/// Whether the folder of a session can be opened: `Here` has its full path.
-pub enum ResumeFolder { Here(str), Gone, Network }
-
-/// `remote` says whether the drive of a path is on another computer. Only the window can ask that.
-priv fn resume_folder(folder: str, windows: bool, remote: str -> bool) -> ResumeFolder needs { std.sys.Fs } {
-    if !can_look_in(folder, windows) || (windows && leads_away(folder, remote)) { return .Network }
-    let full = std.sys.Fs.resolve(folder) catch { std.sys.IoError { .. } => { return .Gone } }
-    let at = if full.starts_with("\\\\?\\") { full[4..full.len()].clone() } else { full }
-    let found = std.sys.Fs.stat(at) catch { std.sys.IoError { .. } => { return .Gone } }
-    if found.kind is .Dir { .Here(move at) } else { .Gone }
-}
-
-/// Whether a path of Windows is on another computer, itself or through a link. Only asking the disk
-/// about a path there would sign in to that computer, so each part is checked before it is asked about.
-priv fn leads_away(path: str, remote: str -> bool) -> bool needs { std.sys.Fs } {
-    let walk = std.path.resolve_start_in(.Windows, "", path)
-    while std.path.resolve_next(mut walk) is .Some(at) {
-        if !can_look_in(at, true) || remote(at) { return true }
-        let target = std.sys.Fs.read_link(at) catch { std.sys.IoError { .. } => { continue } }
-        // It fails for links that go in a circle, which lead nowhere.
-        std.path.resolve_link(mut walk, target, at) catch { std.sys.IoError { .. } => { return false } }
-    }
-    // A link to the top of a drive or of a share leaves no part to check.
-    let end = std.path.resolve_finish(walk)
-    !can_look_in(end, true) || remote(end)
-}
-
-/// Where the shell of a new pane started.
-@derive(Copy)
-pub enum OpenedIn { NoShell, ThatFolder, AnotherFolder }
-
-/// `cwd` is the folder of the new pane and `at` the one it was asked for. They differ when that one
-/// has just gone, since a shell then starts in the home folder.
-priv fn opened_in(running: bool, cwd: str, at: str) -> OpenedIn {
-    if !running { .NoShell } else if cwd == at { .ThatFolder } else { .AnotherFolder }
-}
-
-/// Whether a shell that says it is in `cwd` is still in `at`, where it started. A start-up file can
-/// take it to another folder, and Claude Code finds a session only in its own.
-priv fn still_in(cwd: str, at: str, windows: bool, remote: str -> bool) -> bool needs { std.sys.Fs } {
-    if same_path(trimmed_path(cwd), trimmed_path(at), windows) { return true }
-    // Git Bash has names of its own for some folders, such as `/tmp`, and they tell nothing here.
-    if !is_whole_path(cwd, windows) { return true }
-    // The same folder can have another name through a link.
-    resume_folder(cwd, windows, remote) is .Here(full) && same_path(trimmed_path(full), trimmed_path(at), windows)
 }
