@@ -226,6 +226,22 @@ pub fn scroll_to_show(ws: Workspace, strip: Strip, side_w: f32, w: f32, h: f32, 
     at
 }
 
+/// The position after one row or tab for each notch, below zero for down, stopping at both ends.
+pub fn scroll_by(ws: Workspace, strip: Strip, side_w: f32, w: f32, h: f32, scroll: u64, notches: i32) -> u64 {
+    let last = strip_entries(ws).len()
+    let at = scroll
+    for _i in notches..0 {
+        // Asked again at each step, as headers and tabs differ in size.
+        if at + (strip_slots(ws, strip, side_w, w, h, at).len() - TOOLS) >= last { break }
+        at += 1
+    }
+    for _i in 0..notches {
+        if at == 0 { break }
+        at -= 1
+    }
+    at
+}
+
 /// One notch of a usual wheel on Windows and X11, 24 points, in the sixteenths the window counts in.
 priv const NOTCH: i32 = 384
 

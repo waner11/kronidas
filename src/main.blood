@@ -82,6 +82,8 @@ struct App {
     title: str
     /// The tab the strip last scrolled to, so the wheel can still look elsewhere.
     shown: Option<(TabId, Strip)>
+    /// The turns of the wheel over the strip.
+    strip_wheel: Wheel
     store: Store
     /// When the oldest change not yet saved happened.
     unsaved: Option<u64>
@@ -178,6 +180,7 @@ fn run(folder: str) -> u8 needs { DesktopSys, std.sys.Env, std.sys.Fs, std.sys.S
         busy_at: std.sys.Clock.now()
         title: ""
         shown: .None
+        strip_wheel: Wheel.new()
         store: move store
         unsaved: .None
         home
@@ -1205,10 +1208,8 @@ fn App.wheel(mut app: App, ev: ui.engine.HostEvent) needs { std.sys.Env, std.sys
         app.to_pane(at.pane, ev)
         return
     }
-    let last = strip_entries(app.model.ws).len()
-    let shown: u64 = app.model.slots().len() - TOOLS
-    if ev.b < 0 && app.model.scroll + shown < last { app.model.scroll += 1 }
-    if ev.b > 0 && app.model.scroll > 0 { app.model.scroll -= 1 }
+    let notches = app.strip_wheel.turn(ev.b)
+    app.model.scroll = scroll_by(app.model.ws, app.model.strip, app.model.side_w, app.model.w, app.model.h, app.model.scroll, notches)
     app.dirty = true
 }
 

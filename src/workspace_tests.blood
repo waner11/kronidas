@@ -261,6 +261,52 @@ test "a group being named can be scrolled into view" {
     }
 }
 
+/// Whether the strip has this tab on screen when it is scrolled to `at`.
+fn strip_shows(ws: Workspace, strip: Strip, at: u64, tab: TabId) -> bool {
+    let slots = strip_slots(ws, strip, 230.0, 1180.0, 740.0, at)
+    for i in 0..slots.len() { if slots[i].slot == .Tab(tab) { return true } }
+    false
+}
+
+test "the strip moves an entry for each notch and stops at both ends" {
+    let ws = Workspace.new()
+    for _i in 0..29u64 { let _ = ws.add_tab(.None) }
+    let thirtieth = ws.tabs[29].id
+    for (strip, end) in [(Strip.Vertical, 15u64), (Strip.Horizontal, 19u64)] {
+        assert scroll_by(ws, strip, 230.0, 1180.0, 740.0, 0, -1) == 1
+        assert scroll_by(ws, strip, 230.0, 1180.0, 740.0, 0, -4) == 4
+        assert scroll_by(ws, strip, 230.0, 1180.0, 740.0, 0, 0) == 0
+        assert scroll_by(ws, strip, 230.0, 1180.0, 740.0, 0, 1) == 0
+        assert scroll_by(ws, strip, 230.0, 1180.0, 740.0, 4, 1) == 3
+        assert scroll_by(ws, strip, 230.0, 1180.0, 740.0, 4, 3) == 1
+        assert scroll_by(ws, strip, 230.0, 1180.0, 740.0, 4, 9) == 0
+        assert scroll_by(ws, strip, 230.0, 1180.0, 740.0, 0, -100) == end
+        assert strip_shows(ws, strip, end, thirtieth) && !strip_shows(ws, strip, end - 1, thirtieth)
+        assert scroll_by(ws, strip, 230.0, 1180.0, 740.0, end, -1) == end
+        assert scroll_by(ws, strip, 230.0, 1180.0, 740.0, end, 1) == end - 1
+
+        for (turns, want) in [(7u64, 0u64), (8, 1)] {
+            let wheel = Wheel.new()
+            let at: u64 = 0
+            for _i in 0..turns { at = scroll_by(ws, strip, 230.0, 1180.0, 740.0, at, wheel.turn(-48)) }
+            assert at == want
+        }
+    }
+
+    let _ = ws.group_tab(ws.tabs[0].id)
+    let _ = ws.group_tab(ws.tabs[19].id)
+    for strip in [Strip.Vertical, Strip.Horizontal] {
+        let end = scroll_by(ws, strip, 230.0, 1180.0, 740.0, 0, -100)
+        assert strip_shows(ws, strip, end, thirtieth) && !strip_shows(ws, strip, end - 1, thirtieth)
+    }
+
+    let one = Workspace.new()
+    for strip in [Strip.Vertical, Strip.Horizontal] {
+        assert scroll_by(one, strip, 230.0, 1180.0, 740.0, 0, -1) == 0
+        assert scroll_by(one, strip, 230.0, 1180.0, 740.0, 0, -5) == 0
+    }
+}
+
 test "a new tab can start a group of its own beside the active tab's group" {
     let (ws, ids) = four_tabs()
     let .Some(g) = ws.group_tab(ids[0]) else { fail NotFound {} }
