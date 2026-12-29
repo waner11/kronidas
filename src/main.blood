@@ -1060,6 +1060,8 @@ fn App.pointer_down(mut app: App, ev: ui.engine.HostEvent) needs { std.sys.Env, 
             // The empty space above the text: a plain click only clears what was selected.
             if ours && !mods.shift {
                 app.model.panes[p].selected = .None
+                // Every press here goes to the same row, and a second one would select its empty text.
+                app.tracker.clicks.has_last = false
                 app.to_pane(at.pane, ev)
                 app.to_pane(at.pane, ui.engine.HostEvent { kind: ui.engine.EV_UP, ..ev })
             }
@@ -1221,7 +1223,8 @@ fn App.fit_panes(mut app: App, now: u64) needs { std.sys.Env, std.sys.Fs, std.sy
 
 /// Lowers the rows of a pane that is not full, so its prompt is on the last ones.
 fn App.place_rows(mut app: App, p: u64, r: Rect, now: u64) needs { ui.WindowHost } {
-    if app.model.panes[p].state.sync_hold_since_ns is .None {
+    // A program can hold the picture back, but not for long: Blood then shows a newer one, still on hold.
+    if !app.model.panes[p].state.snap_dirty {
         let fits = app.metrics().grid_for(r.w, r.h).rows
         let lowest: f32 = 0.0
         for i in 0..app.model.panes[p].state.media.draws.len() {

@@ -32,9 +32,9 @@ pub fn Pane.rows(p: Pane) -> Rows {
     Rows { cell: p.state.metrics.cell_h, drop: p.drop ?? 0, gap }
 }
 
-/// When rows that wait to go lower may do so. Nothing while a program holds the picture back.
+/// When rows that wait to go lower may do so. Nothing while the picture is behind the text.
 pub fn Pane.settles_at(p: Pane) -> Option<u64> {
-    if p.state.sync_hold_since_ns is .Some(_) { return .None }
+    if p.state.snap_dirty { return .None }
     if p.loose is .Some(since) { .Some(since + SETTLE) } else { .None }
 }
 
