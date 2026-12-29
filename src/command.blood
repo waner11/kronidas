@@ -40,6 +40,8 @@ pub enum Command {
     OpenSettings
     /// Opens the command palette.
     OpenPicker
-    /// Closes a menu or the command palette.
+    /// Opens the search of tabs and groups.
+    OpenSearch
+    /// Closes a menu or an open box.
     CloseMenu
 }

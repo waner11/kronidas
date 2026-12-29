@@ -422,3 +422,18 @@ test "a key held in the palette does not act in the search it opened" {
     held.press(ui.engine.HOST_KEY_ENTER, .Some(.Actions))
     assert held.repeats(.Some(.Actions)) && !held.repeats(.Some(.Places)) && !held.repeats(.None)
 }
+
+test "the search has a shortcut of its own and the palette lists it" {
+    let held = vt.KeyMods { ctrl: true, shift: true }
+    assert shortcut(key_of('s'), held, usual_keys(false)) == .Some(.OpenSearch)
+    assert shortcut(key_of('s'), vt.KeyMods { super_key: true }, usual_keys(true)) == .Some(.OpenSearch)
+    assert shortcut(key_of('s'), vt.KeyMods { ctrl: true }, usual_keys(false)) is .None
+
+    let s = Settings.parse("[keys]\nsearch = \"f2\"", false)?
+    assert shortcut(ui.engine.HOST_KEY_F1 + 1, vt.KeyMods {}, s.keys) == .Some(.OpenSearch)
+    assert shortcut(key_of('s'), held, s.keys) is .None
+
+    let p = typed("search tabs")
+    let found = p.found()
+    assert found.len() == 1 && p.items[found[0]].command == .OpenSearch && p.items[found[0]].note == "Ctrl+Shift+S"
+}

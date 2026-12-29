@@ -485,7 +485,7 @@ fn draw_picker(p: Picker, w: f32, h: f32, look: Palette, mut v: ui.View<Command>
         if found.is_empty() {
             place(mut v, "picker_none", 0, Rect { x: 5.0, y: top, w: wide, h: PICKER_ROW }, ui.StyleId.none()) { mut v =>
                 v.row("text", ui.Box { h: .Fill, align: .Center, pad: ui.Insets.xy(10.0, 0.0) }) { mut v =>
-                    v.text("t", "No action matches", faint)
+                    v.text("t", if p.finds == .Actions { "No action matches" } else { "No tab or group matches" }, faint)
                 }
             }
         }
@@ -493,19 +493,38 @@ fn draw_picker(p: Picker, w: f32, h: f32, look: Palette, mut v: ui.View<Command>
         for i in p.top..end {
             let at = found[i]
             let y = top + (i - p.top).to_f32() * PICKER_ROW
-            place(mut v, "picker_item", at, Rect { x: 5.0, y, w: wide, h: PICKER_ROW }, if i == p.at { chosen } else { row }) { mut v =>
-                v.on_click(p.items[at].command)
-                v.row("text", ui.Box { h: .Fill, align: .Center, pad: ui.Insets.xy(10.0, 0.0) }) { mut v =>
-                    v.text("t", p.items[at].label, ink)
-                }
+            // Blood pairs a press with its release by this. In a list that changes, the place in it
+            // would pass to another tab.
+            place(mut v, "picker_item", p.items[at].id, Rect { x: 5.0, y, w: wide, h: PICKER_ROW }, if i == p.at { chosen } else { row }) { mut v =>
+                v.on_click(p.command_of(at))
                 let font = ui.Font.sized(12.5, ui.FACE_REGULAR)
                 let cells = std.f32.max(1.0, wide / 2.0 / (12.5 * 0.54)).to_u64()
                 let keys = ui.tokens.fit(p.items[at].note, cells, .Right)
+                let taken = if keys.is_empty() { 0.0 } else { v.measure_text(keys, font) }
+                // The muted color cannot be read over the accent.
+                let soft = if i == p.at { ink } else { faint }
                 if !keys.is_empty() {
-                    // The muted color cannot be read over the accent.
-                    let taken = v.measure_text(keys, font)
                     place(mut v, "keys", 0, Rect { x: wide - 10.0 - taken, y: 0.0, w: taken, h: PICKER_ROW }, ui.StyleId.none()) { mut v =>
-                        v.row("text", ui.Box { h: .Fill, align: .Center }) { mut v => v.text("t", keys, if i == p.at { ink } else { faint }) }
+                        v.row("text", ui.Box { h: .Fill, align: .Center }) { mut v => v.text("t", keys, soft) }
+                    }
+                }
+                // From the left margin to 12 points short of the note.
+                let room = wide - 32.0 - taken
+                let has_folder = !p.folder_text(at, wide.to_u64()).is_empty()
+                let most = if has_folder { room / 2.0 } else { room }
+                let label = if v.measure_text(p.items[at].label, font) <= most {
+                    p.items[at].label.clone()
+                } else {
+                    ui.tokens.fit(p.items[at].label, std.f32.max(1.0, most / (12.5 * 0.54)).to_u64(), .Right)
+                }
+                let used = v.measure_text(label, font)
+                v.row("text", ui.Box { h: .Fill, align: .Center, pad: ui.Insets.xy(10.0, 0.0) }) { mut v =>
+                    v.text("t", label, ink)
+                }
+                let left = room - used - 10.0
+                if has_folder && left >= 12.5 * 0.54 {
+                    place(mut v, "path", 0, Rect { x: 20.0 + used, y: 0.0, w: left, h: PICKER_ROW }, ui.StyleId.none()) { mut v =>
+                        v.row("text", ui.Box { h: .Fill, align: .Center }) { mut v => v.text("t", p.folder_text(at, (left / (12.5 * 0.54)).to_u64()), soft) }
                     }
                 }
             }
@@ -526,7 +545,7 @@ fn draw_picker_head(p: Picker, found: u64, width: f32, look: Palette, mut v: ui.
         v.row("text", ui.Box { h: .Fill, align: .Center }) { mut v =>
             if p.text.is_empty() {
                 v.text("caret", "▏", ink)
-                v.text("t", "Search actions", faint)
+                v.text("t", if p.finds == .Actions { "Search actions" } else { "Search tabs and groups" }, faint)
             } else {
                 v.text("t", ui.tokens.fit("${p.text}▏", std.f32.max(1.0, room / (13.0 * 0.54)).to_u64(), .Left), ink)
             }
