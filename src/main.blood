@@ -822,7 +822,7 @@ fn menu_for(ws: Workspace, slot: Slot) -> Vec<MenuItem> {
 
 // Input.
 
-fn App.event(mut app: App, ev: ui.engine.HostEvent) needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Clock, std.os.Libc, pty.PtySys, ui.WindowHost } {
+fn App.event(mut app: App, ev: ui.engine.HostEvent) needs { DesktopSys, std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Clock, std.os.Libc, pty.PtySys, ui.WindowHost } {
     // Before anything else: a menu, a notice or a name being typed returns early further down.
     // A letter can come only as text, or as text being composed, with no key event.
     if ev.kind == ui.engine.EV_DOWN || ev.kind == ui.engine.EV_SCROLL || ev.kind == ui.engine.EV_KEY || ev.kind == ui.engine.EV_TEXT || ev.kind == ui.engine.EV_COMMIT || ev.kind == ui.engine.EV_PREEDIT || ev.kind == ui.engine.EV_RESIZE || ev.kind == ui.engine.EV_BLUR {
@@ -1195,10 +1195,10 @@ fn App.pointer_up(mut app: App, ev: ui.engine.HostEvent) needs { std.sys.Env, st
     }
 }
 
-fn App.wheel(mut app: App, ev: ui.engine.HostEvent) needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Clock, std.os.Libc, pty.PtySys, ui.WindowHost } {
+fn App.wheel(mut app: App, ev: ui.engine.HostEvent) needs { DesktopSys, std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Clock, std.os.Libc, pty.PtySys, ui.WindowHost } {
     let open = std.mem.replace(mut app.model.picker, .None)
     if open is .Some(p) {
-        p.scroll(ev.b)
+        p.scroll(usual_turn(ev.b, wheel_lines(), app.model.h))
         app.model.picker = .Some(move p)
         app.dirty = true
         return
@@ -1208,9 +1208,12 @@ fn App.wheel(mut app: App, ev: ui.engine.HostEvent) needs { std.sys.Env, std.sys
         app.to_pane(at.pane, ev)
         return
     }
-    let notches = app.strip_wheel.turn(ev.b)
-    app.model.scroll = scroll_by(app.model.ws, app.model.strip, app.model.side_w, app.model.w, app.model.h, app.model.scroll, notches)
-    app.dirty = true
+    let notches = app.strip_wheel.turn(usual_turn(ev.b, wheel_lines(), app.model.h))
+    let to = scroll_by(app.model.ws, app.model.strip, app.model.side_w, app.model.w, app.model.h, app.model.scroll, notches)
+    if to != app.model.scroll {
+        app.model.scroll = to
+        app.dirty = true
+    }
 }
 
 // Frames and waiting.

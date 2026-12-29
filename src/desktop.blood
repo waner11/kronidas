@@ -1,8 +1,9 @@
-/// Opening the window where Linux desktops will draw a title bar for it.
+/// What Trama asks of the desktop itself: a title bar on Linux, and how far a notch scrolls on Windows.
 namespace trama
 
 extern service DesktopSys {
     @target(os = "linux") fn setenv(name: std.ffi.CStr, value: std.ffi.CStr, replace: i32) -> i32 = "setenv";
+    @target(os = "windows") fn system_parameter(action: u32, param: u32, @ptr mut value: [u32], flags: u32) -> i32 = "SystemParametersInfoW";
 }
 
 /// On Wayland a program asks the desktop for a title bar. GNOME never gives one, and Blood cannot
@@ -35,4 +36,13 @@ fn set_wayland(value: str) needs { DesktopSys } {
         let text = std.ffi.CStr.from_str(value) catch { std.Malformed { .. } => { return } }
         let _ = DesktopSys.setenv(c"WAYLAND_DISPLAY", text, 1)
     }
+}
+
+priv const SPI_GETWHEELSCROLLLINES: u32 = 0x68
+
+/// The lines a notch of the wheel scrolls, or `WHOLE_PAGE`. Only Windows has a setting for it.
+pub fn wheel_lines() -> u32 needs { DesktopSys } {
+    let lines: Vec<u32> = [3]
+    if std.os.target() is .Windows { let _ = DesktopSys.system_parameter(SPI_GETWHEELSCROLLLINES, 0, mut lines, 0) }
+    lines[0]
 }

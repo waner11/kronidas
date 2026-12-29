@@ -245,6 +245,17 @@ pub fn scroll_by(ws: Workspace, strip: Strip, side_w: f32, w: f32, h: f32, scrol
 /// One notch of a usual wheel on Windows and X11, 24 points, in the sixteenths the window counts in.
 priv const NOTCH: i32 = 384
 
+/// What Windows gives as the lines of a notch when it is set to scroll a whole page.
+pub const WHOLE_PAGE: u32 = 4294967295
+
+/// `by` as it would be with the usual 3 lines a notch, for a window `h` points high. Blood has already
+/// multiplied it by the lines Windows is set to, 8 points for each, or by the height for a whole page.
+pub fn usual_turn(by: i32, lines: u32, h: f32) -> i32 {
+    let points = if lines == WHOLE_PAGE { std.f32.max(24.0, h) } else { std.num.max(1, lines).to_f32() * 8.0 }
+    let whole = by.to_f64() * NOTCH.to_f64() / (points.to_f64() * 16.0)
+    (if whole < 0.0 { whole - 0.5 } else { whole + 0.5 }).to_i32()
+}
+
 /// Adds up the turns of the wheel, as a touchpad sends a single swipe as many small events.
 @derive(Copy)
 pub struct Wheel {

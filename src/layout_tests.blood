@@ -97,3 +97,24 @@ test "small turns of the wheel add up to notches and a change of direction start
     assert still_up.turn(0) == 0
     assert still_up.turn(84) == 1
 }
+
+test "a notch is the same turn however far Windows is set to scroll for it" {
+    for lines in [1u32, 2, 3, 6, 100] {
+        let sent = lines.to_i32() * 128
+        assert usual_turn(-sent, lines, 740.0) == -384 && usual_turn(sent, lines, 740.0) == 384
+        assert usual_turn(0, lines, 740.0) == 0
+    }
+    assert usual_turn(-11840, WHOLE_PAGE, 740.0) == -384 && usual_turn(11840, WHOLE_PAGE, 740.0) == 384
+    // Blood counts a page as 24 points or more.
+    assert usual_turn(-384, WHOLE_PAGE, 10.0) == -384
+
+    // The usual 3 lines change nothing, not even a turn too small to divide.
+    for by in [-900i32, -17, -1, 1, 17, 900] { assert usual_turn(by, 3, 740.0) == by }
+
+    // An eighth of a notch, as a touchpad sends it.
+    for (lines, sent) in [(1u32, 16i32), (6, 96), (WHOLE_PAGE, 1480)] {
+        let wheel = Wheel.new()
+        for _ in 0..7u64 { assert wheel.turn(usual_turn(-sent, lines, 740.0)) == 0 }
+        assert wheel.turn(usual_turn(-sent, lines, 740.0)) == -1
+    }
+}
