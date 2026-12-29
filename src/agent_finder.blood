@@ -1,22 +1,23 @@
-/// Reads Claude Code's sessions in a thread, so hundreds of files or a slow disk never hold the window.
+/// Reads the sessions of agents in a thread, so hundreds of files or a slow disk never hold the window.
 namespace trama
 
-pub linear struct ClaudeFinder {
+pub linear struct AgentFinder {
     /// Nothing is sent on it: letting go of it says stop.
     priv stop_asked: std.sync.Sink<()>
-    priv answers: std.sync.Channel<ClaudeSession>
+    priv answers: std.sync.Channel<AgentSession>
     priv thread: std.sys.Thread<()>
 }
 
 /// Nothing when the system gives no thread.
-pub fn ClaudeFinder.start(folder: str, windows: bool) -> Option<ClaudeFinder> needs { std.sys.Fs, std.sys.Threads } {
+pub fn AgentFinder.start(claude: str, codex: str, windows: bool) -> Option<AgentFinder> needs { std.sys.Fs, std.sys.Threads } {
     let stopped = std.sync.Channel.unbounded<()>()
     // Made before the thread starts: the channel closes when its last sink goes.
     let stop_asked = stopped.sink()
-    let answers = std.sync.Channel.unbounded<ClaudeSession>()
+    let answers = std.sync.Channel.unbounded<AgentSession>()
     let answering = answers.sink()
-    match std.sys.Thread.spawn((move stopped, move answering, folder.clone(), windows), { move ends => read_sessions(move ends.0, move ends.1, ends.2, ends.3) }) {
-        .Ok(thread) => .Some(ClaudeFinder { stop_asked: move stop_asked, answers: move answers, thread: move thread }),
+    let given = (move stopped, move answering, claude.clone(), codex.clone(), windows)
+    match std.sys.Thread.spawn(move given, { move ends => read_sessions(move ends.0, move ends.1, ends.2, ends.3, ends.4) }) {
+        .Ok(thread) => .Some(AgentFinder { stop_asked: move stop_asked, answers: move answers, thread: move thread }),
         .Err(refused) => {
             let std.sys.Thread.SpawnError { arg, .. } = move refused
             std.sync.Channel.release(move arg.0)
@@ -29,28 +30,28 @@ pub fn ClaudeFinder.start(folder: str, windows: bool) -> Option<ClaudeFinder> ne
 }
 
 /// What has come since the last time, without waiting.
-pub fn ClaudeFinder.take(f: ClaudeFinder) -> Vec<ClaudeSession> {
-    let came: Vec<ClaudeSession> = []
+pub fn AgentFinder.take(f: AgentFinder) -> Vec<AgentSession> {
+    let came: Vec<AgentSession> = []
     f.answers.drain(mut came)
     came
 }
 
-pub fn ClaudeFinder.has_ended(f: ClaudeFinder) -> bool { f.thread.is_finished() }
+pub fn AgentFinder.has_ended(f: AgentFinder) -> bool { f.thread.is_finished() }
 
 /// Tells the thread to end and gives it back. It can still be reading a file, so join it once it
 /// has finished.
-pub fn ClaudeFinder.stop(move f: ClaudeFinder) -> std.sys.Thread<()> {
-    let ClaudeFinder { stop_asked, answers, thread } = move f
+pub fn AgentFinder.stop(move f: AgentFinder) -> std.sys.Thread<()> {
+    let AgentFinder { stop_asked, answers, thread } = move f
     std.sync.Sink.release(move stop_asked)
     std.sync.Channel.release(move answers)
     thread
 }
 
 /// Sends every session, unless the search closes first.
-priv fn read_sessions(move stopped: std.sync.Channel<()>, move answers: std.sync.Sink<ClaudeSession>, folder: str, windows: bool) needs { std.sys.Fs } {
+priv fn read_sessions(move stopped: std.sync.Channel<()>, move answers: std.sync.Sink<AgentSession>, claude: str, codex: str, windows: bool) needs { std.sys.Fs } {
     defer std.sync.Channel.release(move stopped)
     defer std.sync.Sink.release(move answers)
-    let search = ClaudeSearch.new(folder, windows)
+    let search = AgentSearch.new(claude, codex, windows)
     while !stopped.is_closed() {
         match search.next() {
             // Nobody takes answers any more.

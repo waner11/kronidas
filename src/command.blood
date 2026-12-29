@@ -38,7 +38,7 @@ pub enum Command {
     Paste
     /// Writes the path of a file of the open search, by the id of its row.
     WritePath(u64)
-    /// Resumes the Claude Code session of a row of the open search, by the id of its row.
+    /// Resumes the agent's session of a row of the open search, by the id of its row.
     ResumeSession(u64)
     Find
     OpenSettings

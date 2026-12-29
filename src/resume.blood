@@ -9,6 +9,7 @@ pub enum ResumeStep {
 }
 
 pub struct Resumed {
+    pub agent: Agent
     pub id: std.Uuid
     pub pane: PaneId
     /// Where the shell started.
@@ -47,8 +48,8 @@ priv fn latest_mark(t: vt.Terminal) -> Option<u64> {
 }
 
 /// The pane where that session is waiting or running.
-pub fn resumed_in(all: [Resumed], id: std.Uuid) -> Option<PaneId> {
-    for i in 0..all.len() { if all[i].id == id { return .Some(all[i].pane) } }
+pub fn resumed_in(all: [Resumed], agent: Agent, id: std.Uuid) -> Option<PaneId> {
+    for i in 0..all.len() { if all[i].agent == agent && all[i].id == id { return .Some(all[i].pane) } }
     .None
 }
 

@@ -24,8 +24,8 @@ A light terminal with vertical and horizontal tabs, tab groups and split panes, 
   failed. Click one, or jump between them with the keyboard, and copy the command, its output or both.
 - A command palette: type part of an action's name and run it.
 - A search box for your tabs and groups: type part of a name, a folder or a shell and go there.
-  It also finds files under the folder of the pane. It finds your Claude Code sessions too, and
-  resumes one in a new tab. It is always in view at the top.
+  It also finds files under the folder of the pane. It finds your Claude Code and Codex sessions too,
+  and resumes one in a new tab. It is always in view at the top.
 - New tabs and panes open in the folder you are in. WSL, and plain sh outside Linux, do not report it.
 - Your tabs, groups, panes, folders, text size and layout come back when you reopen it. Each shell
   starts when you first look at its tab, so remembered tabs cost next to nothing.
@@ -100,20 +100,26 @@ pane was opened with, and does not press Enter, which is handy for giving a file
 at 200 files; type more to narrow it. It finds no files in WSL, in a shell Trama does not know, or in a
 network folder without a drive letter, such as `\\server\share`.
 
-The search also lists your Claude Code sessions, newest first, up to 1,000, by title and folder.
-Choosing one opens a new tab in its folder with your usual shell and runs `claude --resume` there. If
-Trama already resumed it and it still runs, it goes to that tab. One you started by hand, or from
-another Trama window, is opened again in a new tab. One whose folder is gone, or on Windows is on the
-network, is not resumed, nor is any when your shell goes to another folder as it starts. A notice says
-why. In WSL, `sh` and shells Trama does not know, a session counts as running until its shell ends. With
-WSL as your usual shell, Claude Code does not find the sessions kept on Windows.
+The search also lists your Claude Code and Codex sessions together, newest first, up to 1,000, by
+title and folder, and each row says which agent it is from. Choosing one opens a new tab in its
+folder with your usual shell and runs `claude --resume` or `codex resume` there. If Trama already
+resumed it and it still runs, it goes to that tab. One you started by hand, or from another Trama
+window, is opened again in a new tab. One whose folder is gone, or on Windows is on the network, is
+not resumed, nor is any when your shell goes to another folder as it starts. A notice says why. In
+WSL, `sh` and shells Trama does not know, a session counts as running until its shell ends. With WSL
+as your usual shell, neither agent finds the sessions kept on Windows. Sessions of Codex's subagents
+and archived ones are not listed. A Claude Code conversation that you brought into Codex shows twice,
+once for each agent, because each can go on with its own copy.
 
-When you open the search, Trama reads the start and the end of the newest session files in
-`~/.claude/projects`, or in `projects` in the folder `CLAUDE_CONFIG_DIR` names, for each title and
-folder and, without a title, the last message. All of it stays on this computer: Trama sends none of
-it and writes no title or id to any file. Your shell can keep the command, with the id, in its own
-history, and the new tab's folder is remembered like that of any tab. Claude Code's session files
-are not a public format, so a new version of it can leave the list empty.
+When you open the search, Trama reads the start and the end of the newest Claude Code session files
+in `~/.claude/projects`, or in `projects` in the folder `CLAUDE_CONFIG_DIR` names, for each title and
+folder and, without a title, the last message. Of Codex, it reads its list of names,
+`session_index.jsonl`, and the start of the newest session files in `~/.codex/sessions`, packed ones
+too, for each title and folder and, without a name, the first message. When `CODEX_HOME` names a
+folder, Trama looks there instead of in `~/.codex`. All of it stays on this computer: Trama sends none
+of it and writes no title or id to any file. Your shell can keep the command, with the id, in its own
+history, and the new tab's folder is remembered like that of any tab. Neither agent's session files
+are a public format, so a new version of one can leave its sessions out of the list.
 
 The button beside **+** makes a new group with a new tab in it; type its name and press Enter. Rest
 the pointer on a button to see what it does. The gear beside the buttons at the top opens the
@@ -223,8 +229,10 @@ Blood is pre-alpha and changes without notice, so `package.blood` pins the exact
 | `src/picker.blood` | The box of the command palette and the search: what it lists, how typing narrows it and its keys |
 | `src/files.blood` | Which files the search lists, and how their paths are written for each shell |
 | `src/finder.blood` | The thread that looks for those files |
-| `src/claude.blood` | Which Claude Code sessions there are, and the command that resumes one |
-| `src/claude_finder.blood` | The thread that reads those sessions |
+| `src/agent.blood` | What the sessions of any agent need: finding the newest, the folder and the command that resumes one |
+| `src/claude.blood` | Reading a Claude Code session |
+| `src/codex.blood` | Reading a Codex session, packed or not |
+| `src/agent_finder.blood` | The thread that reads the sessions |
 | `src/resume.blood` | When a session is resumed, and when it is over |
 | `src/command.blood` | What a person can ask for |
 | `src/keys.blood` | The shortcut of each action, and reading and matching them |

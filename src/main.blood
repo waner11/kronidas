@@ -1,5 +1,5 @@
 /// The program: one window, and a loop in one thread that moves bytes between shells and panes. Only
-/// files and Claude Code's sessions are looked for in others.
+/// files and the sessions of agents are looked for in others.
 namespace trama
 
 pub const VERSION: str = "0.1.0"
@@ -100,10 +100,10 @@ struct App {
     asked: Option<FileAsk>
     /// The number of the newest ask, which tells its answers from those of older ones.
     ask_number: u64
-    /// Runs while the sessions of Claude Code are read.
-    claude: Option<ClaudeFinder>
+    /// Runs while the sessions of agents are read.
+    sessions: Option<AgentFinder>
     /// The session just chosen in the search.
-    to_resume: Option<ClaudeSession>
+    to_resume: Option<AgentSession>
     /// The sessions waiting or running in a pane. Never saved.
     resumed: Vec<Resumed>
 }
@@ -207,7 +207,7 @@ fn run(folder: str) -> u8 needs { DesktopSys, std.sys.Env, std.sys.Fs, std.sys.S
         leaving: []
         asked: .None
         ask_number: 0
-        claude: .None
+        sessions: .None
         to_resume: .None
         resumed: []
         home
@@ -260,7 +260,7 @@ fn run(folder: str) -> u8 needs { DesktopSys, std.sys.Env, std.sys.Fs, std.sys.S
     drop_lock(move lock)
     // The window has gone, so a folder that is slow to read holds nothing up.
     if move app.finder is .Some(f) { std.sys.Thread.join(f.stop()) }
-    if move app.claude is .Some(f) { std.sys.Thread.join(f.stop()) }
+    if move app.sessions is .Some(f) { std.sys.Thread.join(f.stop()) }
     for thread in move app.leaving { std.sys.Thread.join(move thread) }
     0
 }
@@ -420,7 +420,8 @@ fn App.apply_metrics(mut app: App) needs { ui.WindowHost } {
 
 // Panes and their shells.
 
-fn App.start_pane(mut app: App, id: PaneId, shell: u64, folder: str) needs { std.sys.Env, std.sys.Fs, std.sys.Clock, std.os.Libc, pty.PtySys, ui.WindowHost } {
+/// `more` goes into the environment of the shell.
+fn App.start_pane(mut app: App, id: PaneId, shell: u64, folder: str, more: [(str, str)] = []) needs { std.sys.Env, std.sys.Fs, std.sys.Clock, std.os.Libc, pty.PtySys, ui.WindowHost } {
     let cwd = start_folder(folder, app.home)
     let m = app.metrics()
     let area = app.model.layout().rect_of(id) ?? app.model.content()
@@ -434,7 +435,7 @@ fn App.start_pane(mut app: App, id: PaneId, shell: u64, folder: str) needs { std
     let ended = false
     try {
         let before = children()
-        let session = app.shells[which].start(cwd, size, app.hooks)?
+        let session = app.shells[which].start(cwd, size, app.hooks, more)?
         let pid = ""
         for child in children() { if !before.contains(child) { pid = child.clone() } }
         app.running.push(Running { id, session: move session, pid, started: now, failed: false })
@@ -640,7 +641,7 @@ fn App.command(mut app: App, c: Command) needs { std.sys.Env, std.sys.Fs, std.sy
     app.model.menu = .None
     // Taken while the box is open. A path starts at the folder it was found in, with quotes for its shell.
     let path: Option<str> = if c is .WritePath(id) && same_place(app.asked, app.files_wanted()) && app.model.picker is .Some(p) { p.file(id) } else { .None }
-    let session: Option<ClaudeSession> = if c is .ResumeSession(id) && app.model.picker is .Some(p) { p.session(id) } else { .None }
+    let session: Option<AgentSession> = if c is .ResumeSession(id) && app.model.picker is .Some(p) { p.session(id) } else { .None }
     app.model.picker = .None
     let active = app.model.ws.tabs[app.model.ws.active].id
     let focused = app.model.ws.tabs[app.model.ws.active].focused
@@ -818,32 +819,38 @@ fn App.join_finished(mut app: App) {
     }
 }
 
-// Claude Code's sessions.
+// Agents' sessions.
 
 /// Reads the sessions once for each time the search opens, and lists what has come.
 fn App.list_sessions(mut app: App) needs { std.sys.Env, std.sys.Fs, std.sys.Threads } {
     if !(app.model.picker is .Some(open) && open.finds == .Places) {
-        app.stop_claude()
+        app.stop_sessions()
         return
     }
     let .Some(p) = std.mem.replace(mut app.model.picker, .None) else { return }
     if !p.asked_sessions {
         p.asked_sessions = true
-        let folder = claude_folder(std.sys.Env.var("CLAUDE_CONFIG_DIR") ?? "", app.home)
-        let older = std.mem.replace(mut app.claude, ClaudeFinder.start(folder, std.os.target() is .Windows))
+        let claude = claude_folder(std.sys.Env.var("CLAUDE_CONFIG_DIR") ?? "", app.home)
+        let codex = codex_folder(codex_home_here() ?? std.sys.Env.var("CODEX_HOME") ?? "", app.home)
+        let older = std.mem.replace(mut app.sessions, AgentFinder.start(claude, codex, std.os.target() is .Windows))
         if move older is .Some(f) { app.leaving.push(f.stop()) }
     }
     // Asked before taking, so what is sent in between is not lost.
-    let ended = app.claude is .Some(f) && f.has_ended()
-    let came: Vec<ClaudeSession> = if app.claude is .Some(f) { f.take() } else { [] }
+    let ended = app.sessions is .Some(f) && f.has_ended()
+    let came: Vec<AgentSession> = if app.sessions is .Some(f) { f.take() } else { [] }
     if !came.is_empty() { app.dirty = true }
     for session in move came { p.add_session(move session, app.home) }
     app.model.picker = .Some(move p)
-    if ended { app.stop_claude() }
+    if ended { app.stop_sessions() }
 }
 
-fn App.stop_claude(mut app: App) {
-    if std.mem.replace(mut app.claude, .None) is .Some(f) { app.leaving.push(f.stop()) }
+/// `CODEX_HOME` in full, when it is relative: from the folder of a session it would lead elsewhere.
+fn codex_home_here() -> Option<str> needs { std.sys.Env, std.sys.Fs } {
+    full_codex_home(std.sys.Env.var("CODEX_HOME") ?? "", std.os.target() is .Windows)
+}
+
+fn App.stop_sessions(mut app: App) {
+    if std.mem.replace(mut app.sessions, .None) is .Some(f) { app.leaving.push(f.stop()) }
 }
 
 /// Types the command of each session whose shell is ready, forgets those that are over, and opens
@@ -851,7 +858,7 @@ fn App.stop_claude(mut app: App) {
 fn App.resume_sessions(mut app: App, now: u64) needs { DesktopSys, std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Clock, std.os.Libc, pty.PtySys, ui.WindowHost } {
     let i: u64 = 0
     while i < app.resumed.len() {
-        let (id, pane) = (app.resumed[i].id, app.resumed[i].pane)
+        let (agent, id, pane) = (app.resumed[i].agent, app.resumed[i].id, app.resumed[i].pane)
         let due: ResumeDue = .Over
         let kind: ShellKind = .Other
         if app.running_index(pane) is .Some(_) && app.model.pane(pane) is .Some(p) {
@@ -867,12 +874,12 @@ fn App.resume_sessions(mut app: App, now: u64) needs { DesktopSys, std.sys.Env, 
             let _ = app.resumed.try_remove(i)
             continue
         }
-        if due is .Type { app.send(pane, std.bytes.of_str("${resume_command(id, kind)}\r")) }
+        if due is .Type { app.send(pane, std.bytes.of_str("${resume_command(agent, id, kind)}\r")) }
         i += 1
     }
     let .Some(chosen) = std.mem.replace(mut app.to_resume, .None) else { return }
     app.dirty = true
-    if resumed_in(app.resumed, chosen.id) is .Some(pane) {
+    if resumed_in(app.resumed, chosen.agent, chosen.id) is .Some(pane) {
         app.command(.GoTo(.Pane(pane)))
         return
     }
@@ -882,10 +889,11 @@ fn App.resume_sessions(mut app: App, now: u64) needs { DesktopSys, std.sys.Env, 
         .Gone => app.model.notice = [FOLDER_GONE]
         .Here(at) => {
             let (_, pane) = app.model.ws.add_tab(.None)
-            app.start_pane(pane, 0, at)
+            let more: Vec<(str, str)> = if chosen.agent is .Codex && codex_home_here() is .Some(full) { [("CODEX_HOME", full)] } else { [] }
+            app.start_pane(pane, 0, at, more)
             let cwd = if app.model.pane(pane) is .Some(p) { app.model.panes[p].cwd.clone() } else { "" }
             match opened_in(app.running_index(pane) is .Some(_), cwd, at) {
-                .ThatFolder => app.resumed.push(Resumed { id: chosen.id, pane, folder: at, step: .Waiting { since: now } })
+                .ThatFolder => app.resumed.push(Resumed { agent: chosen.agent, id: chosen.id, pane, folder: at, step: .Waiting { since: now } })
                 .AnotherFolder => app.model.notice = [FOLDER_GONE]
                 // The pane says so itself.
                 .NoShell => {}
