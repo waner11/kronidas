@@ -526,7 +526,7 @@ fn draw_picker(p: Picker, w: f32, h: f32, look: Palette, mut v: ui.View<Command>
     let faint = v.style(ui.Style { overlay: true, blocks_input: false, color: .Some(look.muted), font: ui.Font.sized(12.5, ui.FACE_REGULAR) })
     place(mut v, "picker", 0, r, card) { mut v =>
         draw_picker_head(p, found.len(), r.w, look, mut v)
-        if p.finds == .Places { draw_kinds(p.kind, r.w, look, mut v) }
+        if p.finds == .Places { draw_kinds(p.kind, r.w, row, chosen, look, mut v) }
         fill(mut v, "picker_line", 0, Rect { x: 0.0, y: head, w: r.w, h: 1.0 }, look.line, 0.0)
         let wide = r.w - 10.0
         // The line under the typed text takes the first of the 6 points around the rows.
@@ -598,12 +598,9 @@ fn draw_picker(p: Picker, w: f32, h: f32, look: Palette, mut v: ui.View<Command>
     }
 }
 
-/// The row under the typed text that says what the search looks for.
-fn draw_kinds(kind: SearchKind, width: f32, look: Palette, mut v: ui.View<Command>) {
+/// The row under the typed text that says what the search looks for, in the styles of the rows of the list.
+fn draw_kinds(kind: SearchKind, width: f32, other: ui.StyleId, chosen: ui.StyleId, look: Palette, mut v: ui.View<Command>) {
     let font = ui.Font.sized(12.0, ui.FACE_REGULAR)
-    let other = v.style(ui.Style { overlay: true, blocks_input: false, radius: 6.0, hover_bg: .Some(look.raised) })
-    let chosen_bg = ui.Color.with_alpha(look.accent, 0.22)
-    let chosen = v.style(ui.Style { overlay: true, blocks_input: false, radius: 6.0, bg: .Some(chosen_bg), hover_bg: .Some(chosen_bg) })
     let ink = v.style(ui.Style { overlay: true, blocks_input: false, color: .Some(look.text), font })
     let faint = v.style(ui.Style { overlay: true, blocks_input: false, color: .Some(look.muted), font })
     for i in 0..SEARCH_KINDS.len() {

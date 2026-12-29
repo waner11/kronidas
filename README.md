@@ -25,7 +25,7 @@ A light terminal with vertical and horizontal tabs, tab groups and split panes, 
 - A command palette: type part of an action's name and run it.
 - A search box for your tabs and groups: type part of a name, a folder or a shell and go there.
   It also finds files under the folder of the pane. It finds your Claude Code and Codex sessions too,
-  and resumes one in a new tab. It is always in view at the top, and it can look for one kind only.
+  and resumes one in a new tab. It is always in view at the top, and you can narrow it to one kind.
 - New tabs and panes open in the folder you are in. WSL, and plain sh outside Linux, do not report it.
 - Your tabs, groups, panes, folders, text size and layout come back when you reopen it. Each shell
   starts when you first look at its tab, so remembered tabs cost next to nothing.

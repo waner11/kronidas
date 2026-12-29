@@ -5,7 +5,7 @@ namespace trama
 /// What the box looks for.
 @derive(Copy, Eq, Show) pub enum Finds { Actions, Places }
 
-/// How far the files of the typed text have been looked for.
+/// How far the files of the typed text, or the sessions, have been looked for. Only files have a limit.
 @derive(Copy, Eq, Show) pub enum Looking { No, Yes, Done, Limit }
 
 /// The one kind of result the search lists, or all of them. Tabs come with their groups.
