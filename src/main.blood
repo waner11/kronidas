@@ -150,7 +150,7 @@ fn run(folder: str) -> u8 needs { DesktopSys, std.sys.Env, std.sys.Fs, std.sys.S
     let fresh = reopened is .None
     let opened = move reopened ?? Opened { ws: Workspace.new(), waiting: [] }
     let strip: Strip = if saved.horizontal { .Horizontal } else { .Vertical }
-    let model = Model { ws: move opened.ws, panes: [], waiting: move opened.waiting, strip, side_w: saved.side_width, scroll: 0, w, h, menu: .None, picker: .None, rename: .None, hint: .None, drop: .None, commands: [], look: palette(settings), notice: [] }
+    let model = Model { ws: move opened.ws, panes: [], waiting: move opened.waiting, strip, side_w: saved.side_width, scroll: 0, w, h, menu: .None, picker: .None, rename: .None, hint: .None, drop: .None, commands: [], search_key: "", look: palette(settings), notice: [] }
     let app = App {
         model: move model
         running: []
@@ -267,6 +267,8 @@ fn App.use_settings(mut app: App, move next: Settings) needs { std.sys.Env, std.
     // Text that was zoomed stays zoomed by as much.
     app.font_pt = std.f32.min(FONT_MAX, std.f32.max(FONT_MIN, next.font_pt + app.font_pt - app.settings.font_pt))
     app.settings = move next
+    let opens = shortcuts_of(.OpenSearch, app.settings.keys, app.mac)
+    app.model.search_key = if opens.is_empty() { "" } else { opens[0].clone() }
     let (shells, found) = find_shells(app.settings.shell)
     app.shells = move shells
     app.model.menu = .None
