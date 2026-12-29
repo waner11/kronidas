@@ -43,7 +43,8 @@ pub const SESSIONS_MOST: u64 = 1000
 /// One step of a search. `Passed` gives no session, so whoever asks gets a turn in between.
 pub enum AgentStep { Session(AgentSession), Passed, End }
 
-priv struct AgentFile { agent: Agent, id: std.Uuid, path: str, changed: i64 }
+/// Of the files of one session, the one with the greatest `version` counts, and then the newest.
+priv struct AgentFile { agent: Agent, id: std.Uuid, version: str, path: str, changed: i64 }
 
 @derive(Copy)
 priv enum AgentStage { Start, Folders, Files }
@@ -109,8 +110,9 @@ pub fn AgentSearch.next(mut s: AgentSearch) -> AgentStep needs { std.sys.Fs } {
                         .Codex => codex_id(entry.name),
                     }
                     let .Some(id) = named else { continue }
+                    let version = if folder.agent is .Codex { codex_version(entry.name) } else { "" }
                     let found = std.sys.Fs.stat(path) catch { std.sys.IoError { .. } => { continue } }
-                    s.files.push(AgentFile { agent: folder.agent, id, path: move path, changed: found.modified.ns })
+                    s.files.push(AgentFile { agent: folder.agent, id, version: move version, path: move path, changed: found.modified.ns })
                 }
             }
         }
@@ -134,17 +136,19 @@ pub fn AgentSearch.next(mut s: AgentSearch) -> AgentStep needs { std.sys.Fs } {
 /// One file for each agent and id. The search limits sessions and not files, because files that give
 /// none, such as those of subagents, would take the places of the person's own.
 priv fn newest_first(move files: Vec<AgentFile>) -> Vec<AgentFile> {
-    // With one time, the order of the paths puts `x.jsonl` before `x.jsonl.zst`. Codex prefers it too.
-    files.sort_by({ (a: AgentFile, b: AgentFile) -> Ordering =>
-        if a.changed == b.changed { a.path.cmp(b.path) } else { b.changed.cmp(a.changed) }
-    })
+    // The file of each session is chosen first, and by its name: a copy of the files can change their times.
+    files.sort_by({ (a: AgentFile, b: AgentFile) -> Ordering => b.version.cmp(a.version).then(by_time(a, b)) })
     let seen = std.Set.new<(Agent, std.Uuid)>()
     let kept: Vec<AgentFile> = []
     for file in move files {
         if seen.insert((file.agent, file.id)) { kept.push(move file) }
     }
+    kept.sort_by({ (a: AgentFile, b: AgentFile) -> Ordering => by_time(a, b) })
     kept
 }
+
+/// With one time, the order of the paths puts `x.jsonl` before `x.jsonl.zst`. Codex prefers it too.
+priv fn by_time(a: AgentFile, b: AgentFile) -> Ordering { b.changed.cmp(a.changed).then(a.path.cmp(b.path)) }
 
 /// The first `start` bytes of a file and its last `end` bytes. A file no longer than both is given
 /// whole in the first part, with the second empty.

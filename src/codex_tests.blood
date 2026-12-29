@@ -69,6 +69,10 @@ test "a Codex session's id is in its file's name, whole and nothing else" {
     for name in ["$d$a.jsonl", "$d$a.jsonl.zst", "$d${a}_$b.jsonl", "$d${a}_$b.jsonl.zst"] {
         assert codex_id(name) is .Some(found) && found.text() == a
     }
+    assert codex_version("$d$a.jsonl") == "2026-12-20T19-59-28$a"
+    assert codex_version("$d$a.jsonl.zst") == "2026-12-20T19-59-28$a"
+    assert codex_version("$d${a}_$b.jsonl") == "2026-12-20T19-59-28$b"
+    assert codex_version("$d${a}_$b.jsonl.zst") == "2026-12-20T19-59-28$b"
     let (big_a, big_b) = ("0B9C1F52-7A3E-4D18-9C60-5F2E8A1B7D31", "0B9C1F52-7A3E-4D18-9C60-5F2E8A1B7D32")
     for name in [
         "$d$big_a.jsonl", "$d${a}_$big_b.jsonl", "$d${big_a}_$b.jsonl", "$a.jsonl", "$d$a", "$d$a.zst", "$d$a.jsonl.bak",
@@ -78,6 +82,41 @@ test "a Codex session's id is in its file's name, whole and nothing else" {
     ] { assert codex_id(name) is .None }
     assert codex_folder("", "/home/ana") == "/home/ana/.codex"
     assert codex_folder("/x", "/home/ana") == "/x"
+}
+
+/// Answers as the disk of a computer does to a program that runs in `C:\w` on Windows and in `/w` elsewhere.
+priv layer RunsInW: std.sys.Fs needs { std.sys.Fs } {
+    fn resolve(path: str) -> str fails { std.sys.IoError } {
+        match path {
+            "own" => "/w/own",
+            "own\\" | "C:own" | "\\w\\own" => "\\\\?\\C:\\w\\own",
+            "Z:own" => "\\\\?\\UNC\\server\\share\\own",
+            _ => {
+                let _ = std.sys.Fs.stat("/none")?
+                path.clone()
+            }
+        }
+    }
+    ..
+}
+
+test "a folder of Codex that depends on where it is read is given in full" {
+    provide { std.sys.MemFs } {
+        provide { RunsInW } {
+            assert full_codex_home("own", false) is .Some(full) && full == "/w/own"
+            for set in ["own\\", "C:own", "\\w\\own"] { assert full_codex_home(set, true) is .Some(full) && full == "C:\\w\\own" }
+            assert full_codex_home("Z:own", true) is .Some(full) && full == "\\\\server\\share\\own"
+            for windows in [false, true] {
+                assert full_codex_home("", windows) is .None
+                assert full_codex_home("none", windows) is .None
+            }
+        }
+        // One that is whole stays as it is, and the disk is not asked.
+        provide { DiskNotAsked } {
+            assert full_codex_home("/w/own", false) is .None
+            for set in ["C:\\own", "C:/own", "\\\\server\\own"] { assert full_codex_home(set, true) is .None }
+        }
+    }
 }
 
 test "a Codex session is called by its name, or else by its first message" {
@@ -163,6 +202,39 @@ test "what Codex adds to a message is no title" {
     assert codex_title(codex_said(asked), "")? == "fix ## My request for Codex: it"
     assert codex_title(codex_item("{\"type\":\"text\",\"text\":\"$asked\"}"), "")? == "fix ## My request for Codex: it"
     assert codex_title("${codex_said("$files## My request for Codex:\\n ")}\n$message", "")? == "message"
+    let chats = "## Referenced chats with Codex:\\n[]\\n## My request for Codex:\\nread them"
+    assert codex_title(codex_said(chats), "")? == "read them"
+    assert codex_title(codex_said("## My request for Codex:\\nalone"), "")? == "alone"
+}
+
+test "a message that quotes what Codex adds is a whole title" {
+    for (written, title) in [
+        ("Explain the heading ## My request for Codex:", "Explain the heading ## My request for Codex:"),
+        ("Explain this:\\n## My request for Codex:\\nfix it", "Explain this: ## My request for Codex: fix it"),
+        ("# Notes\\nabout ## My request for Codex: here", "# Notes about ## My request for Codex: here"),
+        ("# Notes", "# Notes"),
+    ] {
+        assert codex_title("${codex_said(written)}\n${codex_said("next")}", "")? == title
+        assert codex_title(codex_item("{\"type\":\"text\",\"text\":\"$written\"}"), "")? == title
+    }
+}
+
+test "a command brought over from Claude Code is called as it was typed" {
+    let message = "<command-message>review-pr</command-message>"
+    let name = "<command-name>/review-pr</command-name>"
+    let args = "<command-args>44 --auto</command-args>"
+    for (written, title) in [
+        ("$message\\n$name\\n$args", "/review-pr 44 --auto"),
+        ("$name\\n            $message\\n            $args", "/review-pr 44 --auto"),
+        ("<command-name>/clear</command-name>\\n<command-message>clear</command-message>\\n<command-args></command-args>", "/clear"),
+        ("$message\\n$name", "/review-pr"),
+        ("$message and more", "$message and more"),
+        ("$message<command-name>/cut", "$message<command-name>/cut"),
+        ("Explain $name", "Explain $name"),
+    ] {
+        assert codex_title(codex_said(written), "")? == title
+        assert codex_title(codex_item("{\"type\":\"text\",\"text\":\"$written\"}"), "")? == title
+    }
 }
 
 test "sessions that Codex started for itself are left out" {

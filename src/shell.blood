@@ -70,9 +70,11 @@ pub fn start_folder(folder: str, home: str) -> str needs { std.sys.Fs } {
     if full.starts_with("\\\\?\\") { full[4..full.len()].clone() } else { full }
 }
 
-/// `hooks` is the folder `write_hooks` filled, or empty to leave bash and zsh as they are.
-pub fn Shell.start(shell: Shell, cwd: str, size: vt.GridSize, hooks: str) -> ui.terminal.LocalSession needs { std.sys.Env, pty.PtySys, std.os.Libc } fails { std.sys.IoError } {
+/// `hooks` is the folder `write_hooks` filled, or empty to leave bash and zsh as they are. `more` goes
+/// into the environment too.
+pub fn Shell.start(shell: Shell, cwd: str, size: vt.GridSize, hooks: str, more: [(str, str)]) -> ui.terminal.LocalSession needs { std.sys.Env, pty.PtySys, std.os.Libc } fails { std.sys.IoError } {
     let env: Vec<(str, str)> = [("TERM_PROGRAM", "Trama"), ("TERM_PROGRAM_VERSION", VERSION)]
+    for (name, value) in more { env.push((name.clone(), value.clone())) }
     let args: Vec<str> = if std.os.target() is .Windows && !shell.login { [] } else if shell.login { ["-l", "-i"] } else { ["-i"] }
     match shell.kind {
         .PowerShell => {

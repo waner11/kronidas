@@ -34,7 +34,7 @@ test "the command holds nothing but the id" {
     }
 }
 
-priv fn agent_file(agent: Agent, path: str, id: std.Uuid, changed: i64) -> AgentFile { AgentFile { agent, id, path: path.clone(), changed } }
+priv fn agent_file(agent: Agent, path: str, id: std.Uuid, changed: i64) -> AgentFile { AgentFile { agent, id, version: "", path: path.clone(), changed } }
 
 /// The paths `newest_first` leaves of these files.
 priv fn in_order(move files: Vec<AgentFile>) -> Vec<str> { newest_first(move files).map { f => f.path.clone() } }
@@ -123,6 +123,30 @@ test "a search lists the sessions of both agents, the newest first" {
             assert agents_found(mut search) == found
             assert search.next() is .End
             assert search.next() is .End
+        }
+    }
+}
+
+test "a conversation with several files is read from the one Codex would resume" {
+    let day = "/x/sessions/2026/12/20"
+    // The times of the two files say nothing, as after they are copied.
+    let times: [(i64, i64); 3] = [(1, 5), (5, 5), (9, 5)]
+    let (early, late) = ("$day/rollout-2026-12-20T10-00-00-${made_id(1)}", "$day/rollout-2026-12-20T11-00-00-${made_id(1)}")
+    for (old, new) in [
+        ("$early.jsonl", "${late}_${made_id(2)}.jsonl"),
+        ("${early}_${made_id(3)}.jsonl", "${late}_${made_id(2)}.jsonl"),
+        ("${late}_${made_id(2)}.jsonl", "${late}_${made_id(3)}.jsonl"),
+        ("$late.jsonl", "${late}_${made_id(2)}.jsonl"),
+    ] {
+        for (old_time, new_time) in times {
+            provide { std.sys.MemFs } {
+                put_at(old, codex_talk("old"), old_time)?
+                put_at(new, codex_talk("new"), new_time)?
+                put_at(rollout("/x", "2026/12/20", 4), codex_talk("newer"), 6)?
+                put_at(rollout("/x", "2026/12/20", 5), codex_talk("older"), 4)?
+                let search = AgentSearch.new("/c", "/x", false)
+                assert titles_found(mut search) == ["newer", "new", "older"]
+            }
         }
     }
 }

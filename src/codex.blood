@@ -7,6 +7,20 @@ pub fn codex_folder(home_set: str, home: str) -> str {
     if home_set.is_empty() { "$home/.codex" } else { home_set.clone() }
 }
 
+/// `home_set` in full, when it is a path that depends on where it is read. Codex reads it in the folder
+/// where a session is resumed, which is not the one Trama runs in.
+pub fn full_codex_home(home_set: str, windows: bool) -> Option<str> needs { std.sys.Fs } {
+    if home_set.is_empty() || is_whole_path(home_set, windows) { return .None }
+    let full = std.sys.Fs.resolve(home_set) catch { std.sys.IoError { .. } => { return .None } }
+    .Some(usual_path(full))
+}
+
+/// A path of Windows as people write it. In the long form `/` separates nothing.
+priv fn usual_path(full: str) -> str {
+    if full.starts_with("\\\\?\\UNC\\") { return "\\\\${full[8..full.len()]}" }
+    if full.starts_with("\\\\?\\") { full[4..full.len()].clone() } else { full.clone() }
+}
+
 /// The id in the name of a session's file: `rollout-<date>-<id>.jsonl`, packed when `.zst` follows.
 priv fn codex_id(name: str) -> Option<std.Uuid> {
     // A cut inside a letter would stop the program.
@@ -21,6 +35,13 @@ priv fn codex_id(name: str) -> Option<std.Uuid> {
     // and the one to resume.
     if ids.len() != 74 || ids.byte(37) != '_' || whole_id(ids[38..74]) is .None { return .None }
     whole_id(ids[1..37])
+}
+
+/// Orders the files of one conversation, whose names `codex_id` took: the last is the one Codex resumes.
+/// It goes by the date in the name and then by the last id.
+priv fn codex_version(name: str) -> str {
+    let end = name.len() - if name.ends_with(".zst") { 10 } else { 6 }
+    "${name[8..27]}${name[end - 36..end]}"
 }
 
 /// How much of a file is read, and how much text it can unpack to. It is the longest block of the
@@ -115,7 +136,7 @@ priv fn is_for_a_person(payload: std.json.Cursor) -> bool fails { std.json.Bad }
     source.get_field("subagent")? is .None && source.get_field("internal")? is .None
 }
 
-/// The editor extension of Codex puts the open files before this mark, and what the person wrote after it.
+/// Codex can put context before a request, such as the files open in an editor, and then this mark.
 priv const REQUEST_MARK: str = "## My request for Codex:"
 
 /// What the person wrote, if `line` is a message of theirs. Lines of type `response_item` are not: Codex
@@ -125,8 +146,25 @@ priv fn person_message(line: [u8]) -> str {
     if !(text_field(line, "type") is .Some(kind) && kind == "event_msg") { return "" }
     let found: Option<str> = try { event_text(line)? } catch { std.json.Bad { .. } => .None }
     let message = found ?? ""
-    let mark = message.find(REQUEST_MARK) catch { NotFound { .. } => { return message } }
+    // A person can quote the mark. What Codex adds starts with a heading and has the mark on a line of its own.
+    if !message.starts_with("#") { return typed_command(message) }
+    let mark = "\n$message".find("\n$REQUEST_MARK") catch { NotFound { .. } => { return message } }
     message[mark + REQUEST_MARK.len()..message.len()].clone()
+}
+
+/// A command of Claude Code as the person typed it. Codex keeps the tags around its parts when it brings
+/// a conversation over.
+priv fn typed_command(message: str) -> str {
+    if !message.starts_with("<command-message>") && !message.starts_with("<command-name>") { return message.clone() }
+    let name = in_tag(message, "command-name")
+    if name.is_empty() { message.clone() } else { "$name ${in_tag(message, "command-args")}" }
+}
+
+priv fn in_tag(text: str, tag: str) -> str {
+    let from = text.find("<$tag>") catch { NotFound { .. } => { return "" } }
+    let rest = text[from + tag.len() + 2..text.len()]
+    let to = rest.find("</$tag>") catch { NotFound { .. } => { return "" } }
+    rest[0..to].clone()
 }
 
 /// The text of either form that a message of the person has.

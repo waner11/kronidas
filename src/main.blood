@@ -420,7 +420,8 @@ fn App.apply_metrics(mut app: App) needs { ui.WindowHost } {
 
 // Panes and their shells.
 
-fn App.start_pane(mut app: App, id: PaneId, shell: u64, folder: str) needs { std.sys.Env, std.sys.Fs, std.sys.Clock, std.os.Libc, pty.PtySys, ui.WindowHost } {
+/// `more` goes into the environment of the shell.
+fn App.start_pane(mut app: App, id: PaneId, shell: u64, folder: str, more: [(str, str)] = []) needs { std.sys.Env, std.sys.Fs, std.sys.Clock, std.os.Libc, pty.PtySys, ui.WindowHost } {
     let cwd = start_folder(folder, app.home)
     let m = app.metrics()
     let area = app.model.layout().rect_of(id) ?? app.model.content()
@@ -434,7 +435,7 @@ fn App.start_pane(mut app: App, id: PaneId, shell: u64, folder: str) needs { std
     let ended = false
     try {
         let before = children()
-        let session = app.shells[which].start(cwd, size, app.hooks)?
+        let session = app.shells[which].start(cwd, size, app.hooks, more)?
         let pid = ""
         for child in children() { if !before.contains(child) { pid = child.clone() } }
         app.running.push(Running { id, session: move session, pid, started: now, failed: false })
@@ -830,7 +831,7 @@ fn App.list_sessions(mut app: App) needs { std.sys.Env, std.sys.Fs, std.sys.Thre
     if !p.asked_sessions {
         p.asked_sessions = true
         let claude = claude_folder(std.sys.Env.var("CLAUDE_CONFIG_DIR") ?? "", app.home)
-        let codex = codex_folder(std.sys.Env.var("CODEX_HOME") ?? "", app.home)
+        let codex = codex_folder(codex_home_here() ?? std.sys.Env.var("CODEX_HOME") ?? "", app.home)
         let older = std.mem.replace(mut app.sessions, AgentFinder.start(claude, codex, std.os.target() is .Windows))
         if move older is .Some(f) { app.leaving.push(f.stop()) }
     }
@@ -841,6 +842,11 @@ fn App.list_sessions(mut app: App) needs { std.sys.Env, std.sys.Fs, std.sys.Thre
     for session in move came { p.add_session(move session, app.home) }
     app.model.picker = .Some(move p)
     if ended { app.stop_sessions() }
+}
+
+/// `CODEX_HOME` in full, when it is relative: from the folder of a session it would lead elsewhere.
+fn codex_home_here() -> Option<str> needs { std.sys.Env, std.sys.Fs } {
+    full_codex_home(std.sys.Env.var("CODEX_HOME") ?? "", std.os.target() is .Windows)
 }
 
 fn App.stop_sessions(mut app: App) {
@@ -883,7 +889,8 @@ fn App.resume_sessions(mut app: App, now: u64) needs { DesktopSys, std.sys.Env, 
         .Gone => app.model.notice = [FOLDER_GONE]
         .Here(at) => {
             let (_, pane) = app.model.ws.add_tab(.None)
-            app.start_pane(pane, 0, at)
+            let more: Vec<(str, str)> = if chosen.agent is .Codex && codex_home_here() is .Some(full) { [("CODEX_HOME", full)] } else { [] }
+            app.start_pane(pane, 0, at, more)
             let cwd = if app.model.pane(pane) is .Some(p) { app.model.panes[p].cwd.clone() } else { "" }
             match opened_in(app.running_index(pane) is .Some(_), cwd, at) {
                 .ThatFolder => app.resumed.push(Resumed { agent: chosen.agent, id: chosen.id, pane, folder: at, step: .Waiting { since: now } })
