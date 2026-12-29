@@ -80,6 +80,10 @@ struct App {
     x: f32
     y: f32
     dirty: bool
+    /// Whether the window has the keyboard, so the person is looking at it.
+    in_use: bool
+    /// What each tab showed when the window was last drawn.
+    states: Vec<Option<Status>>
     presented: u64
     busy_at: u64
     title: str
@@ -197,6 +201,8 @@ fn run(folder: str) -> u8 needs { DesktopSys, std.sys.Env, std.sys.Fs, std.sys.S
         x: 0.0
         y: 0.0
         dirty: true
+        in_use: false
+        states: []
         presented: 0
         busy_at: std.sys.Clock.now()
         title: ""
@@ -1128,6 +1134,7 @@ fn App.event(mut app: App, ev: ui.engine.HostEvent) needs { DesktopSys, std.sys.
         }
         app.scene_input(ev)
     } else if kind == ui.engine.EV_FOCUS || kind == ui.engine.EV_BLUR {
+        app.in_use = kind == ui.engine.EV_FOCUS
         app.drag = .None
         app.model.drop = .None
         app.scene_input(ev)
@@ -1558,8 +1565,16 @@ fn App.place_rows(mut app: App, p: u64, r: Rect, now: u64) {
     app.model.panes[p].state.metrics.pad_y = app.model.panes[p].rows().pad()
 }
 
+/// A finished state goes once the person has had its pane on screen.
+fn App.see(mut app: App) {
+    if !app.in_use { return }
+    let l = app.model.layout()
+    for i in 0..l.panes.len() { if app.model.pane(l.panes[i].pane) is .Some(p) { app.model.panes[p].reports.seen() } }
+}
+
 fn App.frame(mut app: App, now: u64) needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Clock, std.os.Libc, pty.PtySys, ui.WindowHost } {
     if app.model.ws.tabs.len() == 0 { return }
+    app.see()
     if app.dirty {
         app.start_waiting()
         if app.unsaved is .None { app.unsaved = .Some(now) }
@@ -1592,7 +1607,9 @@ fn App.frame(mut app: App, now: u64) needs { std.sys.Env, std.sys.Fs, std.sys.Pr
         }
     }
     let l = app.model.layout()
-    let changed = app.dirty
+    let states: Vec<Option<Status>> = []
+    for t in 0..app.model.ws.tabs.len() { states.push(app.model.tab_state(t)) }
+    let changed = app.dirty || states != app.states
     for i in 0..l.panes.len() {
         let .Some(p) = app.model.pane(l.panes[i].pane) else { continue }
         if app.model.panes[p].state.has_pending_snapshot() { app.model.panes[p].state.flush_snapshot() }
@@ -1604,6 +1621,7 @@ fn App.frame(mut app: App, now: u64) needs { std.sys.Env, std.sys.Fs, std.sys.Pr
     if !app.dirty && app.presented > 0 && now - app.presented < 8 * MS { return }
     for i in 0..l.panes.len() { if app.model.pane(l.panes[i].pane) is .Some(p) { app.place_rows(p, l.panes[i].rect, now) } }
     app.dirty = false
+    app.states = move states
     for i in 0..l.panes.len() { if app.model.pane(l.panes[i].pane) is .Some(p) { app.model.panes[p].state.dirty = false } }
     app.scene.invalidate()
     let kind = app.scene.step_host_with(app.model, mut app.sh, draw)
