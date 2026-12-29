@@ -1,0 +1,76 @@
+/// Looks for files in a thread, so a big folder or a slow disk never holds the window.
+namespace trama
+
+/// `number` is that of the ask it answers.
+pub enum FileAnswer { File { number: u64, file: FoundFile }, Done { number: u64, limited: bool } }
+
+pub linear struct Finder {
+    priv asks: std.sync.Sink<(u64, FileAsk)>
+    priv answers: std.sync.Channel<FileAnswer>
+    priv thread: std.sys.Thread<()>
+}
+
+/// Nothing when the system gives no thread.
+pub fn Finder.start() -> Option<Finder> needs { std.sys.Fs, std.sys.Threads } {
+    let asked = std.sync.Channel.unbounded<(u64, FileAsk)>()
+    let answers = std.sync.Channel.unbounded<FileAnswer>()
+    // Made before the thread starts: the asks close when their last sink goes.
+    let asks = asked.sink()
+    let answering = answers.sink()
+    match std.sys.Thread.spawn((move asked, move answering), { move ends => look_for_files(move ends.0, move ends.1) }) {
+        .Ok(thread) => .Some(Finder { asks: move asks, answers: move answers, thread: move thread }),
+        .Err(refused) => {
+            let std.sys.Thread.SpawnError { arg, .. } = move refused
+            std.sync.Channel.release(move arg.0)
+            std.sync.Sink.release(move arg.1)
+            std.sync.Sink.release(move asks)
+            std.sync.Channel.release(move answers)
+            .None
+        }
+    }
+}
+
+/// Takes the place of what was asked before. Never waits.
+pub fn Finder.ask(f: Finder, number: u64, ask: FileAsk) {
+    let _ = f.asks.send((number, ask.clone()))
+}
+
+/// What has come since the last time, without waiting. Answers to older asks can be among them.
+pub fn Finder.take(f: Finder) -> Vec<FileAnswer> {
+    let came: Vec<FileAnswer> = []
+    f.answers.drain(mut came)
+    came
+}
+
+/// Tells the thread to end and gives it back. It can still be reading a folder, so join it once it
+/// has finished.
+pub fn Finder.stop(move f: Finder) -> std.sys.Thread<()> {
+    let Finder { asks, answers, thread } = move f
+    std.sync.Sink.release(move asks)
+    std.sync.Channel.release(move answers)
+    thread
+}
+
+/// Answers the newest ask until nobody can ask any more.
+priv fn look_for_files(move asks: std.sync.Channel<(u64, FileAsk)>, move answers: std.sync.Sink<FileAnswer>) needs { std.sys.Fs } {
+    defer std.sync.Channel.release(move asks)
+    defer std.sync.Sink.release(move answers)
+    loop {
+        let newest = asks.recv() catch { std.sync.ChannelClosed { .. } => { return } }
+        while asks.try_recv() is .Ok(newer) { newest = newer }
+        let (number, ask) = move newest
+        let search = FileSearch.new(ask)
+        // A search that is dropped says nothing more, not even that it is done.
+        while asks.len() == 0 && !asks.is_closed() {
+            let (answer, last) = match search.next() {
+                .Passed => continue,
+                .File(file) => (FileAnswer.File { number, file: move file }, false),
+                .Limit => (FileAnswer.Done { number, limited: true }, true),
+                .End => (FileAnswer.Done { number, limited: false }, true),
+            }
+            // Nobody takes answers any more.
+            if answers.send(move answer) is .Err { return }
+            if last { break }
+        }
+    }
+}
