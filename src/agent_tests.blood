@@ -127,6 +127,20 @@ test "a search lists the sessions of both agents, the newest first" {
     }
 }
 
+test "a search takes the folders of its own system" {
+    let first = r#"{"type":"session_meta","payload":{"cwd":"C:\\w","source":"cli"}}"#
+    provide { std.sys.MemFs } {
+        put_at("/c/projects/w/${made_id(1)}.jsonl", "$IN_W\n", 4)?
+        put_at("/c/projects/w/${made_id(2)}.jsonl", "{\"cwd\":\"C:\\\\w\"}\n$TITLE_MADE\n", 3)?
+        put_at(rollout("/x", "2026/12/20", 3), codex_talk("elsewhere"), 2)?
+        put_at(rollout("/x", "2026/12/20", 4), "$first\n${codex_said("windows")}\n", 1)?
+        let on_windows = AgentSearch.new("/c", "/x", true)
+        assert agents_found(mut on_windows) == ["Claude Code: made", "Codex: windows"]
+        let elsewhere = AgentSearch.new("/c", "/x", false)
+        assert agents_found(mut elsewhere) == ["Claude Code: Untitled session", "Codex: elsewhere"]
+    }
+}
+
 test "sessions that are left out take no places" {
     provide { std.sys.MemFs } {
         put_at("/c/projects/w/${made_id(1)}.jsonl", "$IN_W\n{\"type\":\"ai-title\",\"aiTitle\":\"oldest\"}\n", 1)?

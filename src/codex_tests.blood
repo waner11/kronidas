@@ -74,6 +74,7 @@ test "a Codex session's id is in its file's name, whole and nothing else" {
         "$d$big_a.jsonl", "$d${a}_$big_b.jsonl", "$d${big_a}_$b.jsonl", "$a.jsonl", "$d$a", "$d$a.zst", "$d$a.jsonl.bak",
         "$d$a.jsonl.zst.tmp", " $d$a.jsonl", "$d$a .jsonl", "$d${a}_.jsonl", "$d${a}_${b}_$b.jsonl", "$d$a; calc.jsonl",
         "rollout-$a.jsonl", "rollout-ñ026-12-20T19-59-28-$a.jsonl", "rollout-ñ26-12-20T19-59-28-$a.jsonl", ".jsonl", "",
+        "rollaut-2026-12-20T19-59-28-$a.jsonl", "rollout-2026-12-20T19-59-28x$a.jsonl", "$d$a-$b.jsonl",
     ] { assert codex_id(name) is .None }
     assert codex_folder("", "/home/ana") == "/home/ana/.codex"
     assert codex_folder("/x", "/home/ana") == "/x"
@@ -130,10 +131,12 @@ test "the first message of a person is found in both of its forms" {
     let one = r#"{"type":"text","text":"one"}"#
     let two = r#"{"type":"text","text":"two"}"#
     let image = r#"{"type":"image","image_url":"data:x"}"#
+    let other = r#"{"type":"other","text":"other"}"#
     assert codex_title(codex_said("said"), "")? == "said"
     assert codex_title(codex_item(one), "")? == "one"
     assert codex_title(codex_item("$one,$two"), "")? == "one two"
     assert codex_title(codex_item("$image,$one"), "")? == "one"
+    assert codex_title(codex_item("$other,$one"), "")? == "one"
     assert codex_title("${codex_item(image)}\n${codex_said("next")}", "")? == "next"
     assert codex_title("${codex_item(one)}\n${codex_said("next")}", "")? == "one"
     assert codex_title("${codex_said("first")}\n${codex_said("second")}", "")? == "first"
@@ -166,6 +169,7 @@ test "sessions that Codex started for itself are left out" {
     for (source, listed) in [
         (r#""cli""#, true), (r#""vscode""#, true), (r#""exec""#, true), (r#""mcp""#, true), (r#""subagent""#, true),
         ("null", true), (r#"{"custom":"x"}"#, true), (r#"{"other":{"subagent":"review"}}"#, true), ("{}", true),
+        ("7", true), ("true", true), (r#"["subagent"]"#, true),
         (r#"{"subagent":"review"}"#, false), (r#"{"subagent":{"thread_spawn":{"depth":1}}}"#, false),
         (r#"{"internal":"x"}"#, false), (r#"{"other":1,"internal":{}}"#, false),
         (r#"{"custom":nothing}"#, false), ("", false),
