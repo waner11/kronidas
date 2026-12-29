@@ -1,0 +1,52 @@
+/// When the command that resumes a session is typed into a shell, and when what it started is over.
+namespace trama
+
+@derive(Copy)
+pub enum ResumeStep {
+    Waiting { since: u64 }
+    /// `at` is the newest mark when the command was typed, or nothing when no mark had come.
+    Typed { at: Option<u64> }
+}
+
+@derive(Copy)
+pub struct Resumed {
+    pub id: std.Uuid
+    pub pane: PaneId
+    pub step: ResumeStep
+}
+
+@derive(Copy)
+pub enum ResumeDue { Nothing, Type, Over }
+
+/// In nanoseconds: how long a shell gets to show a prompt.
+priv const PROMPT_WAIT: u64 = 10000000000
+
+/// What is due now in the pane of a resumed session, whose screen is `t`.
+pub fn Resumed.look(mut r: Resumed, t: vt.Terminal, kind: ShellKind, now: u64) -> ResumeDue {
+    match r.step {
+        .Waiting { since } => {
+            // `sh` and unknown shells mark no prompt, so there is nothing to wait for.
+            let marks_none = kind is .Sh || kind is .Other
+            if !marks_none && open_prompt(t) is .None && now - since < PROMPT_WAIT { return .Nothing }
+            r.step = .Typed { at: latest_mark(t) }
+            .Type
+        }
+        .Typed { at: .None } => {
+            // A slow shell shows its first prompt after the command was typed, and that prompt ends nothing.
+            r.step = .Typed { at: latest_mark(t) }
+            .Nothing
+        }
+        .Typed { at: .Some(mark) } => if folder_holds(t, .Some(mark)) { .Nothing } else { .Over },
+    }
+}
+
+priv fn latest_mark(t: vt.Terminal) -> Option<u64> {
+    let newest = newest_mark(t)
+    if newest == 0 { .None } else { .Some(newest) }
+}
+
+/// The pane where that session is waiting or running.
+pub fn resumed_in(all: [Resumed], id: std.Uuid) -> Option<PaneId> {
+    for i in 0..all.len() { if all[i].id == id { return .Some(all[i].pane) } }
+    .None
+}

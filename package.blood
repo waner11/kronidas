@@ -5,7 +5,7 @@ Package {
     toolchain: "0.0.24"
     entry: "trama.main"
     ffi: Ffi {
-        symbols: ["setenv", "SystemParametersInfoW", "trama_use_parent_console"]
+        symbols: ["setenv", "SystemParametersInfoW", "trama_use_parent_console", "GetDriveTypeA"]
         windows: Link {
             c_sources: ["src/conpty.c", "src/console.c"]
             libs: ["conpty"]
