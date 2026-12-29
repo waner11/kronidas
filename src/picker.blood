@@ -1,5 +1,5 @@
-/// The box that finds actions, or places and files: what it lists, how typing narrows it and what
-/// each key does.
+/// The box that finds actions, or places, sessions and files: what it lists, how typing narrows it and
+/// what each key does.
 namespace trama
 
 /// What the box looks for.
@@ -12,7 +12,7 @@ pub struct PickerItem {
     /// Tells a row from the others while the list changes.
     pub id: u64
     pub label: str
-    /// Finds the item too, without showing in its row.
+    /// Finds the item too, without showing in its row. For a session, its folder as people see it.
     pub also: str
     /// What shows at the right: the shortcuts in use, or the kind of place.
     pub note: str
@@ -20,6 +20,7 @@ pub struct PickerItem {
     /// The panes of a tab, the focused one first.
     pub panes: Vec<PickerPane>
     pub file: Option<FoundFile>
+    pub session: Option<ClaudeSession>
 }
 
 pub struct PickerPane {
@@ -40,7 +41,13 @@ pub struct Picker {
     pub top: u64
     /// What the wheel has turned since it last moved a row.
     pub wheel: Wheel
-    /// The rows of the files found, listed after the places.
+    /// The rows of the sessions that have come, newest first, listed after the places.
+    pub sessions: Vec<PickerItem>
+    /// Whether they have been asked for since the box opened.
+    pub asked_sessions: bool
+    /// Those of sessions start between the ids of the places and those of the files.
+    pub next_session: u64
+    /// The rows of the files found, listed last.
     pub files: Vec<PickerItem>
     pub looking: Looking
     /// The ids of the files that the search before found and this one has not yet.
@@ -60,7 +67,7 @@ pub fn Picker.places(m: Model, home: str) -> Picker {
 }
 
 priv fn Picker.listing(finds: Finds, move items: Vec<PickerItem>) -> Picker {
-    Picker { finds, items: move items, text: "", at: 0, top: 0, wheel: Wheel.new(), files: [], looking: .No, old: [], next_file: 1u64 << 63 }
+    Picker { finds, items: move items, text: "", at: 0, top: 0, wheel: Wheel.new(), sessions: [], asked_sessions: false, next_session: 1u64 << 62, files: [], looking: .No, old: [], next_file: 1u64 << 63 }
 }
 
 /// Shows other shortcuts and leaves the rest as it is. Places have none.
@@ -68,13 +75,14 @@ pub fn Picker.use_keys(mut p: Picker, mac: bool, keys: Vec<Binding>) {
     if p.finds == .Actions { p.items = picker_items(mac, keys) }
 }
 
-/// Lists the places open now and the files found, and keeps the same one chosen, or the one that
-/// took its row.
+/// Lists the places open now, the sessions and the files found, and keeps the same one chosen, or the
+/// one that took its row.
 pub fn Picker.refresh(mut p: Picker, m: Model, home: str) {
     if p.finds != .Places { return }
     let old = p.found()
     let chosen: Option<u64> = if p.at < old.len() { .Some(p.items[old[p.at]].id) } else { .None }
     p.items = place_items(m, home)
+    for i in 0..p.sessions.len() { p.items.push(p.sessions[i].clone()) }
     for i in 0..p.files.len() { p.items.push(p.files[i].clone()) }
     let found = p.found()
     for i in 0..found.len() {
@@ -90,7 +98,7 @@ fn picker_items(mac: bool, keys: Vec<Binding>) -> Vec<PickerItem> {
     let items: Vec<PickerItem> = []
     for a in actions(mac) {
         if a.command == .OpenPicker { continue }
-        items.push(PickerItem { id: items.len(), label: a.label.clone(), also: a.name.clone(), note: std.text.join(shortcuts_of(a.command, keys, mac), ", "), command: a.command, panes: [], file: .None })
+        items.push(PickerItem { id: items.len(), label: a.label.clone(), also: a.name.clone(), note: std.text.join(shortcuts_of(a.command, keys, mac), ", "), command: a.command, panes: [], file: .None, session: .None })
     }
     move items
 }
@@ -100,13 +108,13 @@ priv fn place_items(m: Model, home: str) -> Vec<PickerItem> {
     let entries = all_entries(m.ws)
     for i in 0..entries.len() {
         if entries[i] is .Group(id) && m.ws.group_index(id) is .Some(g) {
-            items.push(PickerItem { id: id.raw, label: m.group_label(g), also: "", note: "Group", command: .GoTo(.Group(id)), panes: [], file: .None })
+            items.push(PickerItem { id: id.raw, label: m.group_label(g), also: "", note: "Group", command: .GoTo(.Group(id)), panes: [], file: .None, session: .None })
         } else if entries[i] is .Tab(id) && m.ws.tab_index(id) is .Some(t) {
             let group = if m.ws.tabs[t].group is .Some(g) && m.ws.group_index(g) is .Some(at) { m.group_label(at) } else { "" }
             let focused = m.ws.tabs[t].focused
             let panes: Vec<PickerPane> = [picker_pane(m, focused, home)]
             for pane in m.ws.tabs[t].panes() { if pane != focused { panes.push(picker_pane(m, pane, home)) } }
-            items.push(PickerItem { id: id.raw, label: m.tab_label(m.ws.tabs[t]), also: group, note: "Tab", command: .GoTo(.Tab(id)), panes: move panes, file: .None })
+            items.push(PickerItem { id: id.raw, label: m.tab_label(m.ws.tabs[t]), also: group, note: "Tab", command: .GoTo(.Tab(id)), panes: move panes, file: .None, session: .None })
         }
     }
     move items
@@ -134,7 +142,21 @@ pub fn Picker.add_file(mut p: Picker, move file: FoundFile) {
     // Only `/` separates here: outside Windows a name can hold a `\`.
     let parts = file.path.split("/")
     let label = parts[parts.len() - 1].clone()
-    p.files.push(PickerItem { id, label: move label, also: "", note: "File", command: .WritePath(id), panes: [], file: .Some(move file) })
+    p.files.push(PickerItem { id, label: move label, also: "", note: "File", command: .WritePath(id), panes: [], file: .Some(move file), session: .None })
+}
+
+pub fn Picker.add_session(mut p: Picker, move s: ClaudeSession, home: str) {
+    let id = p.next_session
+    p.next_session += 1
+    p.sessions.push(PickerItem { id, label: s.title.clone(), also: short_folder(s.folder, home), note: "Claude Code", command: .ResumeSession(id), panes: [], file: .None, session: .Some(move s) })
+}
+
+/// The session of row `id`.
+pub fn Picker.session(p: Picker, id: u64) -> Option<ClaudeSession> {
+    for i in 0..p.items.len() {
+        if p.items[i].id == id && p.items[i].session is .Some(s) { return .Some(s.clone()) }
+    }
+    .None
 }
 
 /// Every file has been looked at, or the search stopped at the limit.
@@ -180,10 +202,11 @@ pub fn Picker.file(p: Picker, id: u64) -> Option<str> {
 /// What the box says without rows.
 pub fn Picker.nothing(p: Picker) -> str {
     if p.finds == .Actions { return "No action matches" }
+    let none = p.sessions.is_empty()
     match p.looking {
-        .No => "No tab or group matches",
+        .No => if none { "No tab or group matches" } else { "No tab, group or session matches" },
         .Yes => "Looking for files…",
-        .Done | .Limit => "No tab, group or file matches",
+        .Done | .Limit => if none { "No tab, group or file matches" } else { "No tab, group, session or file matches" },
     }
 }
 
@@ -218,13 +241,19 @@ fn Picker.words(p: Picker) -> Vec<str> {
 
 priv fn PickerItem.named(item: PickerItem, word: str) -> bool {
     if item.file is .Some(f) { return path_has(f.path, word) }
+    if item.session is .Some(s) { return std.text.lower(item.label).contains(word) || folder_has(s.folder, item.also, word) }
     std.text.lower(item.label).contains(word) || std.text.lower(item.also).contains(word)
 }
 
 priv fn PickerPane.has(pane: PickerPane, word: str) -> bool {
+    folder_has(pane.folder, pane.shown, word) || std.text.lower(pane.shell).contains(word)
+}
+
+/// Looks in a folder both whole and as people see it.
+priv fn folder_has(folder: str, shown: str, word: str) -> bool {
     // Some shells write a folder with `\` and others with `/`.
     let path = forward(word)
-    std.text.lower(forward(pane.folder)).contains(path) || std.text.lower(forward(pane.shown)).contains(path) || std.text.lower(pane.shell).contains(word)
+    std.text.lower(forward(folder)).contains(path) || std.text.lower(forward(shown)).contains(path)
 }
 
 /// The pane that the typed words ask for, when the names of the tab and its group do not hold them all.
@@ -245,8 +274,8 @@ pub fn Picker.command_of(p: Picker, at: u64) -> Command {
     if p.pane_for(at) is .Some(i) { .GoTo(.Pane(p.items[at].panes[i].id)) } else { p.items[at].command }
 }
 
-/// The folder of the file of item `at`, or of the pane it goes to, in at most `cells`. One that does
-/// not fit starts where it differs from those of the items with the same name, or else keeps its end.
+/// The folder of the file or session of item `at`, or of the pane it goes to, in at most `cells`. One
+/// that does not fit starts where it differs from those of the items with the same name, or else keeps its end.
 /// What the two share of the first name that differs is left out when it would hide the difference.
 pub fn Picker.folder_text(p: Picker, at: u64, cells: u64) -> str {
     let shown = p.folder_shown(at)
@@ -256,7 +285,7 @@ pub fn Picker.folder_text(p: Picker, at: u64, cells: u64) -> str {
     let alike: Option<u64> = .None
     let nearest = ""
     for i in 0..p.items.len() {
-        if i == at || p.items[i].label != p.items[at].label || (p.items[i].file is .Some) != (p.items[at].file is .Some) { continue }
+        if i == at || p.items[i].label != p.items[at].label || p.items[i].note != p.items[at].note { continue }
         let other = trimmed_path(p.folder_shown(i))
         if other.is_empty() || other == path { continue }
         let theirs = other.split("/")
@@ -290,6 +319,7 @@ priv fn Picker.folder_shown(p: Picker, at: u64) -> str {
         let cut = f.path.rfind("/") ?? 0
         return f.path[0..cut].clone()
     }
+    if p.items[at].session is .Some { return p.items[at].also.clone() }
     if p.items[at].panes.is_empty() { return "" }
     p.items[at].panes[p.pane_for(at) ?? 0].shown.clone()
 }

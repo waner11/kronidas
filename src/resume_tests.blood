@@ -1,0 +1,102 @@
+namespace trama
+
+priv const SECOND: u64 = 1000000000
+
+/// A session chosen at `since` that waits for its prompt.
+priv fn chosen(n: u64, pane: u64, since: u64) -> Resumed fails { std.Malformed } {
+    Resumed { id: made_uuid(n)?, pane: PaneId { raw: pane }, folder: "/w", step: .Waiting { since } }
+}
+
+test "a session is resumed once the prompt waits" {
+    let shells: [(ShellKind, str)] = [(.Bash, prompted("$$ ")), (.CommandPrompt, "$D${prompted("C:> ")}$C")]
+    for (kind, prompt) in shells {
+        let r = chosen(1, 1, 0)?
+        let t = term(10, 20, "")
+        assert r.look(t, kind, SECOND) is .Nothing
+        t.feed_str("Passphrase: ")
+        assert r.look(t, kind, 2 * SECOND) is .Nothing
+        t.feed_str("\r\n")
+        t.feed_str(prompt)
+        assert r.look(t, kind, 3 * SECOND) is .Type
+        assert r.look(t, kind, 4 * SECOND) is .Nothing
+    }
+}
+
+test "a shell that marks nothing gets the command at once" {
+    let kinds: [ShellKind] = [.Sh, .Other]
+    for kind in kinds {
+        let r = chosen(1, 1, 0)?
+        let t = term(10, 20, "")
+        assert r.look(t, kind, 0) is .Type
+        for text in ["$$ ", "claude\r\n", "bye\r\n$$ "] {
+            t.feed_str(text)
+            assert r.look(t, kind, 60 * SECOND) is .Nothing
+        }
+    }
+}
+
+test "a shell that shows no prompt gets the command after a while" {
+    let since = 5 * SECOND
+    let shells: [(ShellKind, str, str)] = [
+        (.PowerShell, prompted("PS> "), "dir\r\n${C}a\r\n$D${prompted("PS> ")}"),
+        (.CommandPrompt, "$D${prompted("C:> ")}$C", "dir\r\n$D${prompted("C:> ")}$C"),
+    ]
+    for (kind, first, command) in shells {
+        let r = chosen(1, 1, since)?
+        let t = term(10, 20, "")
+        assert r.look(t, kind, since + 10 * SECOND - 1) is .Nothing
+        assert r.look(t, kind, since + 10 * SECOND) is .Type
+        t.feed_str(first)
+        assert r.look(t, kind, since + 11 * SECOND) is .Nothing
+        assert r.look(t, kind, since + 12 * SECOND) is .Nothing
+        t.feed_str(command)
+        assert r.look(t, kind, since + 13 * SECOND) is .Over
+    }
+}
+
+test "a resumed session is over when its command has ended" {
+    let ps = prompted("$$ ")
+    let bash = term(10, 20, ps)
+    let r = chosen(1, 1, 0)?
+    assert r.look(bash, .Bash, 0) is .Type
+    bash.feed_str("claude\r\n${C}hello\r\n")
+    assert r.look(bash, .Bash, SECOND) is .Nothing
+    bash.feed_str("$D$ps")
+    assert r.look(bash, .Bash, 2 * SECOND) is .Over
+
+    let prompt = "$D${prompted("C:> ")}$C"
+    let cmd = term(10, 20, prompt)
+    let in_cmd = chosen(2, 2, 0)?
+    assert in_cmd.look(cmd, .CommandPrompt, 0) is .Type
+    cmd.feed_str("claude\r\nhello\r\n")
+    assert in_cmd.look(cmd, .CommandPrompt, SECOND) is .Nothing
+    cmd.feed_str(prompt)
+    assert in_cmd.look(cmd, .CommandPrompt, 2 * SECOND) is .Over
+
+    let still = term(10, 20, ps)
+    let waiting = chosen(3, 3, 0)?
+    assert waiting.look(still, .Bash, 0) is .Type
+    still.feed_str("\x1b[H\x1b[2J$ps")
+    assert waiting.look(still, .Bash, SECOND) is .Nothing
+    still.feed_str("\x1b[?1049hfull screen")
+    assert waiting.look(still, .Bash, 2 * SECOND) is .Nothing
+}
+
+test "a session is looked for among those resumed" {
+    let waiting = chosen(1, 7, 0)?
+    let running = chosen(2, 8, 0)?
+    assert running.look(term(10, 20, ""), .Sh, 0) is .Type
+    let all: [Resumed] = [move waiting, move running]
+    assert resumed_in(all, made_uuid(1)?) == .Some(PaneId { raw: 7 })
+    assert resumed_in(all, made_uuid(2)?) == .Some(PaneId { raw: 8 })
+    assert resumed_in(all, made_uuid(3)?) == .None
+}
+
+test "only a session that still waits is called off" {
+    let running = chosen(1, 7, 0)?
+    assert running.look(term(10, 20, ""), .Sh, 0) is .Type
+    let all: [Resumed] = [move running, chosen(2, 8, 0)?]
+    assert waiting_in(all, PaneId { raw: 7 }) == .None
+    assert waiting_in(all, PaneId { raw: 8 }) == .Some(1)
+    assert waiting_in(all, PaneId { raw: 9 }) == .None
+}

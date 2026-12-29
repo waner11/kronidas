@@ -5,3 +5,15 @@ test "only GNOME on Wayland is sent through X11" {
     assert !needs_x11("KDE", "wayland-0", ":0") && !needs_x11("sway", "wayland-0", ":0") && !needs_x11("", "wayland-0", ":0")
     assert !needs_x11("GNOME", "", ":0") && !needs_x11("GNOME", "wayland-0", "")
 }
+
+test "the drive of this computer is not on the network" {
+    provide { std.sys.Host, DesktopSys } {
+        let dir = std.r#test.TempDir.new()?
+        defer dir.close_quiet()
+        assert !on_network_drive(dir.path())
+        for folder in ["\\\\server\\share", "/tmp", ""] { assert !on_network_drive(folder) }
+    }
+    assert drive_is_remote(4)
+    let others: [u32] = [0, 1, 2, 3, 5, 6]
+    for kind in others { assert !drive_is_remote(kind) }
+}

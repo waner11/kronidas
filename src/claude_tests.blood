@@ -1,0 +1,364 @@
+namespace trama
+
+priv const TITLE_BY_HAND: str = r#"{"type":"custom-title","customTitle":"by hand"}"#
+priv const TITLE_MADE: str = r#"{"type":"ai-title","aiTitle":"made"}"#
+priv const LAST_MESSAGE: str = r#"{"type":"last-prompt","lastPrompt":"message"}"#
+priv const IN_W: str = r#"{"type":"user","cwd":"/w"}"#
+
+/// The invented id that ends in `n`, which is from 0 to 9.
+priv fn made_id(n: u64) -> str { "0b9c1f52-7a3e-4d18-9c60-5f2e8a1b7d3$n" }
+
+priv fn made_uuid(n: u64) -> std.Uuid fails { std.Malformed } { std.Uuid.parse(made_id(n))? }
+
+/// The title of a session with these lines in its two ends, or `—` when there is no session.
+priv fn title_of(start: str, end: str) -> str fails { std.Malformed } {
+    match session_in(made_uuid(4)?, "$IN_W\n$start", end, false) {
+        .Some(session) => session.title.clone(),
+        .None => "—",
+    }
+}
+
+/// The folder of a session with these lines, or `—` when there is no session.
+priv fn folder_of(lines: str, windows: bool) -> str fails { std.Malformed } {
+    match session_in(made_uuid(4)?, lines, [], windows) {
+        .Some(session) => session.folder.clone(),
+        .None => "—",
+    }
+}
+
+/// Lines of a conversation, a little over `kilobytes` long.
+priv fn talk(kilobytes: u64) -> str {
+    std.text.repeat("{\"type\":\"user\",\"text\":\"${std.text.repeat("x", 1000)}\"}\n", kilobytes)
+}
+
+/// The title and the folder `read_session` finds in a file with this text, or `—`.
+priv fn found_in_file(text: str) -> str needs { std.sys.Fs } fails { std.sys.IoError, std.Malformed } {
+    put_text("/s/big.jsonl", text)?
+    match read_session("/s/big.jsonl", made_uuid(4)?, false) {
+        .Some(session) => "${session.title} in ${session.folder}",
+        .None => "—",
+    }
+}
+
+priv fn put_at(path: str, text: str, time: i64) needs { std.sys.Fs } fails { std.sys.IoError } {
+    put_text(path, text)?
+    std.sys.Fs.set_times(path, .Omit, .At { value: std.time.Timestamp { ns: time } })?
+}
+
+/// The titles a search gives, in its order, up to its end.
+priv fn titles_found(mut search: ClaudeSearch) -> Vec<str> needs { std.sys.Fs } {
+    let titles: Vec<str> = []
+    loop {
+        match search.next() {
+            .Session(session) => titles.push(session.title.clone()),
+            .Passed => {}
+            .End => break move titles
+        }
+    }
+}
+
+test "a session's id is its file's name, whole and nothing else" {
+    let id = "0b9c1f52-7a3e-4d18-9c60-5f2e8a1b7d34"
+    assert session_id("$id.jsonl") is .Some(found) && found.text() == id
+    for name in [
+        "0B9C1F52-7A3E-4D18-9C60-5F2E8A1B7D34.jsonl", id, "$id.jsonl.bak", " $id.jsonl", "$id.jsonl ", "$id .jsonl",
+        "$id; calc.jsonl", "$id.jsonl; calc", "{$id}.jsonl", "0b9c1f527a3e4d189c605f2e8a1b7d34.jsonl",
+        "agent-0b9c1f52.jsonl", "..jsonl", ".jsonl", "",
+    ] { assert session_id(name) is .None }
+}
+
+test "the command holds nothing but the id" {
+    let command = "claude --resume 0b9c1f52-7a3e-4d18-9c60-5f2e8a1b7d34"
+    let kinds: [ShellKind] = [.PowerShell, .Bash, .Zsh, .Fish, .Sh, .Other]
+    for kind in kinds { assert resume_command(made_uuid(4)?, kind) == command }
+    // Without the setting, Command Prompt would run a `claude` of the session's folder.
+    assert resume_command(made_uuid(4)?, .CommandPrompt) == "\"%ComSpec%\" /d /c \"set NoDefaultCurrentDirectoryInExePath=1&$command\""
+}
+
+test "the title a person gave goes before the automatic one and the last message" {
+    for (a, b, c) in [
+        (TITLE_BY_HAND, TITLE_MADE, LAST_MESSAGE), (TITLE_BY_HAND, LAST_MESSAGE, TITLE_MADE),
+        (TITLE_MADE, TITLE_BY_HAND, LAST_MESSAGE), (TITLE_MADE, LAST_MESSAGE, TITLE_BY_HAND),
+        (LAST_MESSAGE, TITLE_BY_HAND, TITLE_MADE), (LAST_MESSAGE, TITLE_MADE, TITLE_BY_HAND),
+    ] { assert title_of("$a\n$b\n$c", "")? == "by hand" }
+    assert title_of("$TITLE_MADE\n$LAST_MESSAGE", "")? == "made"
+    assert title_of("$LAST_MESSAGE\n$TITLE_MADE", "")? == "made"
+    assert title_of(LAST_MESSAGE, "")? == "message"
+    let no_message = r#"{"type":"last-prompt","leaf":"x"}"#
+    assert title_of("$LAST_MESSAGE\n$no_message", "")? == "message"
+    for empty in ["", "  ", "\\n\\t"] {
+        let line = "{\"type\":\"custom-title\",\"customTitle\":\"$empty\"}"
+        assert title_of("$line\n$TITLE_MADE", "")? == "made"
+        assert title_of("$TITLE_BY_HAND\n$line", "")? == "by hand"
+        assert title_of(line, "")? == "Untitled session"
+    }
+    assert title_of("", "")? == "Untitled session"
+}
+
+test "the newest title of a kind counts" {
+    let later = r#"{"type":"ai-title","aiTitle":"later"}"#
+    assert title_of("$TITLE_MADE\n$later", "")? == "later"
+    assert title_of(TITLE_MADE, later)? == "later"
+    assert title_of(TITLE_BY_HAND, later)? == "by hand"
+}
+
+test "a title is one plain line" {
+    assert plain_title("a\n\tb\x1b c\u{85}\u{2028}d\u{202E}e\u{200F}f\u{FFFD}g \n") == "a b c defg"
+    assert plain_title(std.text.repeat("ñ", 300)) == std.text.repeat("ñ", 200)
+    assert plain_title("${std.text.repeat("a", 199)} b") == std.text.repeat("a", 199)
+    assert plain_title("ñandú 日本") == "ñandú 日本"
+    assert title_of(r#"{"type":"ai-title","aiTitle":"one\ntwo\u001b[31m\u202ethree"}"#, "")? == "one two [31mthree"
+}
+
+test "a title inside a message is no title" {
+    let said = r#"{"type":"user","text":"{\"type\":\"custom-title\",\"customTitle\":\"fake\"}"}"#
+    let inside = r#"{"type":"custom-title","message":{"customTitle":"fake"}}"#
+    let kind_inside = r#"{"type":"user","customTitle":"fake","message":{"type":"custom-title"}}"#
+    let kind_only_inside = r#"{"customTitle":"fake","message":{"type":"custom-title"}}"#
+    assert title_of("$said\n$inside\n$kind_inside\n$kind_only_inside", "")? == "Untitled session"
+}
+
+test "the folder is the first one the file names" {
+    let one = r#"{"type":"user","cwd":"/w/one"}"#
+    let two = r#"{"type":"user","cwd":"/w/two"}"#
+    let inside = r#"{"type":"user","message":{"cwd":"/w/inside"}}"#
+    let no_text = r#"{"type":"user","cwd":null}"#
+    assert folder_of("$one\n$two", false)? == "/w/one"
+    assert folder_of("$inside\n$no_text\n$one", false)? == "/w/one"
+    assert folder_of("$inside\n$TITLE_MADE", false)? == "—"
+    // As written in JSON, then on Windows and elsewhere.
+    for (written, on_windows, elsewhere) in [
+        ("C:\\\\w", "C:\\w", "—"),
+        ("\\\\\\\\server\\\\share\\\\w", "\\\\server\\share\\w", "—"),
+        ("//server/share/w", "//server/share/w", "//server/share/w"),
+        ("/w", "—", "/w"),
+        ("w", "—", "—"),
+        ("C:w", "—", "—"),
+        ("", "—", "—"),
+        ("/w\\n", "—", "—"),
+        ("/w\\u202e", "—", "—"),
+        ("C:/w\\n", "—", "—"),
+    ] {
+        let line = "{\"cwd\":\"$written\"}"
+        assert folder_of(line, true)? == on_windows
+        assert folder_of(line, false)? == elsewhere
+    }
+}
+
+test "only the start and the end of a big file are read" {
+    let first = "$IN_W\n$TITLE_MADE\n"
+    let named = "$TITLE_BY_HAND\n"
+    provide { std.sys.MemFs } {
+        assert found_in_file("$first$named")? == "by hand in /w"
+        assert found_in_file("$first${talk(150)}$named${talk(150)}")? == "made in /w"
+        assert found_in_file("$first${talk(300)}$named")? == "by hand in /w"
+
+        // The last 64 KB start in the middle of a line, at what would be a title by itself.
+        let rest = "$TITLE_BY_HAND]\n"
+        let fill = "{\"text\":\"\"}\n"
+        let filled = "{\"text\":\"${std.text.repeat("x", 65536 - rest.len() - fill.len())}\"}\n"
+        assert rest.len() + filled.len() == 65536
+        assert found_in_file("$first${talk(200)}[1,$rest$filled")? == "made in /w"
+
+        let long = "{\"text\":\"${std.text.repeat("ñ", 100000)}\"}\n"
+        assert found_in_file("$first$long$named")? == "by hand in /w"
+        assert found_in_file("${first}x$long$named")? == "by hand in /w"
+
+        // A first message with a picture in it does not fit in the start, so only later lines tell the folder.
+        let picture = "{\"type\":\"user\",\"message\":\"${std.text.repeat("x", 90000)}\",\"cwd\":\"/w\"}\n"
+        let later = "{\"type\":\"user\",\"cwd\":\"/later\"}\n"
+        assert picture.len() > 65536
+        assert found_in_file("$picture${talk(100)}$later$named")? == "by hand in /later"
+        assert found_in_file("$first${talk(200)}$later$named")? == "by hand in /w"
+    }
+    provide { std.sys.Host } {
+        let dir = std.r#test.TempDir.new()?
+        defer dir.close_quiet()
+        let path = "${dir.path()}/used.jsonl"
+        put_text(path, "$first${talk(300)}$named")?
+        let writer = std.sys.Fs.open(path, .Append)?
+        defer std.sys.Fs.close_quiet(move writer)
+        assert read_session(path, made_uuid(4)?, false) is .Some(session) && session.title == "by hand" && session.folder == "/w"
+    }
+}
+
+test "broken lines and files are passed over" {
+    let deep = "{\"a\":${std.text.repeat("[", 100000)},\"cwd\":\"/deep\""
+    let only_deep = "${std.text.repeat("[", 100000)}\"cwd\""
+    let text = std.bytes.of_str("{\"type\":\"user\",\"cwd\":\"/cu\n7\n7 \"cwd\"\n\n$deep\n$only_deep\n")
+    text.append_copy(b"{\"a\":\"\xff\xfe\",\"cwd\":\"/bytes\"}\n{\"cwd\":\"\xff\"}\n")
+    text.append_copy(std.bytes.of_str("$IN_W\n$TITLE_MADE\n"))
+    text.append_copy(b"{\"type\":\"ai-title\",\"aiTitle\":\"\xff\"}\n{\"type\":\"ai-title\",\"aiTitle\":\"cu")
+    assert session_in(made_uuid(4)?, text, [], false) is .Some(session) && session.folder == "/w" && session.title == "made"
+
+    let good = "$IN_W\n$TITLE_MADE\n"
+    provide { std.sys.MemFs } {
+        put_at("/c/projects/w/${made_id(1)}.jsonl", "", 9)?
+        put_at("/c/projects/w/${made_id(2)}.jsonl", "no JSON", 8)?
+        std.sys.Fs.make_dir_all("/c/projects/w/${made_id(3)}.jsonl")?
+        put_text("/outside/linked.jsonl", good)?
+        std.sys.Fs.symlink("/outside/linked.jsonl", "/c/projects/w/${made_id(4)}.jsonl")?
+        put_at("/c/projects/w/${made_id(5)}.jsonl", "$IN_W\n$LAST_MESSAGE\n", 1)?
+        let search = ClaudeSearch.new("/c", false)
+        assert titles_found(mut search) == ["message"]
+        // Even when a file is changed for a link after it was listed.
+        assert read_session("/c/projects/w/${made_id(4)}.jsonl", made_uuid(4)?, false) is .None
+    }
+    provide { std.sys.MemFs } {
+        put_at("/c/projects/w/${made_id(1)}.jsonl", good, 2)?
+        put_at("/c/projects/w/${made_id(2)}.jsonl", good, 1)?
+        let search = ClaudeSearch.new("/c", false)
+        // The projects, the files of the only one, and their order.
+        for _ in 0..3 { assert search.next() is .Passed }
+        std.sys.Fs.remove("/c/projects/w/${made_id(1)}.jsonl")?
+        assert search.next() is .Passed
+        assert search.next() is .Session(session) && session.id == made_uuid(2)?
+        assert search.next() is .End
+    }
+}
+
+priv fn claude_file(path: str, id: std.Uuid, changed: i64) -> ClaudeFile { ClaudeFile { id, path: path.clone(), changed } }
+
+/// The paths `newest_first` leaves of these files.
+priv fn in_order(move files: Vec<ClaudeFile>, most: u64) -> Vec<str> { newest_first(move files, most).map { f => f.path.clone() } }
+
+test "the newest sessions come first, each once" {
+    let (one, two, three) = (made_uuid(1)?, made_uuid(2)?, made_uuid(3)?)
+    assert in_order([claude_file("a", one, 1), claude_file("b", two, 3), claude_file("c", three, 2)], 9) == ["b", "c", "a"]
+    assert in_order([claude_file("b", one, 1), claude_file("a", two, 1), claude_file("c", three, 1)], 9) == ["a", "b", "c"]
+    assert in_order([claude_file("a", one, 1), claude_file("b", two, 2), claude_file("c", one, 3)], 9) == ["c", "b"]
+    assert in_order([claude_file("a", one, 1), claude_file("b", two, 3), claude_file("c", three, 2)], 2) == ["b", "c"]
+}
+
+test "a search lists the sessions of every project" {
+    provide { std.sys.MemFs } {
+        for (path, title) in [
+            ("one/${made_id(1)}", "a"), ("one/${made_id(2)}", "b"), ("two/${made_id(3)}", "c"), ("two/${made_id(4)}", "d"),
+            ("one/inner/${made_id(5)}", "too deep"), (made_id(6), "beside"),
+        ] {
+            put_text("/c/projects/$path.jsonl", "$IN_W\n{\"type\":\"ai-title\",\"aiTitle\":\"$title\"}\n")?
+        }
+        put_text("/outside/${made_id(7)}.jsonl", "$IN_W\n$TITLE_MADE\n")?
+        std.sys.Fs.symlink("/outside", "/c/projects/linked")?
+        let search = ClaudeSearch.new("/c", false)
+        let titles = titles_found(mut search)
+        titles.sort()
+        assert titles == ["a", "b", "c", "d"]
+        assert search.next() is .End
+        assert search.next() is .End
+
+        std.sys.Fs.make_dir_all("/empty")?
+        for folder in ["/empty", "/nowhere"] {
+            let none = ClaudeSearch.new(folder, false)
+            assert none.next() is .End
+            assert none.next() is .End
+        }
+    }
+    assert claude_folder("", "/home/ana") == "/home/ana/.claude"
+    assert claude_folder("/x", "/home/ana") == "/x"
+}
+
+/// Fails the test when the disk is asked anything about a path.
+priv layer DiskNotAsked: std.sys.Fs needs { std.sys.Fs } {
+    fn resolve(path: str) -> str fails { std.sys.IoError } {
+        assert path == "not asked"
+        path.clone()
+    }
+    fn stat(path: str) -> std.sys.Stat fails { std.sys.IoError } {
+        assert path == "not asked"
+        std.sys.Fs.stat(path)?
+    }
+    fn exists(path: str) -> bool fails { std.sys.IoError } {
+        assert path == "not asked"
+        false
+    }
+    fn open(path: str, how: std.sys.OpenHow) -> std.os.Fd fails { std.sys.IoError } {
+        assert path == "not asked"
+        std.sys.Fs.open(path, how)?
+    }
+    fn read_link(path: str) -> str fails { std.sys.IoError } {
+        assert path == "not asked"
+        path.clone()
+    }
+    ..
+}
+
+/// Whether a path is on another computer, in the tests where `Z:` is a drive of one.
+priv fn is_away(path: str) -> bool { path.starts_with("\\\\") || path.starts_with("//") || path.starts_with("Z:") }
+
+/// Fails the test when the disk is asked about a path on another computer.
+priv layer NetworkNotAsked: std.sys.Fs needs { std.sys.Fs } {
+    fn resolve(path: str) -> str fails { std.sys.IoError } {
+        assert !is_away(path)
+        let full = std.sys.Fs.resolve(path)?
+        assert !is_away(full)
+        full
+    }
+    fn stat(path: str) -> std.sys.Stat fails { std.sys.IoError } {
+        assert !is_away(path)
+        std.sys.Fs.stat(path)?
+    }
+    fn read_link(path: str) -> str fails { std.sys.IoError } {
+        assert !is_away(path)
+        std.sys.Fs.read_link(path)?
+    }
+    ..
+}
+
+/// The folder of a `Here`, or the name of what else was found.
+priv fn led(found: ResumeFolder) -> str {
+    match found {
+        .Here(at) => at.clone(),
+        .Gone => "gone",
+        .Network => "network",
+    }
+}
+
+test "a session is resumed only in a folder of this computer" {
+    provide { std.sys.MemFs } {
+        put(["/w/a", "/f"])?
+        std.sys.Fs.symlink("/w", "/l")?
+        for (folder, found) in [("/w", "/w"), ("/l", "/w"), ("/f", "gone"), ("/none", "gone")] {
+            assert led(resume_folder(folder, false, is_away)) == found
+        }
+        provide { DiskNotAsked } {
+            for folder in ["Z:\\w", "Z:/", "//server/share/w", "\\\\server\\share\\w", "w"] {
+                assert led(resume_folder(folder, true, is_away)) == "network"
+            }
+        }
+
+        for folder in ["C:\\w", "Z:\\w"] { std.sys.Fs.make_dir_all(folder)? }
+        for (target, link) in [
+            ("w", "C:\\here"), ("\\\\server\\share\\w", "C:\\net"), ("\\\\server\\share", "C:\\top"), ("Z:\\w", "C:\\far"),
+            ("Z:\\", "C:\\drive"), ("far", "C:\\twice"), ("round", "C:\\round"),
+        ] { std.sys.Fs.symlink(target, link)? }
+        provide { NetworkNotAsked } {
+            for (folder, found) in [
+                ("C:\\w", "C:/w"), ("C:\\here", "C:/w"), ("C:\\none", "gone"), ("C:\\round", "gone"), ("C:\\net", "network"),
+                ("C:\\net\\inner", "network"), ("C:\\top", "network"), ("C:\\far", "network"), ("C:\\drive", "network"), ("C:\\twice", "network"),
+            ] { assert forward(led(resume_folder(folder, true, is_away))) == found }
+        }
+    }
+    assert opened_in(false, "C:/w", "C:/w") is .NoShell
+    assert opened_in(false, "C:/home", "C:/w") is .NoShell
+    assert opened_in(true, "C:/w", "C:/w") is .ThatFolder
+    assert opened_in(true, "C:/home", "C:/w") is .AnotherFolder
+}
+
+test "a session is not resumed when the shell has left its folder" {
+    provide { std.sys.MemFs } {
+        put(["/w/a", "/other/a"])?
+        std.sys.Fs.symlink("/w", "/l")?
+        for (cwd, stays) in [("/w", true), ("/w/", true), ("/l", true), ("/other", false), ("/W", false), ("/none", false)] {
+            assert still_in(cwd, "/w", false, is_away) == stays
+        }
+        std.sys.Fs.make_dir_all("C:\\w")?
+        std.sys.Fs.symlink("w", "C:\\here")?
+        provide { NetworkNotAsked } {
+            for (cwd, stays) in [
+                ("C:\\w", true), ("c:/W/", true), ("C:\\here", true), ("/tmp/w", true), ("C:\\", false), ("Z:\\w", false),
+                ("\\\\server\\share\\w", false),
+            ] { assert still_in(cwd, "C:\\w", true, is_away) == stays }
+        }
+    }
+}

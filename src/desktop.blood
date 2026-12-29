@@ -1,9 +1,11 @@
-/// What Trama asks of the desktop itself: a title bar on Linux, and how far a notch scrolls on Windows.
+/// What Trama asks of the desktop itself: a title bar on Linux, and on Windows how far a notch scrolls
+/// and the kind of a drive.
 namespace trama
 
 extern service DesktopSys {
     @target(os = "linux") fn setenv(name: std.ffi.CStr, value: std.ffi.CStr, replace: i32) -> i32 = "setenv";
     @target(os = "windows") fn system_parameter(action: u32, param: u32, @ptr mut value: [u32], flags: u32) -> i32 = "SystemParametersInfoW";
+    @target(os = "windows") fn drive_type(root: std.ffi.CStr) -> u32 = "GetDriveTypeA";
 }
 
 /// On Wayland a program asks the desktop for a title bar. GNOME never gives one, and Blood cannot
@@ -45,4 +47,18 @@ pub fn wheel_lines() -> u32 needs { DesktopSys } {
     let lines: Vec<u32> = [3]
     if std.os.target() is .Windows { let _ = DesktopSys.system_parameter(SPI_GETWHEELSCROLLLINES, 0, mut lines, 0) }
     lines[0]
+}
+
+priv const DRIVE_REMOTE: u32 = 4
+
+priv fn drive_is_remote(kind: u32) -> bool { kind == DRIVE_REMOTE }
+
+/// Whether the drive of `folder` is on another computer. Windows answers from the list of drives of
+/// this one and contacts no other, and it is given the letter alone.
+pub fn on_network_drive(folder: str) -> bool needs { DesktopSys } {
+    if !(std.os.target() is .Windows) || !on_drive(folder) { return false }
+    provide { std.mem.Arena } {
+        let root = std.ffi.CStr.from_str("${folder[0..1]}:\\") catch { std.Malformed { .. } => { return false } }
+        drive_is_remote(DesktopSys.drive_type(root))
+    }
 }

@@ -1,5 +1,5 @@
 /// The program: one window, and a loop in one thread that moves bytes between shells and panes. Only
-/// files are looked for in another.
+/// files and Claude Code's sessions are looked for in others.
 namespace trama
 
 pub const VERSION: str = "0.1.0"
@@ -24,6 +24,8 @@ priv const BYTES_PER_TURN: u64 = 524288
 priv const FLOOD: u64 = 65536
 /// A shell that fails this soon after starting keeps its pane open, so its message can be read.
 priv const EARLY_EXIT: u64 = 3000 * MS
+priv const FOLDER_GONE: str = "The session was not resumed: its folder is no longer there."
+priv const FOLDER_LEFT: str = "The session was not resumed: your shell went to another folder when it started."
 
 struct Running {
     id: PaneId
@@ -98,6 +100,12 @@ struct App {
     asked: Option<FileAsk>
     /// The number of the newest ask, which tells its answers from those of older ones.
     ask_number: u64
+    /// Runs while the sessions of Claude Code are read.
+    claude: Option<ClaudeFinder>
+    /// The session just chosen in the search.
+    to_resume: Option<ClaudeSession>
+    /// The sessions waiting or running in a pane. Never saved.
+    resumed: Vec<Resumed>
 }
 
 pub fn main() -> u8 {
@@ -199,6 +207,9 @@ fn run(folder: str) -> u8 needs { DesktopSys, std.sys.Env, std.sys.Fs, std.sys.S
         leaving: []
         asked: .None
         ask_number: 0
+        claude: .None
+        to_resume: .None
+        resumed: []
         home
         sh: move sh
     }
@@ -234,6 +245,8 @@ fn run(folder: str) -> u8 needs { DesktopSys, std.sys.Env, std.sys.Fs, std.sys.S
         }
         app.watch_settings(std.sys.Clock.now())
         app.find_files()
+        app.list_sessions()
+        app.resume_sessions(std.sys.Clock.now())
         app.frame(std.sys.Clock.now())
         if app.unsaved is .Some(since) && std.sys.Clock.now() - since > SAVE_AFTER { app.save() }
     }
@@ -247,6 +260,7 @@ fn run(folder: str) -> u8 needs { DesktopSys, std.sys.Env, std.sys.Fs, std.sys.S
     drop_lock(move lock)
     // The window has gone, so a folder that is slow to read holds nothing up.
     if move app.finder is .Some(f) { std.sys.Thread.join(f.stop()) }
+    if move app.claude is .Some(f) { std.sys.Thread.join(f.stop()) }
     for thread in move app.leaving { std.sys.Thread.join(move thread) }
     0
 }
@@ -567,6 +581,7 @@ fn App.perform(mut app: App, id: PaneId, move actions: Vec<ui.terminal.PaneActio
             .CopyText(text) => { let _ = app.sh.clipboard_write(text) }
             .RequestPaste => {
                 if by_user && app.sh.clipboard_read() is .Some(text) && !text.is_empty() {
+                    app.call_off(id)
                     let more: Vec<ui.terminal.PaneAction> = []
                     app.model.panes[p].state.handle_input(.Paste(text), std.sys.Clock.now(), mut more)
                     app.perform(id, move more, false)
@@ -625,6 +640,7 @@ fn App.command(mut app: App, c: Command) needs { std.sys.Env, std.sys.Fs, std.sy
     app.model.menu = .None
     // Taken while the box is open. A path starts at the folder it was found in, with quotes for its shell.
     let path: Option<str> = if c is .WritePath(id) && same_place(app.asked, app.files_wanted()) && app.model.picker is .Some(p) { p.file(id) } else { .None }
+    let session: Option<ClaudeSession> = if c is .ResumeSession(id) && app.model.picker is .Some(p) { p.session(id) } else { .None }
     app.model.picker = .None
     let active = app.model.ws.tabs[app.model.ws.active].id
     let focused = app.model.ws.tabs[app.model.ws.active].focused
@@ -716,6 +732,8 @@ fn App.command(mut app: App, c: Command) needs { std.sys.Env, std.sys.Fs, std.sy
         .Paste => app.ask_pane(focused, .Paste(""))
         // Without a path nothing is sent: an empty paste reads the clipboard.
         .WritePath(_) => { if path is .Some(text) { app.ask_pane(focused, .Paste(text)) } }
+        // It waits for the loop of `run`: only there can the kind of a drive be asked.
+        .ResumeSession(_) => { if session is .Some { app.to_resume = move session } }
         .Find => app.ask_pane(focused, .OpenFind)
         .OpenSettings => app.open_settings()
         // The release belongs to what is dragged, so nothing opens over it.
@@ -728,6 +746,7 @@ fn App.command(mut app: App, c: Command) needs { std.sys.Env, std.sys.Fs, std.sy
 /// Sends a pane something a person asked for with a menu or a shortcut.
 fn App.ask_pane(mut app: App, id: PaneId, input: ui.terminal.PaneInput) needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Clock, std.os.Libc, pty.PtySys, ui.WindowHost } {
     let .Some(p) = app.model.pane(id) else { return }
+    if input is .Paste(text) && !text.is_empty() { app.call_off(id) }
     let actions: Vec<ui.terminal.PaneAction> = []
     app.model.panes[p].state.handle_input(input, std.sys.Clock.now(), mut actions)
     app.perform(id, move actions, true)
@@ -797,6 +816,91 @@ fn App.join_finished(mut app: App) {
     for thread in move leaving {
         if thread.is_finished() { std.sys.Thread.join(move thread) } else { app.leaving.push(move thread) }
     }
+}
+
+// Claude Code's sessions.
+
+/// Reads the sessions once for each time the search opens, and lists what has come.
+fn App.list_sessions(mut app: App) needs { std.sys.Env, std.sys.Fs, std.sys.Threads } {
+    if !(app.model.picker is .Some(open) && open.finds == .Places) {
+        app.stop_claude()
+        return
+    }
+    let .Some(p) = std.mem.replace(mut app.model.picker, .None) else { return }
+    if !p.asked_sessions {
+        p.asked_sessions = true
+        let folder = claude_folder(std.sys.Env.var("CLAUDE_CONFIG_DIR") ?? "", app.home)
+        let older = std.mem.replace(mut app.claude, ClaudeFinder.start(folder, std.os.target() is .Windows))
+        if move older is .Some(f) { app.leaving.push(f.stop()) }
+    }
+    // Asked before taking, so what is sent in between is not lost.
+    let ended = app.claude is .Some(f) && f.has_ended()
+    let came: Vec<ClaudeSession> = if app.claude is .Some(f) { f.take() } else { [] }
+    if !came.is_empty() { app.dirty = true }
+    for session in move came { p.add_session(move session, app.home) }
+    app.model.picker = .Some(move p)
+    if ended { app.stop_claude() }
+}
+
+fn App.stop_claude(mut app: App) {
+    if std.mem.replace(mut app.claude, .None) is .Some(f) { app.leaving.push(f.stop()) }
+}
+
+/// Types the command of each session whose shell is ready, forgets those that are over, and opens
+/// the one just chosen.
+fn App.resume_sessions(mut app: App, now: u64) needs { DesktopSys, std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Clock, std.os.Libc, pty.PtySys, ui.WindowHost } {
+    let i: u64 = 0
+    while i < app.resumed.len() {
+        let (id, pane) = (app.resumed[i].id, app.resumed[i].pane)
+        let due: ResumeDue = .Over
+        let kind: ShellKind = .Other
+        if app.running_index(pane) is .Some(_) && app.model.pane(pane) is .Some(p) {
+            kind = app.model.panes[p].kind
+            due = app.resumed[i].look(app.model.panes[p].state.term, kind, now)
+            if due is .Type && !still_in(app.model.panes[p].cwd, app.resumed[i].folder, std.os.target() is .Windows, { path => on_network_drive(path) }) {
+                app.model.notice = [FOLDER_LEFT]
+                app.dirty = true
+                due = .Over
+            }
+        }
+        if due is .Over {
+            let _ = app.resumed.try_remove(i)
+            continue
+        }
+        if due is .Type { app.send(pane, std.bytes.of_str("${resume_command(id, kind)}\r")) }
+        i += 1
+    }
+    let .Some(chosen) = std.mem.replace(mut app.to_resume, .None) else { return }
+    app.dirty = true
+    if resumed_in(app.resumed, chosen.id) is .Some(pane) {
+        app.command(.GoTo(.Pane(pane)))
+        return
+    }
+    let found = resume_folder(chosen.folder, std.os.target() is .Windows, { path => on_network_drive(path) })
+    match move found {
+        .Network => app.model.notice = ["The session was not resumed: its folder is on the network."]
+        .Gone => app.model.notice = [FOLDER_GONE]
+        .Here(at) => {
+            let (_, pane) = app.model.ws.add_tab(.None)
+            app.start_pane(pane, 0, at)
+            let cwd = if app.model.pane(pane) is .Some(p) { app.model.panes[p].cwd.clone() } else { "" }
+            match opened_in(app.running_index(pane) is .Some(_), cwd, at) {
+                .ThatFolder => app.resumed.push(Resumed { id: chosen.id, pane, folder: at, step: .Waiting { since: now } })
+                .AnotherFolder => app.model.notice = [FOLDER_GONE]
+                // The pane says so itself.
+                .NoShell => {}
+            }
+        }
+    }
+}
+
+/// Forgets the session waiting for the prompt of a pane where a person writes first: its command
+/// would be added to what they are writing.
+fn App.call_off(mut app: App, id: PaneId) {
+    let .Some(i) = waiting_in(app.resumed, id) else { return }
+    let _ = app.resumed.try_remove(i)
+    app.model.notice = ["The session was not resumed because you typed first. Choose it again."]
+    app.dirty = true
 }
 
 // Command blocks.
@@ -1048,6 +1152,7 @@ fn App.to_pane(mut app: App, id: PaneId, ev: ui.engine.HostEvent) needs { std.sy
     if input is .Some(i) {
         // Panes have keys of their own for these, which the settings could not change or turn off.
         if ev.kind == ui.engine.EV_KEY && i is (.JumpPrompt(_) | .Copy | .Paste(_) | .OpenFind) { return }
+        if ev.kind == ui.engine.EV_KEY || ev.kind == ui.engine.EV_TEXT || ev.kind == ui.engine.EV_COMMIT { app.call_off(id) }
         let actions: Vec<ui.terminal.PaneAction> = []
         hand_input(mut app.model.panes[p].state, i, ev.t_ns, mut actions)
         // The folder line counts as the row below it, but nobody there points at that row's links.
