@@ -1,0 +1,58 @@
+namespace trama
+
+test "rows start low and leave room for the folder" {
+    let low = Rows { cell: 20.0, drop: 5, gap: .None }
+    assert low.pad() == 108.0
+    assert low.top(0) == 108.0
+    assert low.top(2) == 148.0
+
+    let parted = Rows { cell: 20.0, drop: 5, gap: .Some(3) }
+    assert parted.pad() == 108.0
+    assert parted.top(0) == 88.0
+    assert parted.top(2) == 128.0
+    assert parted.top(3) == 168.0
+
+    let first = Rows { cell: 20.0, drop: 5, gap: .Some(0) }
+    assert first.top(0) == 108.0
+
+    let full = Rows { cell: 20.0, drop: 0, gap: .Some(3) }
+    assert full.top(1) == 8.0
+    assert full.top(0) == -12.0
+
+    let plain = Rows { cell: 20.0, drop: 0, gap: .None }
+    assert plain.top(1) == 28.0
+}
+
+test "the folder line is right above its prompt" {
+    let parted = Rows { cell: 20.0, drop: 5, gap: .Some(3) }
+    assert !parted.on_line(147.0) && parted.on_line(148.0) && parted.on_line(167.0) && !parted.on_line(168.0)
+    assert !Rows { cell: 20.0, drop: 5, gap: .None }.on_line(148.0)
+}
+
+test "the pointer finds the row a person sees" {
+    let low = Rows { cell: 20.0, drop: 5, gap: .None }
+    assert low.point(107.0, false) is .None
+    assert low.point(107.0, true) == .Some(107.0)
+    assert low.point(108.0, false) == .Some(108.0)
+
+    let parted = Rows { cell: 20.0, drop: 5, gap: .Some(3) }
+    assert parted.point(87.0, false) is .None
+    assert parted.point(87.0, true) == .Some(87.0)
+    assert parted.point(88.0, false) == .Some(108.0)
+    assert parted.point(147.0, false) == .Some(167.0)
+    assert parted.point(148.0, false) == .Some(168.0)
+    assert parted.point(170.0, false) == .Some(170.0)
+
+    let first = Rows { cell: 20.0, drop: 5, gap: .Some(0) }
+    assert first.point(87.0, false) is .None
+    assert first.point(88.0, false) == .Some(108.0)
+
+    let full = Rows { cell: 20.0, drop: 0, gap: .Some(3) }
+    assert full.point(2.0, false) == .Some(28.0)
+    assert full.point(2.0, true) == .Some(2.0)
+    assert full.point(8.0, false) == .Some(28.0)
+
+    let plain = Rows { cell: 20.0, drop: 0, gap: .None }
+    assert plain.point(2.0, false) == .Some(2.0)
+    assert plain.point(400.0, true) == .Some(400.0)
+}

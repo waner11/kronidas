@@ -1,0 +1,229 @@
+namespace trama
+
+priv const A: str = "\x1b]133;A\x07"
+priv const B: str = "\x1b]133;B\x07"
+priv const C: str = "\x1b]133;C\x07"
+priv const D: str = "\x1b]133;D;0\x07"
+
+priv fn term(rows: u64, cols: u64, text: str) -> vt.Terminal {
+    let t = vt.Terminal.new(rows, cols)
+    t.feed_str(text)
+    t
+}
+
+priv fn prompted(text: str) -> str { "$A$text$B" }
+
+priv fn free(t: vt.Terminal, fits: u64, pictures: u64) -> Option<u64> {
+    free_rows(t, t.snapshot(), true, pictures, fits)
+}
+
+priv fn waits(text: str) -> bool {
+    let t = term(10, 20, text)
+    open_prompt(t) is .Some(_)
+}
+
+/// What the prompt that waits says, or "none" when nothing waits.
+priv fn said(rows: u64, cols: u64, text: str) -> str {
+    let t = term(rows, cols, text)
+    let .Some(p) = open_prompt(t) else { return "none" }
+    p.text(mut t)
+}
+
+priv fn first_row(rows: u64, text: str) -> Option<u64> {
+    let t = term(rows, 20, text)
+    let .Some(p) = open_prompt(t) else { return .None }
+    .Some(p.top)
+}
+
+priv fn line_for(rows: u64, cols: u64, text: str, folder: str, drop: u64) -> Option<FolderLine> {
+    let t = term(rows, cols, text)
+    let p = open_prompt(t)
+    folder_line(mut t, p, folder, "/home/ana", drop)
+}
+
+test "free rows end at the last thing on screen" {
+    let two = term(10, 20, "one\r\ntwo")
+    assert free(two, 10, 0) == .Some(8)
+    assert free(two, 6, 0) == .Some(4)
+    assert free(two, 1, 0) == .Some(0)
+    assert free(two, 10, 5) == .Some(5)
+    assert free(term(10, 20, "\x1b[5;1H\x1b[41m  \x1b[0m\x1b[H"), 10, 0) == .Some(5)
+    assert free(term(10, 20, "\x1b[4;1H\x1b[7m  \x1b[0m\x1b[H"), 10, 0) == .Some(6)
+    assert free(term(10, 20, "\x1b[4;1H\x1b[4m  \x1b[0m\x1b[H"), 10, 0) == .Some(6)
+    assert free(term(10, 20, "\x1b[4;1H\x1b[9m  \x1b[0m\x1b[H"), 10, 0) == .Some(6)
+    assert free(term(10, 20, "\x1b[4;1H\x1b[53m  \x1b[0m\x1b[H"), 10, 0) == .Some(6)
+    assert free(term(10, 20, "one\r\ntwo\x1b[2J\x1b[H"), 10, 0) == .Some(9)
+    assert free_rows(two, two.snapshot(), false, 0, 10) == .None
+    assert free(term(10, 20, "one\x1b[?1049h"), 10, 0) == .None
+    let past = term(4, 20, "1\r\n2\r\n3\r\n4\r\n5\r\n6\x1b[2J\x1b[H")
+    assert free(past, 4, 0) == .Some(3)
+    past.scroll(.Delta(1))
+    assert free(past, 4, 0) == .Some(2)
+}
+
+test "rows go up at once and down when nothing is in the way" {
+    let ms: u64 = 1000000
+    let start: u64 = 5000 * ms
+    assert next_drop(.Some(3), .None, false, false, .Some(start), start) == (.None, .None)
+    assert next_drop(.None, .Some(7), false, true, .None, start) == (.Some(7), .None)
+    assert next_drop(.Some(5), .Some(5), false, true, .Some(start), start) == (.Some(5), .None)
+    assert next_drop(.Some(5), .Some(2), false, true, .Some(start), start) == (.Some(2), .None)
+    assert next_drop(.Some(2), .Some(5), true, true, .Some(start), start + 200 * ms) == (.Some(2), .None)
+    assert next_drop(.Some(2), .Some(5), true, false, .None, start) == (.Some(5), .None)
+    assert next_drop(.Some(2), .Some(5), false, false, .None, start) == (.Some(2), .Some(start))
+    assert next_drop(.Some(2), .Some(5), false, false, .Some(start), start + 99 * ms) == (.Some(2), .Some(start))
+    assert next_drop(.Some(2), .Some(5), false, false, .Some(start), start + 100 * ms) == (.Some(5), .None)
+}
+
+test "a prompt waits until its command runs" {
+    let ps = prompted("PS> ")
+    assert waits(ps)
+    assert waits("${ps}dir")
+    assert waits("${ps}echo 'one\r\n> two")
+    assert !waits("${ps}dir\r\n$C")
+    assert !waits("${ps}dir\r\n${C}a\r\n$D")
+    assert !waits("PS> ")
+    assert !waits("$ps\x1b[?1049h")
+    let cmd = "${prompted("C:> ")}$C"
+    assert waits(cmd)
+    assert waits("${cmd}dir")
+    assert waits("${cmd}echo one two three four five six")
+    assert !waits("${cmd}dir\r\n")
+    assert !waits("\x1b[5;1H$ps\x1b[2J\x1b[HPS> ")
+    assert !waits("\x1b[5;1H$cmd\x1b[2J\x1b[HPS> ")
+}
+
+test "a prompt starts at its first line with text" {
+    assert first_row(10, "$A\r\nme\r\n$$ $B") == .Some(1)
+    assert first_row(10, "${A}me\r\n$$ $B\x1b[H\x1b[2Jme\r\n$$ $B") == .Some(0)
+    assert first_row(10, "x\r\ny\r\nz\r\n${A}me\r\n$$ $B\x1b[H\x1b[2Jme\r\n$$ $B") == .Some(0)
+    // Bash lists what Tab could write and draws its prompt again below, with only the second mark.
+    assert first_row(10, "$A> ${B}cd \r\na/ b/\r\nc/ d/\r\n> ${B}cd ") == .Some(3)
+    assert first_row(10, "${A}me\r\n> ${B}cd \r\na/ b/\r\nc/ d/\r\nme\r\n> ${B}cd ") == .Some(4)
+    // Ctrl+L on the row where the prompt was announced marks its command there a second time.
+    assert first_row(12, "$A> ${B}cd \r\na/ b/\r\nc/ d/\r\n> ${B}cd \x1b[H\x1b[2J> ${B}cd \r\na/ b/\r\n> ${B}cd ") == .Some(2)
+    assert first_row(12, "${A}me\r\n> ${B}cd \r\na/ b/\r\nc/ d/\r\nme\r\n> ${B}cd \x1b[H\x1b[2Jme\r\n> ${B}cd \r\na/ b/\r\nme\r\n> ${B}cd ") == .Some(3)
+    assert first_row(10, "${A}me\r\n\r\n> $B") == .Some(0)
+    // Ctrl+L can put the command's mark on or below the row of the old announcement.
+    assert first_row(10, "x\r\n${A}me\r\n> $B\x1b[H\x1b[2Jme\r\n> $B") == .Some(0)
+    assert first_row(10, "x\r\n${A}me\r\non main\r\n> $B\x1b[H\x1b[2Jme\r\non main\r\n> $B") == .Some(0)
+    // A lower pane drops the marks below its last row, here that of the last command but not of its prompt.
+    let run = "${A}me\r\n> $B\r\n${C}one\r\n$D"
+    let lower = term(10, 20, "$run$run${A}me\r\n> $B\x1b[H\x1b[2Jme\r\n> $B")
+    lower.resize(4, 20)
+    assert open_prompt(lower) is .Some(p) && p.top == 0
+    let t = term(4, 20, "1\r\n2\r\n3\r\n4\r\n5\r\n${prompted("> ")}")
+    assert open_prompt(t) is .Some(_)
+    t.scroll(.Delta(1))
+    assert open_prompt(t) is .None
+}
+
+test "the text of a prompt leaves out what is typed" {
+    assert said(10, 20, "${prompted("me ~/a\r\n$$ ")}cd trama") == "me ~/a\n$$"
+    assert said(10, 10, prompted("~/projects/trama\r\n$$ ")) == "~/projects/trama\n$$"
+    let right = "${prompted("> ")}\x1b[16Gtrama\x1b[3G"
+    assert said(10, 20, "${right}ls") == ">\ntrama"
+    assert said(10, 20, "${prompted("> ")}echo  trama") == ">"
+    assert said(10, 20, "${prompted("> ")}cp  trama/a /srv/b/long\x1b[1;3H") == ">"
+    assert said(10, 20, "${right}日本") == ">\ntrama"
+    let texts = ["", "a", "abcdefgh", "日本"]
+    for cols in 1..4u64 {
+        for shown in texts {
+            for typed in texts {
+                let t = term(3, cols, "${prompted(shown)}$typed")
+                let p = open_prompt(t)
+                if p is .Some(found) { found.text(mut t) }
+                for drop in 0..2u64 {
+                    folder_line(mut t, p, "/srv/trama", "/home/ana", drop)
+                }
+                assert free(t, 3, 0) is .Some(_)
+            }
+        }
+    }
+}
+
+test "a prompt shows the folder whole, shortened or by its last part" {
+    let home = "C:\\Users\\ana"
+    let folder = "C:\\Projects\\trama"
+    for text in ["PS C:\\Projects\\trama>", "c:/projects/TRAMA $$", "me /c/Projects/trama (main)", "trama>", "[trama]$$", "~/x/trama", "日本 trama"] {
+        assert shows_folder(text, folder, home)
+    }
+    for text in ["", ">", "trama-old>", "mytrama>", "C:\\Projects>", "~>", "tramá trama2"] {
+        assert !shows_folder(text, folder, home)
+    }
+    assert shows_folder("ñu>", "/srv/ñu", "/home/ana")
+    assert !shows_folder("ñus>", "/srv/ñu", "/home/ana")
+    // Icons touch the name in many prompts, and are no letters.
+    for text in ["\u{E0B6}trama\u{E0B0}", "trama\u{1F512}", "\u{F024B}trama>", "\u{1F5C2}\u{FE0F}trama>"] { assert shows_folder(text, "/srv/trama", "/home/ana") }
+    for text in ["tramá trama2", "trama\u{20000}>", "日trama>"] { assert !shows_folder(text, "/srv/trama", "/home/ana") }
+    assert shows_folder("~ $$", "/home/ana", "/home/ana")
+    assert shows_folder("/c $$", "c:/", home)
+    assert shows_folder("/ #", "/", "/home/ana")
+    assert !shows_folder("a/b #", "/", "/home/ana")
+    assert !shows_folder("Trama>", "/srv/trama", "/home/ana")
+}
+
+test "the home folder is written as ~" {
+    let home = "C:\\Users\\ana"
+    assert short_folder("C:\\Users\\ana\\src", home) == "~\\src"
+    assert short_folder("c:/Users/ana/src", home) == "~/src"
+    assert short_folder(home, home) == "~"
+    assert short_folder("C:\\Users\\anabel", home) == "C:\\Users\\anabel"
+    assert short_folder("/srv", "/") == "/srv"
+    assert short_folder("/srv", ".") == "/srv"
+    assert short_folder("/srv", "") == "/srv"
+    let other = "C:\\Users\\maria"
+    assert short_folder("C:\\dev", other) == "C:\\dev"
+    assert short_folder("C:\\Proyectos\\ñandú", other) == "C:\\Proyectos\\ñandú"
+    assert short_folder("C:\\Users\\maria\\ñandú", other) == "~\\ñandú"
+}
+
+/// Whether the folder told after `before` still holds once `after` is printed too.
+priv fn holds(before: str, after: str) -> bool {
+    let t = term(10, 20, before)
+    let told: Option<u64> = .Some(newest_mark(t))
+    t.feed_str(after)
+    folder_holds(t, told)
+}
+
+test "a folder holds until a command ends without telling one" {
+    let ps = prompted("> ")
+    assert !folder_holds(term(10, 20, ps), .None)
+    assert holds("", ps)
+    assert holds(ps, "cd x\r\n$C")
+    assert !holds(ps, "cd x\r\n$C$D$ps")
+    assert holds("${ps}cd x\r\n$C$D", ps)
+    // Some prompts are announced twice, or again when they are drawn anew.
+    assert holds("${ps}cd x\r\n$C$D", "$A$ps\r\n$ps")
+    // Command Prompt marks the start of the next command at once.
+    assert holds("$ps${C}cd x\r\n$D", "$ps$C")
+    assert !holds("$ps$C", "cd x\r\n$D$ps$C")
+}
+
+test "the folder line covers the first row of a full pane only" {
+    let bare = prompted("> ")
+    let full = term(4, 20, "1\r\n2\r\n3\r\n4\r\n$bare")
+    assert hides_first_row(mut full, true, "/srv/trama", "/home/ana")
+    assert !hides_first_row(mut full, false, "/srv/trama", "/home/ana")
+    assert !hides_first_row(mut full, true, "", "/home/ana")
+    full.scroll(.Delta(1))
+    assert !hides_first_row(mut full, true, "/srv/trama", "/home/ana")
+    let cleared = term(4, 20, "1\r\n2\r\n3\r\n4\r\n5\x1b[H\x1b[Jx\r\n$bare")
+    assert !hides_first_row(mut cleared, true, "/srv/trama", "/home/ana")
+}
+
+test "the folder line shows only when the prompt lacks the folder and there is room" {
+    let bare = prompted("> ")
+    assert line_for(10, 20, bare, "/srv/trama", 3) == .Some(FolderLine { row: 0, text: "/srv/trama" })
+    assert line_for(10, 20, prompted("trama> "), "/srv/trama", 3) == .None
+    assert line_for(10, 20, bare, "", 3) == .None
+    assert line_for(10, 20, "> ", "/srv/trama", 3) == .None
+    assert line_for(10, 20, bare, "/srv/trama", 0) == .None
+    assert line_for(4, 20, "\x1b[4;1H$bare", "/srv/trama", 0) == .None
+    assert line_for(4, 20, "1\r\n2\r\n3\r\n4\r\n$bare", "/srv/trama", 0) == .Some(FolderLine { row: 3, text: "/srv/trama" })
+    assert line_for(4, 20, "1\r\n2\r\n3\r\n4\r\n5\x1b[H\x1b[J${bare}\r\na\r\nb\r\nc", "/srv/trama", 0) == .None
+    let t = term(4, 10, "${prompted("me\r\n$$ ")}123456789012345678901234567890")
+    let p = open_prompt(t)
+    assert p is .Some(found) && found.top < t.scrollback_len()
+    assert folder_line(mut t, p, "/srv/trama", "/home/ana", 0) == .None
+}

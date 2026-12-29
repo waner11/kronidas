@@ -13,6 +13,8 @@ pub struct Settings {
     pub font_pt: f32
     /// A name from the shell menu or a program, or empty for the first shell found.
     pub shell: str
+    /// Whether the prompt stays at the bottom of its pane while there is room above it.
+    pub prompt_low: bool
     pub keys: Vec<Binding>
     pub problems: Vec<str>
 }
@@ -21,7 +23,7 @@ pub struct Settings {
 pub struct Unreadable { pub why: str }
 
 pub fn Settings.usual(mac: bool) -> Settings {
-    Settings { theme: ui.terminal.Theme.dark(), dark: true, accent: usual_accent(true), font: "", font_pt: FONT_PT, shell: "", keys: usual_keys(mac), problems: [] }
+    Settings { theme: ui.terminal.Theme.dark(), dark: true, accent: usual_accent(true), font: "", font_pt: FONT_PT, shell: "", prompt_low: true, keys: usual_keys(mac), problems: [] }
 }
 
 fn usual_accent(dark: bool) -> ui.terminal.Srgb {
@@ -42,6 +44,7 @@ pub fn Settings.parse(text: str, mac: bool) -> Settings fails { Unreadable } {
         else if e.key == "keys" { s.read_keys(e.value, mac) }
         else if e.key == "font" { s.font = s.read_text("font", e.value) }
         else if e.key == "shell" { s.shell = s.read_text("shell", e.value) }
+        else if e.key == "prompt" { s.read_prompt(e.value) }
         else if e.key == "font_size" { s.read_size(e.value) }
         else { s.problems.push("${e.key}: there is no such setting") }
     }
@@ -62,6 +65,15 @@ fn Settings.read_theme(mut s: Settings, v: toml.Value) {
         s.accent = usual_accent(false)
     } else if name != "dark" && !name.is_empty() {
         s.problems.push("theme: \"$name\" is not \"dark\" or \"light\"")
+    }
+}
+
+fn Settings.read_prompt(mut s: Settings, v: toml.Value) {
+    let place = s.read_text("prompt", v)
+    if place == "top" {
+        s.prompt_low = false
+    } else if place != "bottom" && v is .Str {
+        s.problems.push("prompt: \"$place\" is not \"bottom\" or \"top\"")
     }
 }
 
@@ -185,6 +197,9 @@ priv const TEMPLATE: str = r##"# Trama settings. Changes apply when this file is
 
 # What new tabs start: a name from the right-click menu of the + button, or a program.
 #shell = "<SHELL>"
+
+# Where the prompt stays while a pane is not full: "bottom" or "top".
+#prompt = "bottom"
 
 [colors]
 # These go over the theme.
