@@ -53,25 +53,6 @@ test "a thread finds files and says when it is done" {
     }
 }
 
-/// A finder whose thread waits after each answer until it is taken, so it is always in the middle.
-priv fn slow_finder() -> Option<Finder> needs { std.sys.Fs, std.sys.Threads } {
-    let asked = std.sync.Channel.unbounded<(u64, FileAsk)>()
-    let answers = std.sync.Channel.new<FileAnswer>(1)
-    let asks = asked.sink()
-    let answering = answers.sink()
-    match std.sys.Thread.spawn((move asked, move answering), { move ends => look_for_files(move ends.0, move ends.1) }) {
-        .Ok(thread) => .Some(Finder { asks: move asks, answers: move answers, thread: move thread }),
-        .Err(refused) => {
-            let std.sys.Thread.SpawnError { arg, .. } = move refused
-            std.sync.Channel.release(move arg.0)
-            std.sync.Sink.release(move arg.1)
-            std.sync.Sink.release(move asks)
-            std.sync.Channel.release(move answers)
-            .None
-        }
-    }
-}
-
 test "a newer ask takes the place of the one before" {
     provide { std.sys.Host, std.sys.Threads.Live } {
         let dir = std.r#test.TempDir.new()?
@@ -79,7 +60,8 @@ test "a newer ask takes the place of the one before" {
         let folder = dir.path()
         for i in 0..20 { put(["$folder/old/$i"])? }
         put(["$folder/new/b.txt", "$folder/new/c.txt", "$folder/new/d.txt"])?
-        let .Some(finder) = slow_finder() else { assert false; return }
+        // With room for one answer, the thread is always in the middle of the search.
+        let .Some(finder) = start_finder(std.sync.Channel.new<FileAnswer>(1)) else { assert false; return }
 
         finder.ask(1, ask_for(folder, "old", .Bash))
         let .Ok(first) = finder.answers.recv_timeout(10_000_000_000) else { assert false; return }

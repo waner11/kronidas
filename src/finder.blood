@@ -12,8 +12,11 @@ pub linear struct Finder {
 
 /// Nothing when the system gives no thread.
 pub fn Finder.start() -> Option<Finder> needs { std.sys.Fs, std.sys.Threads } {
+    start_finder(std.sync.Channel.unbounded<FileAnswer>())
+}
+
+priv fn start_finder(move answers: std.sync.Channel<FileAnswer>) -> Option<Finder> needs { std.sys.Fs, std.sys.Threads } {
     let asked = std.sync.Channel.unbounded<(u64, FileAsk)>()
-    let answers = std.sync.Channel.unbounded<FileAnswer>()
     // Made before the thread starts: the asks close when their last sink goes.
     let asks = asked.sink()
     let answering = answers.sink()
