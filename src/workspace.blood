@@ -6,6 +6,9 @@ namespace trama
 @derive(Copy, Eq, Hash, Show) pub struct GroupId { pub raw: u64 }
 @derive(Copy, Eq, Hash, Show) pub struct PaneId { pub raw: u64 }
 
+/// Somewhere a person can go.
+@derive(Copy, Eq, Show) pub enum Place { Tab(TabId), Pane(PaneId), Group(GroupId) }
+
 /// `Row` puts the two halves side by side; `Column` stacks them.
 @derive(Copy, Eq, Show) pub enum SplitDir { Row, Column }
 @derive(Copy, Eq, Show) pub enum Side { Left, Right, Up, Down }
@@ -109,6 +112,27 @@ pub fn Workspace.select(mut ws: Workspace, id: TabId) {
     ws.active = i
     if ws.tabs[i].group is .Some(g) {
         if ws.group_index(g) is .Some(gi) { ws.groups[gi].collapsed = false }
+    }
+}
+
+/// Selects a tab, a pane or the first tab of a group. Nothing changes if it is no longer open.
+pub fn Workspace.go_to(mut ws: Workspace, place: Place) {
+    match place {
+        .Tab(id) => ws.select(id)
+        .Pane(pane) => {
+            if ws.tab_of_pane(pane) is .Some(t) {
+                ws.tabs[t].focused = pane
+                ws.select(ws.tabs[t].id)
+            }
+        }
+        .Group(id) => {
+            for i in 0..ws.tabs.len() {
+                if ws.tabs[i].group == .Some(id) {
+                    ws.select(ws.tabs[i].id)
+                    break
+                }
+            }
+        }
     }
 }
 

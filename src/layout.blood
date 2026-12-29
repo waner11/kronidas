@@ -191,8 +191,13 @@ pub fn strip_slots(ws: Workspace, strip: Strip, side_w: f32, w: f32, h: f32, scr
     move out
 }
 
+/// Group headers and tabs in display order, those of folded groups included.
+pub fn all_entries(ws: Workspace) -> Vec<Slot> { entries_of(ws, true) }
+
 /// Group headers and tabs in display order, leaving out the tabs of folded groups.
-pub fn strip_entries(ws: Workspace) -> Vec<Slot> {
+pub fn strip_entries(ws: Workspace) -> Vec<Slot> { entries_of(ws, false) }
+
+priv fn entries_of(ws: Workspace, folded_too: bool) -> Vec<Slot> {
     let out: Vec<Slot> = []
     let last: Option<GroupId> = .None
     for i in 0..ws.tabs.len() {
@@ -200,7 +205,7 @@ pub fn strip_entries(ws: Workspace) -> Vec<Slot> {
         if g != last && g is .Some(id) { out.push(Slot.Group(id)) }
         last = g
         let folded = if g is .Some(id) && ws.group_index(id) is .Some(gi) { ws.groups[gi].collapsed } else { false }
-        if !folded { out.push(Slot.Tab(ws.tabs[i].id)) }
+        if folded_too || !folded { out.push(Slot.Tab(ws.tabs[i].id)) }
     }
     move out
 }
@@ -297,14 +302,14 @@ pub const PICKER_HEAD: f32 = 40.0
 pub const PICKER_ROW: f32 = 30.0
 pub const PICKER_MOST: u64 = 10
 
-/// How many of the command palette's rows fit in a window `h` tall.
+/// How many rows of the box that finds actions or places fit in a window `h` tall.
 pub fn picker_rows(h: f32) -> u64 {
     // 6 under the rows and 8 between the box and the window's edge.
     let fit = std.f32.floor((h - PICKER_Y - PICKER_HEAD - 6.0 - 8.0) / PICKER_ROW)
     std.f32.min(PICKER_MOST.to_f32(), std.f32.max(1.0, fit)).to_u64()
 }
 
-/// Where the command palette goes with `found` actions to list.
+/// Where that box goes with `found` rows to list.
 pub fn picker_rect(w: f32, h: f32, found: u64) -> Rect {
     let wide = std.f32.min(PICKER_W, w - 24.0)
     // One row stays to say that nothing was found.

@@ -1,15 +1,32 @@
-/// The command palette: what it lists, how typing narrows it and what each key does.
+/// The box that finds actions or places: what it lists, how typing narrows it and what each key does.
 namespace trama
 
+/// What the box looks for.
+@derive(Copy, Eq, Show) pub enum Finds { Actions, Places }
+
 pub struct PickerItem {
+    /// Tells a row from the others while the list changes.
+    pub id: u64
     pub label: str
-    pub name: str
-    /// The shortcuts in use, ready to show.
-    pub keys: str
+    /// Finds the item too, without showing in its row.
+    pub also: str
+    /// What shows at the right: the shortcuts in use, or the kind of place.
+    pub note: str
     pub command: Command
+    /// The panes of a tab, the focused one first.
+    pub panes: Vec<PickerPane>
+}
+
+pub struct PickerPane {
+    pub id: PaneId
+    pub folder: str
+    /// The folder as people see it, with `~`.
+    pub shown: str
+    pub shell: str
 }
 
 pub struct Picker {
+    pub finds: Finds
     pub items: Vec<PickerItem>
     pub text: str
     /// The chosen row among those found.
@@ -21,11 +38,34 @@ pub struct Picker {
 }
 
 pub fn Picker.new(mac: bool, keys: Vec<Binding>) -> Picker {
-    Picker { items: picker_items(mac, keys), text: "", at: 0, top: 0, wheel: Wheel.new() }
+    Picker { finds: .Actions, items: picker_items(mac, keys), text: "", at: 0, top: 0, wheel: Wheel.new() }
 }
 
-/// Shows other shortcuts and leaves the rest as it is.
-pub fn Picker.use_keys(mut p: Picker, mac: bool, keys: Vec<Binding>) { p.items = picker_items(mac, keys) }
+/// Lists every tab and group in the order of the strip.
+pub fn Picker.places(m: Model, home: str) -> Picker {
+    Picker { finds: .Places, items: place_items(m, home), text: "", at: 0, top: 0, wheel: Wheel.new() }
+}
+
+/// Shows other shortcuts and leaves the rest as it is. Places have none.
+pub fn Picker.use_keys(mut p: Picker, mac: bool, keys: Vec<Binding>) {
+    if p.finds == .Actions { p.items = picker_items(mac, keys) }
+}
+
+/// Lists the places open now and keeps the same one chosen, or the one that took its row.
+pub fn Picker.refresh(mut p: Picker, m: Model, home: str) {
+    if p.finds != .Places { return }
+    let old = p.found()
+    let chosen: Option<u64> = if p.at < old.len() { .Some(p.items[old[p.at]].id) } else { .None }
+    p.items = place_items(m, home)
+    let found = p.found()
+    for i in 0..found.len() {
+        if chosen == .Some(p.items[found[i]].id) {
+            p.at = i
+            return
+        }
+    }
+    p.at = if found.is_empty() { 0 } else { std.num.min(p.at, found.len() - 1) }
+}
 
 fn picker_items(mac: bool, keys: Vec<Binding>) -> Vec<PickerItem> {
     let items: Vec<PickerItem> = []
@@ -33,22 +73,134 @@ fn picker_items(mac: bool, keys: Vec<Binding>) -> Vec<PickerItem> {
         if a.command == .OpenPicker { continue }
         let held: Vec<str> = []
         for b in keys { if b.command == a.command { held.push(b.chord.text(mac)) } }
-        items.push(PickerItem { label: a.label.clone(), name: a.name.clone(), keys: std.text.join(held, ", "), command: a.command })
+        items.push(PickerItem { id: items.len(), label: a.label.clone(), also: a.name.clone(), note: std.text.join(held, ", "), command: a.command, panes: [] })
     }
     move items
 }
 
-/// The places in `items` of those whose label or setting name holds every word typed.
+priv fn place_items(m: Model, home: str) -> Vec<PickerItem> {
+    let items: Vec<PickerItem> = []
+    let entries = all_entries(m.ws)
+    for i in 0..entries.len() {
+        if entries[i] is .Group(id) && m.ws.group_index(id) is .Some(g) {
+            items.push(PickerItem { id: id.raw, label: m.group_label(g), also: "", note: "Group", command: .GoTo(.Group(id)), panes: [] })
+        } else if entries[i] is .Tab(id) && m.ws.tab_index(id) is .Some(t) {
+            let group = if m.ws.tabs[t].group is .Some(g) && m.ws.group_index(g) is .Some(at) { m.group_label(at) } else { "" }
+            let focused = m.ws.tabs[t].focused
+            let panes: Vec<PickerPane> = [picker_pane(m, focused, home)]
+            for pane in m.ws.tabs[t].panes() { if pane != focused { panes.push(picker_pane(m, pane, home)) } }
+            items.push(PickerItem { id: id.raw, label: m.tab_label(m.ws.tabs[t]), also: group, note: "Tab", command: .GoTo(.Tab(id)), panes: move panes })
+        }
+    }
+    move items
+}
+
+priv fn picker_pane(m: Model, id: PaneId, home: str) -> PickerPane {
+    let folder = m.folder_of(id)
+    let shown = short_folder(folder, home)
+    PickerPane { id, folder: move folder, shown: move shown, shell: m.shell_of(id) }
+}
+
+/// The indices in `items` of those that hold every word typed.
 pub fn Picker.found(p: Picker) -> Vec<u64> {
-    let typed = std.text.lower(p.text)
+    let words = p.words()
     let out: Vec<u64> = []
     for i in 0..p.items.len() {
-        let (label, name) = (std.text.lower(p.items[i].label), std.text.lower(p.items[i].name))
         let all = true
-        for word in typed.split(" ") { if !word.is_empty() && !label.contains(word) && !name.contains(word) { all = false } }
+        for word in words {
+            let held = p.items[i].named(word)
+            for k in 0..p.items[i].panes.len() { if p.items[i].panes[k].has(word) { held = true } }
+            if !held { all = false }
+        }
         if all { out.push(i) }
     }
     move out
+}
+
+priv fn Picker.words(p: Picker) -> Vec<str> {
+    let out: Vec<str> = []
+    for word in std.text.lower(p.text).split(" ") { if !word.is_empty() { out.push(word.clone()) } }
+    move out
+}
+
+priv fn PickerItem.named(item: PickerItem, word: str) -> bool {
+    std.text.lower(item.label).contains(word) || std.text.lower(item.also).contains(word)
+}
+
+priv fn PickerPane.has(pane: PickerPane, word: str) -> bool {
+    // Some shells write a folder with `\` and others with `/`.
+    let path = forward(word)
+    std.text.lower(forward(pane.folder)).contains(path) || std.text.lower(forward(pane.shown)).contains(path) || std.text.lower(pane.shell).contains(word)
+}
+
+/// The pane that the typed words ask for, when the names of the tab and its group do not hold them all.
+priv fn Picker.pane_for(p: Picker, at: u64) -> Option<u64> {
+    let left: Vec<str> = []
+    for word in p.words() { if !p.items[at].named(word) { left.push(word.clone()) } }
+    if left.is_empty() { return .None }
+    for i in 0..p.items[at].panes.len() {
+        let all = true
+        for word in left { if !p.items[at].panes[i].has(word) { all = false } }
+        if all { return .Some(i) }
+    }
+    .None
+}
+
+/// What choosing item `at` does, by what is typed now.
+pub fn Picker.command_of(p: Picker, at: u64) -> Command {
+    if p.pane_for(at) is .Some(i) { .GoTo(.Pane(p.items[at].panes[i].id)) } else { p.items[at].command }
+}
+
+/// The folder of the pane that item `at` goes to, in at most `cells`. One that does not fit starts
+/// where it differs from those of the items with the same name, or else keeps its end. What the two
+/// share of the first name that differs is left out when it would hide the difference.
+pub fn Picker.folder_text(p: Picker, at: u64, cells: u64) -> str {
+    let shown = p.folder_shown(at)
+    if ui.tokens.fit(shown, cells, .Right) == shown { return shown }
+    let path = trimmed_path(shown)
+    let parts = path.split("/")
+    let alike: Option<u64> = .None
+    let nearest = ""
+    for i in 0..p.items.len() {
+        if i == at || p.items[i].label != p.items[at].label { continue }
+        let other = trimmed_path(p.folder_shown(i))
+        if other.is_empty() || other == path { continue }
+        let theirs = other.split("/")
+        let n = same_end(parts, theirs)
+        if alike is .Some(most) && most >= n { continue }
+        alike = .Some(n)
+        nearest = if n < theirs.len() { theirs[theirs.len() - n - 1].clone() } else { "" }
+    }
+    let .Some(n) = alike else { return ui.tokens.fit(shown, cells, .Left) }
+    let start: u64 = 0
+    if n < parts.len() { for i in 0..parts.len() - n - 1 { start += parts[i].len() + 1 } }
+    let rest = shown[start..shown.len()].clone()
+    let whole = if start == 0 { rest } else { "…$rest" }
+    let cut = ui.tokens.fit(whole, cells, .Right)
+    let same = if n < parts.len() { same_start(parts[parts.len() - n - 1], nearest) } else { 0 }
+    // Where the first letter that differs ends, or its first byte, as a cut leaves whole letters.
+    let reach = whole.len() - rest.len() + same + 1
+    if start + same >= shown.len() || cut == whole || cut.len() >= reach + "…".len() { return cut }
+    ui.tokens.fit("…${shown[start + same..shown.len()]}", cells, .Right)
+}
+
+/// How many bytes two names share at the start, in whole letters.
+priv fn same_start(a: str, b: str) -> u64 {
+    let n: u64 = 0
+    while n < a.len() && n < b.len() && a.byte(n) == b.byte(n) { n += 1 }
+    std.text.floor_char_boundary(a, n)
+}
+
+priv fn Picker.folder_shown(p: Picker, at: u64) -> str {
+    if p.items[at].panes.is_empty() { return "" }
+    p.items[at].panes[p.pane_for(at) ?? 0].shown.clone()
+}
+
+/// How many parts two paths share, counted from the end.
+priv fn same_end(a: Vec<str>, b: Vec<str>) -> u64 {
+    let n: u64 = 0
+    while n < a.len() && n < b.len() && a[a.len() - 1 - n] == b[b.len() - 1 - n] { n += 1 }
+    n
 }
 
 pub fn Picker.write(mut p: Picker, text: str) {
@@ -105,7 +257,7 @@ pub fn Picker.key(mut p: Picker, key: i32) -> Answer {
     if key == ui.engine.HOST_KEY_ESCAPE { return .Close }
     if key == ui.engine.HOST_KEY_ENTER {
         let found = p.found()
-        return if p.at < found.len() { .Run(p.items[found[p.at]].command) } else { .Stay }
+        return if p.at < found.len() { .Run(p.command_of(found[p.at])) } else { .Stay }
     }
     if key == ui.engine.HOST_KEY_UP { p.step(false) }
     else if key == ui.engine.HOST_KEY_DOWN { p.step(true) }
@@ -117,34 +269,35 @@ pub fn Picker.key(mut p: Picker, key: i32) -> Answer {
     .Stay
 }
 
-/// The keys held down, and whether the palette took them, so that none acts on both sides of its
+/// The keys held down, and whether the box took them, so that none acts on both sides of its
 /// opening or closing.
 pub struct Held {
-    /// Whether the palette was open when the last key went down, which is the one that repeats.
-    inside: bool
-    /// The keys the palette took and nobody has let go of.
+    /// The box that was open when the last key went down, which is the one that repeats. One box can
+    /// open the other.
+    inside: Option<Finds>
+    /// The keys the box took and nobody has let go of.
     taken: Vec<i32>
 }
 
-pub fn Held.new() -> Held { Held { inside: false, taken: [] } }
+pub fn Held.new() -> Held { Held { inside: .None, taken: [] } }
 
-/// A key goes down, with the palette open or not.
-pub fn Held.press(mut h: Held, key: i32, open: bool) {
+/// A key goes down, with a box open or not.
+pub fn Held.press(mut h: Held, key: i32, open: Option<Finds>) {
     h.inside = open
     let _ = h.release(key)
-    if open { h.taken.push(key) }
+    if open is .Some { h.taken.push(key) }
 }
 
-/// The key that went down has opened the palette, so its release is not the program's either.
+/// The key that went down has opened the box, so its release is not the program's either.
 pub fn Held.opened(mut h: Held, key: i32) {
     let _ = h.release(key)
     h.taken.push(key)
 }
 
 /// Whether the repeats of the last key still go where its press went.
-pub fn Held.repeats(h: Held, open: bool) -> bool { h.inside == open }
+pub fn Held.repeats(h: Held, open: Option<Finds>) -> bool { h.inside == open }
 
-/// A key was let go. True when the palette took its press, so the program never saw it.
+/// A key was let go. True when the box took its press, so the program never saw it.
 pub fn Held.release(mut h: Held, key: i32) -> bool {
     let left: Vec<i32> = []
     for k in h.taken { if k != key { left.push(k) } }

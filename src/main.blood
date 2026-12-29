@@ -269,7 +269,7 @@ fn App.use_settings(mut app: App, move next: Settings) needs { std.sys.Env, std.
     let (shells, found) = find_shells(app.settings.shell)
     app.shells = move shells
     app.model.menu = .None
-    // Closing the palette here would send what is being typed in it to the shell.
+    // Closing the box here would send what is being typed in it to the shell.
     let open = std.mem.replace(mut app.model.picker, .None)
     if open is .Some(p) {
         p.use_keys(app.mac, app.settings.keys)
@@ -635,6 +635,14 @@ fn App.command(mut app: App, c: Command) needs { std.sys.Env, std.sys.Fs, std.sy
             app.model.scroll = 0
         }
         .SelectTab(id) => app.model.ws.select(id)
+        .GoTo(place) => {
+            app.model.ws.go_to(place)
+            if place is .Group(g) {
+                app.model.scroll = scroll_to_show(app.model.ws, app.model.strip, app.model.side_w, app.model.w, app.model.h, app.model.scroll, .Group(g))
+            }
+            // A frame scrolls only to a newly selected tab, and this one may be selected yet out of view.
+            app.shown = .None
+        }
         .SelectIndex(i) => { if i < app.model.ws.tabs.len() { app.model.ws.select(app.model.ws.tabs[i].id) } }
         .CycleTab(forward) => app.model.ws.cycle(forward)
         .CloseTab(id) => { for pane in app.model.ws.close_tab(id) { app.drop_pane(pane) } }
@@ -686,6 +694,7 @@ fn App.command(mut app: App, c: Command) needs { std.sys.Env, std.sys.Fs, std.sy
         .OpenSettings => app.open_settings()
         // The release belongs to what is dragged, so nothing opens over it.
         .OpenPicker => { if app.drag is .None { app.model.picker = .Some(Picker.new(app.mac, app.settings.keys)) } }
+        .OpenSearch => { if app.drag is .None { app.model.picker = .Some(Picker.places(app.model, app.home)) } }
         .CloseMenu => {}
     }
 }
@@ -858,9 +867,9 @@ fn App.event(mut app: App, ev: ui.engine.HostEvent) needs { DesktopSys, std.sys.
     } else if kind == ui.engine.EV_PREEDIT {
         app.text(ev)
     } else if kind == ui.engine.EV_KEY || kind == ui.engine.EV_TEXT || kind == ui.engine.EV_COMMIT {
-        let open = app.model.picker is .Some
+        let open: Option<Finds> = if app.model.picker is .Some(p) { .Some(p.finds) } else { .None }
         let again = (ev.mods & ui.engine.MOD_REPEAT) != 0
-        // Held a moment too long, the key that opened the palette would act or type in it, and the
+        // Held a moment too long, the key that opened the box would act or type in it, and the
         // one that closed it would act again on what it started.
         if again && !app.held.repeats(open) { return }
         // Only Windows says which key a text comes from, and the `a` of a commit is its length.
@@ -868,9 +877,9 @@ fn App.event(mut app: App, ev: ui.engine.HostEvent) needs { DesktopSys, std.sys.
         let key = if named { ev.a } else { key_typing(ev.b) }
         if !again { app.held.press(key, open) }
         if kind == ui.engine.EV_KEY { app.key(ev) } else { app.text(ev) }
-        if !open && app.model.picker is .Some { app.held.opened(key) }
+        if open is .None && app.model.picker is .Some { app.held.opened(key) }
     } else if kind == ui.engine.EV_KEY_UP {
-        // Keys pressed in the palette are not the program's, even when it closes before they go up.
+        // Keys pressed in the box are not the program's, even when it closes before they go up.
         let took = app.held.release(ev.a)
         if !took && app.model.picker is .None { app.to_focused(ev) }
     } else {
@@ -887,7 +896,7 @@ fn App.scene_input(mut app: App, ev: ui.engine.HostEvent) needs { std.sys.Env, s
     }
 }
 
-/// Text goes to the name being typed, to the palette or to the shell.
+/// Text goes to the name being typed, to the box or to the shell.
 fn App.text(mut app: App, ev: ui.engine.HostEvent) needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Clock, std.os.Libc, pty.PtySys, ui.WindowHost } {
     if app.model.rename is .Some(r) {
         let text = app.typed_text(ev)
@@ -1282,6 +1291,7 @@ fn App.frame(mut app: App, now: u64) needs { std.sys.Env, std.sys.Fs, std.sys.Pr
         }
         let open = std.mem.replace(mut app.model.picker, .None)
         if open is .Some(p) {
+            p.refresh(app.model, app.home)
             p.show_chosen(picker_rows(app.model.h))
             app.model.picker = .Some(move p)
         }

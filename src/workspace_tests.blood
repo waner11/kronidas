@@ -349,3 +349,51 @@ test "a new tab can start a group of its own beside the active tab's group" {
     let .Some(own) = ws.group_tab(made) else { fail NotFound {} }
     assert ws.tabs[2].id == made && ws.active == 2 && ws.group_size(own) == 1
 }
+
+test "going to a place selects it and opens its group" {
+    let (ws, ids) = four_tabs()
+    let .Some(g) = ws.group_tab(ids[1]) else { fail NotFound {} }
+    ws.set_group(ids[2], .Some(g))
+    let a = ws.tabs[2].focused
+    let .Some(b) = ws.split(a, .Row) else { fail NotFound {} }
+
+    ws.select(ids[0])
+    ws.groups[0].collapsed = true
+    ws.go_to(.Group(g))
+    assert ws.tabs[ws.active].id == ids[1] && !ws.groups[0].collapsed
+
+    ws.select(ids[0])
+    ws.groups[0].collapsed = true
+    ws.go_to(.Tab(ids[2]))
+    assert ws.tabs[ws.active].id == ids[2] && !ws.groups[0].collapsed
+    assert ws.tabs[2].focused == b
+
+    ws.select(ids[0])
+    ws.groups[0].collapsed = true
+    ws.go_to(.Pane(a))
+    assert ws.tabs[ws.active].id == ids[2] && !ws.groups[0].collapsed
+    assert ws.tabs[2].focused == a
+
+    ws.groups[0].collapsed = true
+    ws.go_to(.Tab(ids[2]))
+    assert !ws.groups[0].collapsed
+
+    ws.select(ids[0])
+    ws.groups[0].collapsed = true
+    ws.go_to(.Tab(TabId { raw: 9999 }))
+    ws.go_to(.Pane(PaneId { raw: 9999 }))
+    ws.go_to(.Group(GroupId { raw: 9999 }))
+    assert ws.tabs[ws.active].id == ids[0] && ws.groups[0].collapsed
+}
+
+test "every place is listed in the order of the strip, folded or not" {
+    let (ws, ids) = four_tabs()
+    let .Some(g) = ws.group_tab(ids[1]) else { fail NotFound {} }
+    ws.set_group(ids[2], .Some(g))
+    let all: Vec<Slot> = [.Tab(ids[0]), .Group(g), .Tab(ids[1]), .Tab(ids[2]), .Tab(ids[3])]
+    assert all_entries(ws) == all && strip_entries(ws) == all
+
+    ws.toggle_group(g)
+    assert all_entries(ws) == all
+    assert strip_entries(ws) == [.Tab(ids[0]), .Group(g), .Tab(ids[3])]
+}
