@@ -14,8 +14,12 @@ does.
   as the version in `build.yml`, and update `THIRD_PARTY.md`. Try it with and without the two files.
 - Rules about tabs, groups and panes go in `workspace.blood`, positions in `layout.blood`. Both stay
   free of drawing, clocks and shells so tests can call them directly.
-- Calls to `ui.terminal` and `pty` stay in `main.blood`, `shell.blood` and `draw_panes`, because
-  Blood changes often and that is where an upgrade hurts. `blocks.blood` only uses `vt`.
+- Calls to `ui.terminal` and `pty` stay in `main.blood`, `shell.blood` and `draw_rows`, because
+  Blood changes often and that is where an upgrade hurts. `blocks.blood` and `prompt.blood` only
+  use `vt`.
+- A pane that is not full draws its rows lower, and the folder line opens a gap above the prompt.
+  Ask `Pane.rows()` where a row is, or which row is under the pointer. Do not multiply rows by the
+  cell height, and do not tell the shell.
 - Command blocks come from marks any program can print, so treat them as text: copy only when a person
   asks, and never run what a block holds. Marks from a cleared screen stay behind; `blocks` skips them.
 - Shell hooks must run after the user's own start-up files and never edit those. Try each shell in the

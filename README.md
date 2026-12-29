@@ -16,6 +16,8 @@ A light terminal with vertical and horizontal tabs, tab groups and split panes, 
 - Tabs in a sidebar or along the top; switch at any time.
 - Named, colored groups that fold. Drag tabs and whole groups to rearrange them.
 - Split panes in both directions, with dividers you can drag.
+- The place to type stays at the bottom of the pane from the start, with earlier commands above.
+  When your prompt does not show the folder, a line above it does.
 - Several shells: PowerShell 7, Windows PowerShell, Command Prompt, Git Bash and WSL on Windows;
   your login shell and any of zsh, bash, fish and sh elsewhere.
 - Command blocks: each command is grouped with its output, and a red edge marks the ones that
@@ -101,6 +103,7 @@ theme = "light"               # or "dark"
 font = "Consolas"             # any monospaced font you have installed
 font_size = 15
 shell = "Git Bash"            # a name from the + menu, or a program
+prompt = "top"                # or "bottom", where it stays without this
 
 [colors]                      # these go over the theme
 background = "#fdf6e3"
@@ -120,6 +123,9 @@ rename_tab = []               # no shortcut
   Giving it to one action takes it from any other.
 - `new_group` is the shortcut that puts the open tab in a new group. The button beside **+** opens a new
   tab instead.
+- With the prompt at the bottom, a line above it shows the folder, unless the prompt already has it:
+  whole, with ~ or by its last part. It needs the marks of command blocks and a shell that reports
+  its folder, so WSL and sh do not get it.
 - Zooming with the keyboard is added to `font_size`, and Ctrl+0 (Cmd+0) goes back to it.
 
 ## How command blocks work
@@ -188,6 +194,7 @@ Blood is pre-alpha and changes without notice, so `package.blood` pins the exact
 | `src/settings.blood` | Reading the settings, and the file made for a new person |
 | `src/shell.blood` | Finding and starting shells, having them mark their commands, and what passes between them and a pane |
 | `src/blocks.blood` | Grouping each command with its output, and reading their text |
+| `src/prompt.blood` | Whether a prompt waits, whether it shows the folder, and how low the rows of a pane go |
 | `src/session.blood` | What is remembered, and checking it when it is read back |
 | `src/store.blood` | The session and settings files, and which window may write the session |
 | `src/desktop.blood` | Opening the window where a Linux desktop gives it a title bar |
