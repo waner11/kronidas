@@ -46,78 +46,101 @@ pub enum AgentStep { Session(AgentSession), Passed, End }
 priv struct AgentFile { agent: Agent, id: std.Uuid, path: str, changed: i64 }
 
 @derive(Copy)
-priv enum AgentStage { Start, Projects, Files }
+priv enum AgentStage { Start, Folders, Files }
 
-/// The sessions of every project, the newest first.
+/// A folder to list. `above` is how many folders are still between it and the files.
+priv struct AgentFolder { agent: Agent, path: str, above: u64 }
+
+/// The sessions of both agents, the newest first.
 pub struct AgentSearch {
-    priv folder: str
+    priv claude: str
+    priv codex: str
     priv windows: bool
     priv stage: AgentStage
     /// The folders still to list.
-    priv projects: Vec<str>
+    priv folders: Vec<AgentFolder>
+    /// The names Codex has given its sessions.
+    priv names: Map<std.Uuid, str>
     priv files: Vec<AgentFile>
     /// How many of `files` have been read.
     priv done: u64
+    /// How many sessions can still be given.
+    priv left: u64
 }
 
-pub fn AgentSearch.new(folder: str, windows: bool) -> AgentSearch {
-    AgentSearch { folder: "$folder/projects", windows, stage: .Start, projects: [], files: [], done: 0 }
+/// `claude` and `codex` are the folders where the two agents keep their files.
+pub fn AgentSearch.new(claude: str, codex: str, windows: bool) -> AgentSearch {
+    search_up_to(claude, codex, windows, SESSIONS_MOST)
+}
+
+priv fn search_up_to(claude: str, codex: str, windows: bool, most: u64) -> AgentSearch {
+    AgentSearch {
+        claude: claude.clone(), codex: codex.clone(), windows, stage: .Start,
+        folders: [], names: std.Map.new<std.Uuid, str>(), files: [], done: 0, left: most,
+    }
 }
 
 /// Lists one folder, puts the files in order or reads one of them.
 pub fn AgentSearch.next(mut s: AgentSearch) -> AgentStep needs { std.sys.Fs } {
     match s.stage {
         .Start => {
-            s.stage = .Projects
-            let entries = std.sys.Fs.list(s.folder) catch {
-                std.sys.IoError { .. } => {
-                    s.stage = .Files
-                    return .End
-                }
-            }
-            for entry in entries {
-                if entry.kind is .Dir { s.projects.push("${s.folder}/${entry.name}") }
-            }
+            s.names = read_codex_names(s.codex)
+            // Claude Code has a folder for each project, and Codex one for each year, month and day.
+            s.folders.push(AgentFolder { agent: .Claude, path: "${s.claude}/projects", above: 1 })
+            s.folders.push(AgentFolder { agent: .Codex, path: "${s.codex}/sessions", above: 3 })
+            s.stage = .Folders
         }
-        .Projects => {
-            let project = s.projects.pop() catch {
+        .Folders => {
+            let folder = s.folders.pop() catch {
                 NotFound { .. } => {
-                    s.files = newest_first(std.mem.take(mut s.files), SESSIONS_MOST)
+                    s.files = newest_first(std.mem.take(mut s.files))
                     s.stage = .Files
                     return .Passed
                 }
             }
-            let entries = std.sys.Fs.list(project) catch { std.sys.IoError { .. } => { return .Passed } }
+            let entries = std.sys.Fs.list(folder.path) catch { std.sys.IoError { .. } => { return .Passed } }
             for entry in entries {
-                if entry.kind is .File && claude_id(entry.name) is .Some(id) {
-                    let path = "$project/${entry.name}"
+                let path = "${folder.path}/${entry.name}"
+                if folder.above > 0 {
+                    if entry.kind is .Dir { s.folders.push(AgentFolder { agent: folder.agent, path: move path, above: folder.above - 1 }) }
+                } else if entry.kind is .File {
+                    let named = match folder.agent {
+                        .Claude => claude_id(entry.name),
+                        .Codex => codex_id(entry.name),
+                    }
+                    let .Some(id) = named else { continue }
                     let found = std.sys.Fs.stat(path) catch { std.sys.IoError { .. } => { continue } }
-                    s.files.push(AgentFile { agent: .Claude, id, path: move path, changed: found.modified.ns })
+                    s.files.push(AgentFile { agent: folder.agent, id, path: move path, changed: found.modified.ns })
                 }
             }
         }
         .Files => {
-            if s.done == s.files.len() { return .End }
+            if s.done == s.files.len() || s.left == 0 { return .End }
             let file = s.files[s.done]
             let session = match file.agent {
                 .Claude => read_claude(file.path, file.id, s.windows),
-                .Codex => Option<AgentSession>.None,
+                .Codex => read_codex(file.path, file.id, s.names.get(file.id) ?? "", s.windows),
             }
             s.done += 1
-            if move session is .Some(found) { return .Session(move found) }
+            if move session is .Some(found) {
+                s.left -= 1
+                return .Session(move found)
+            }
         }
     }
     .Passed
 }
 
-priv fn newest_first(move files: Vec<AgentFile>, most: u64) -> Vec<AgentFile> {
+/// One file for each agent and id. The search limits sessions and not files, because files that give
+/// none, such as those of subagents, would take the places of the person's own.
+priv fn newest_first(move files: Vec<AgentFile>) -> Vec<AgentFile> {
+    // With one time, the order of the paths puts `x.jsonl` before `x.jsonl.zst`. Codex prefers it too.
     files.sort_by({ (a: AgentFile, b: AgentFile) -> Ordering =>
         if a.changed == b.changed { a.path.cmp(b.path) } else { b.changed.cmp(a.changed) }
     })
     let seen = std.Set.new<(Agent, std.Uuid)>()
     let kept: Vec<AgentFile> = []
     for file in move files {
-        if kept.len() == most { break }
         if seen.insert((file.agent, file.id)) { kept.push(move file) }
     }
     kept

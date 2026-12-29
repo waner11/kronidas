@@ -169,7 +169,7 @@ test "broken lines and files are passed over" {
         put_text("/outside/linked.jsonl", good)?
         std.sys.Fs.symlink("/outside/linked.jsonl", "/c/projects/w/${made_id(4)}.jsonl")?
         put_at("/c/projects/w/${made_id(5)}.jsonl", "$IN_W\n$LAST_MESSAGE\n", 1)?
-        let search = AgentSearch.new("/c", false)
+        let search = AgentSearch.new("/c", "/nowhere", false)
         assert titles_found(mut search) == ["message"]
         // Even when a file is changed for a link after it was listed.
         assert read_claude("/c/projects/w/${made_id(4)}.jsonl", made_uuid(4)?, false) is .None
@@ -177,9 +177,9 @@ test "broken lines and files are passed over" {
     provide { std.sys.MemFs } {
         put_at("/c/projects/w/${made_id(1)}.jsonl", good, 2)?
         put_at("/c/projects/w/${made_id(2)}.jsonl", good, 1)?
-        let search = AgentSearch.new("/c", false)
-        // The projects, the files of the only one, and their order.
-        for _ in 0..3 { assert search.next() is .Passed }
+        let search = AgentSearch.new("/c", "/nowhere", false)
+        // The first call, the top folder of each agent, the folder of the project, and the order.
+        for _ in 0..5 { assert search.next() is .Passed }
         std.sys.Fs.remove("/c/projects/w/${made_id(1)}.jsonl")?
         assert search.next() is .Passed
         assert search.next() is .Session(session) && session.id == made_uuid(2)?

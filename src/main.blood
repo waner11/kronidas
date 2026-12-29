@@ -829,8 +829,9 @@ fn App.list_sessions(mut app: App) needs { std.sys.Env, std.sys.Fs, std.sys.Thre
     let .Some(p) = std.mem.replace(mut app.model.picker, .None) else { return }
     if !p.asked_sessions {
         p.asked_sessions = true
-        let folder = claude_folder(std.sys.Env.var("CLAUDE_CONFIG_DIR") ?? "", app.home)
-        let older = std.mem.replace(mut app.sessions, AgentFinder.start(folder, std.os.target() is .Windows))
+        let claude = claude_folder(std.sys.Env.var("CLAUDE_CONFIG_DIR") ?? "", app.home)
+        let codex = codex_folder(std.sys.Env.var("CODEX_HOME") ?? "", app.home)
+        let older = std.mem.replace(mut app.sessions, AgentFinder.start(claude, codex, std.os.target() is .Windows))
         if move older is .Some(f) { app.leaving.push(f.stop()) }
     }
     // Asked before taking, so what is sent in between is not lost.

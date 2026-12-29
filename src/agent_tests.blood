@@ -37,15 +37,14 @@ test "the command holds nothing but the id" {
 priv fn agent_file(agent: Agent, path: str, id: std.Uuid, changed: i64) -> AgentFile { AgentFile { agent, id, path: path.clone(), changed } }
 
 /// The paths `newest_first` leaves of these files.
-priv fn in_order(move files: Vec<AgentFile>, most: u64) -> Vec<str> { newest_first(move files, most).map { f => f.path.clone() } }
+priv fn in_order(move files: Vec<AgentFile>) -> Vec<str> { newest_first(move files).map { f => f.path.clone() } }
 
 test "the newest sessions come first, each once" {
     let (one, two, three) = (made_uuid(1)?, made_uuid(2)?, made_uuid(3)?)
-    assert in_order([agent_file(.Claude, "a", one, 1), agent_file(.Claude, "b", two, 3), agent_file(.Claude, "c", three, 2)], 9) == ["b", "c", "a"]
-    assert in_order([agent_file(.Claude, "b", one, 1), agent_file(.Claude, "a", two, 1), agent_file(.Claude, "c", three, 1)], 9) == ["a", "b", "c"]
-    assert in_order([agent_file(.Claude, "a", one, 1), agent_file(.Claude, "b", two, 2), agent_file(.Claude, "c", one, 3)], 9) == ["c", "b"]
-    assert in_order([agent_file(.Claude, "a", one, 1), agent_file(.Codex, "b", one, 2)], 9) == ["b", "a"]
-    assert in_order([agent_file(.Claude, "a", one, 1), agent_file(.Claude, "b", two, 3), agent_file(.Claude, "c", three, 2)], 2) == ["b", "c"]
+    assert in_order([agent_file(.Claude, "a", one, 1), agent_file(.Claude, "b", two, 3), agent_file(.Claude, "c", three, 2)]) == ["b", "c", "a"]
+    assert in_order([agent_file(.Claude, "b", one, 1), agent_file(.Claude, "a", two, 1), agent_file(.Claude, "c", three, 1)]) == ["a", "b", "c"]
+    assert in_order([agent_file(.Claude, "a", one, 1), agent_file(.Claude, "b", two, 2), agent_file(.Claude, "c", one, 3)]) == ["c", "b"]
+    assert in_order([agent_file(.Claude, "a", one, 1), agent_file(.Codex, "b", one, 2)]) == ["b", "a"]
 }
 
 test "a search lists the sessions of every project" {
@@ -58,7 +57,7 @@ test "a search lists the sessions of every project" {
         }
         put_text("/outside/${made_id(7)}.jsonl", "$IN_W\n$TITLE_MADE\n")?
         std.sys.Fs.symlink("/outside", "/c/projects/linked")?
-        let search = AgentSearch.new("/c", false)
+        let search = AgentSearch.new("/c", "/none", false)
         let titles = titles_found(mut search)
         titles.sort()
         assert titles == ["a", "b", "c", "d"]
@@ -67,13 +66,86 @@ test "a search lists the sessions of every project" {
 
         std.sys.Fs.make_dir_all("/empty")?
         for folder in ["/empty", "/nowhere"] {
-            let none = AgentSearch.new(folder, false)
-            assert none.next() is .End
+            let none = AgentSearch.new(folder, "/none", false)
+            assert titles_found(mut none).is_empty()
             assert none.next() is .End
         }
     }
     assert claude_folder("", "/home/ana") == "/home/ana/.claude"
     assert claude_folder("/x", "/home/ana") == "/x"
+}
+
+/// Where the file of an invented Codex session is, under the folder of Codex.
+priv fn rollout(folder: str, under: str, n: u64) -> str { "$folder/sessions/$under/rollout-2026-12-20T19-59-28-${made_id(n)}.jsonl" }
+
+/// The text of a Codex session of `/w` whose first message is `title`.
+priv fn codex_talk(title: str) -> str { "$CODEX_HEAD\n${codex_said(title)}\n" }
+
+/// Writes `text` packed at `path`, changed at `time`.
+priv fn put_packed(path: str, text: str, time: i64) needs { std.sys.Fs } fails { std.sys.IoError } {
+    put_text(path, "")?
+    std.sys.Fs.write(path, std.compress.zstd.compress(std.bytes.of_str(text)))?
+    std.sys.Fs.set_times(path, .Omit, .At { value: std.time.Timestamp { ns: time } })?
+}
+
+/// The agent and the title of each session a search gives, in its order, up to its end.
+priv fn agents_found(mut search: AgentSearch) -> Vec<str> needs { std.sys.Fs } {
+    let found: Vec<str> = []
+    loop {
+        match search.next() {
+            .Session(session) => found.push("${session.agent.title()}: ${session.title}"),
+            .Passed => {}
+            .End => break move found
+        }
+    }
+}
+
+test "a search lists the sessions of both agents, the newest first" {
+    provide { std.sys.MemFs } {
+        put_at("/c/projects/w/${made_id(1)}.jsonl", "$IN_W\n{\"type\":\"ai-title\",\"aiTitle\":\"a\"}\n", 4)?
+        put_packed("${rollout("/x", "2026/12/20", 2)}.zst", codex_talk("b"), 3)?
+        put_at("/c/projects/v/${made_id(3)}.jsonl", "$IN_W\n{\"type\":\"ai-title\",\"aiTitle\":\"c\"}\n", 2)?
+        put_at(rollout("/x", "2026/11/02", 4), codex_talk("not the name"), 1)?
+        put_text("/x/session_index.jsonl", "${index_line(made_id(4), "d")}\n")?
+        let misplaced: [(str, u64); 3] = [("2026", 5), ("2026/12", 6), ("2026/12/20/inner", 7)]
+        for (under, n) in misplaced { put_at(rollout("/x", under, n), codex_talk("out of place"), 9)? }
+        put_at(rollout("/outside", "12/20", 8), codex_talk("linked"), 9)?
+        std.sys.Fs.symlink("/outside/sessions", "/x/sessions/2025")?
+
+        let claude = ["Claude Code: a", "Claude Code: c"]
+        for (claude_at, codex_at, found) in [
+            ("/c", "/x", ["Claude Code: a", "Codex: b", "Claude Code: c", "Codex: d"].to_vec()),
+            ("/c", "/none", claude.to_vec()),
+            ("/none", "/x", ["Codex: b", "Codex: d"].to_vec()),
+            ("/none", "/none", Vec.new<str>()),
+        ] {
+            let search = AgentSearch.new(claude_at, codex_at, false)
+            assert agents_found(mut search) == found
+            assert search.next() is .End
+            assert search.next() is .End
+        }
+    }
+}
+
+test "sessions that are left out take no places" {
+    provide { std.sys.MemFs } {
+        put_at("/c/projects/w/${made_id(1)}.jsonl", "$IN_W\n{\"type\":\"ai-title\",\"aiTitle\":\"oldest\"}\n", 1)?
+        put_at(rollout("/x", "2026/12/20", 2), codex_talk("older"), 2)?
+        put_at("/c/projects/w/${made_id(3)}.jsonl", "$IN_W\n{\"type\":\"ai-title\",\"aiTitle\":\"newest\"}\n", 3)?
+        let subagent = codex_line("session_meta", r#"{"cwd":"/w","source":{"subagent":"review"}}"#)
+        put_at(rollout("/x", "2026/12/20", 4), "$subagent\n", 4)?
+        put_at(rollout("/x", "2026/12/20", 5), "$subagent\n", 5)?
+        put_at("/c/projects/w/${made_id(6)}.jsonl", "no JSON", 6)?
+        let search = search_up_to("/c", "/x", false, 2)
+        assert titles_found(mut search) == ["newest", "older"]
+        assert search.next() is .End
+    }
+    provide { std.sys.MemFs } {
+        put_at(rollout("/x", "2026/12/20", 1), codex_talk("plain"), 1)?
+        put_packed("${rollout("/x", "2026/12/20", 1)}.zst", codex_talk("packed"), 1)?
+        let search = AgentSearch.new("/c", "/x", false)
+        assert titles_found(mut search) == ["plain"]
+    }
 }
 
 /// Fails the test when the disk is asked anything about a path.

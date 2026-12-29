@@ -9,13 +9,14 @@ pub linear struct AgentFinder {
 }
 
 /// Nothing when the system gives no thread.
-pub fn AgentFinder.start(folder: str, windows: bool) -> Option<AgentFinder> needs { std.sys.Fs, std.sys.Threads } {
+pub fn AgentFinder.start(claude: str, codex: str, windows: bool) -> Option<AgentFinder> needs { std.sys.Fs, std.sys.Threads } {
     let stopped = std.sync.Channel.unbounded<()>()
     // Made before the thread starts: the channel closes when its last sink goes.
     let stop_asked = stopped.sink()
     let answers = std.sync.Channel.unbounded<AgentSession>()
     let answering = answers.sink()
-    match std.sys.Thread.spawn((move stopped, move answering, folder.clone(), windows), { move ends => read_sessions(move ends.0, move ends.1, ends.2, ends.3) }) {
+    let given = (move stopped, move answering, claude.clone(), codex.clone(), windows)
+    match std.sys.Thread.spawn(move given, { move ends => read_sessions(move ends.0, move ends.1, ends.2, ends.3, ends.4) }) {
         .Ok(thread) => .Some(AgentFinder { stop_asked: move stop_asked, answers: move answers, thread: move thread }),
         .Err(refused) => {
             let std.sys.Thread.SpawnError { arg, .. } = move refused
@@ -47,10 +48,10 @@ pub fn AgentFinder.stop(move f: AgentFinder) -> std.sys.Thread<()> {
 }
 
 /// Sends every session, unless the search closes first.
-priv fn read_sessions(move stopped: std.sync.Channel<()>, move answers: std.sync.Sink<AgentSession>, folder: str, windows: bool) needs { std.sys.Fs } {
+priv fn read_sessions(move stopped: std.sync.Channel<()>, move answers: std.sync.Sink<AgentSession>, claude: str, codex: str, windows: bool) needs { std.sys.Fs } {
     defer std.sync.Channel.release(move stopped)
     defer std.sync.Sink.release(move answers)
-    let search = AgentSearch.new(folder, windows)
+    let search = AgentSearch.new(claude, codex, windows)
     while !stopped.is_closed() {
         match search.next() {
             // Nobody takes answers any more.

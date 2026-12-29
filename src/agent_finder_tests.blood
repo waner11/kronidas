@@ -12,17 +12,22 @@ priv fn ended_soon(f: AgentFinder) -> bool needs { std.sys.Clock } {
     f.has_ended()
 }
 
+/// Writes a Codex session titled `title` under `folder`, changed at `time`.
+priv fn put_rollout(folder: str, n: u64, title: str, time: i64) needs { std.sys.Fs } fails { std.sys.IoError } {
+    put_at(rollout(folder, "2026/12/20", n), codex_talk(title), time)?
+}
+
 test "a thread lists the sessions and ends by itself" {
     provide { std.sys.Host, std.sys.Threads.Live } {
         let dir = std.r#test.TempDir.new()?
         defer dir.close_quiet()
         let folder = dir.path()
         put_talk(folder, "one/${made_id(1)}", "a", 5_000_000_000)?
-        put_talk(folder, "two/${made_id(2)}", "b", 4_000_000_000)?
+        put_rollout(folder, 2, "b", 4_000_000_000)?
         put_talk(folder, "one/${made_id(3)}", "c", 3_000_000_000)?
-        put_talk(folder, "two/${made_id(4)}", "d", 2_000_000_000)?
+        put_rollout(folder, 4, "d", 2_000_000_000)?
         put_talk(folder, "one/${made_id(5)}", "e", 1_000_000_000)?
-        let .Some(finder) = AgentFinder.start(folder, false) else { assert false; return }
+        let .Some(finder) = AgentFinder.start(folder, folder, false) else { assert false; return }
 
         assert ended_soon(finder)
         let titles: Vec<str> = []
@@ -40,10 +45,10 @@ test "the thread that reads sessions ends when the search closes" {
         let folder = dir.path()
         // Four digits more make the last part of an id.
         for i in 1000..1200 { put_talk(folder, "one/0b9c1f52-7a3e-4d18-9c60-5f2e8a1b$i", "t", 1_000_000_000)? }
-        let .Some(busy) = AgentFinder.start(folder, false) else { assert false; return }
+        let .Some(busy) = AgentFinder.start(folder, folder, false) else { assert false; return }
         join_soon(busy.stop())
 
-        let .Some(idle) = AgentFinder.start("$folder/nowhere", false) else { assert false; return }
+        let .Some(idle) = AgentFinder.start("$folder/nowhere", "$folder/nowhere", false) else { assert false; return }
         join_soon(idle.stop())
     }
 }
@@ -57,7 +62,7 @@ test "no session is read once the search has closed" {
         let stopped = std.sync.Channel.unbounded<()>()
         std.sync.Sink.release(stopped.sink())
         let answers = std.sync.Channel.unbounded<AgentSession>()
-        read_sessions(move stopped, answers.sink(), folder, false)
+        read_sessions(move stopped, answers.sink(), folder, folder, false)
         assert answers.into_vec().is_empty()
     }
 }
