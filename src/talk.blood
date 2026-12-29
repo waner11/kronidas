@@ -2,8 +2,13 @@
 /// so it is read in pieces and only the line being read is kept.
 namespace trama
 
-/// The longest line that is kept. Longer ones hold what tools gave, and are passed over.
+/// The longest line that is kept, without what its pictures hold. Longer ones hold what tools gave, and
+/// are passed over.
 priv const TALK_LINE: u64 = 4194304
+
+/// What comes before a picture in a line of Claude Code. Quotes inside a text are escaped, so no text
+/// has it.
+priv const PICTURE_MARK: str = "\"data\":\""
 
 /// How much of a file is read at a time.
 priv const TALK_PIECE: u64 = 262144
@@ -48,16 +53,36 @@ fn TalkHunt.take(mut h: TalkHunt, piece: [u8]) {
         at = if ends { to + 1 } else { to }
         if h.passing {
             h.passing = !ends
-        } else if h.start.len() + part.len() > TALK_LINE {
-            h.start = []
-            h.passing = !ends
-        } else if ends && h.start.is_empty() {
+        } else if ends && h.start.is_empty() && part.len() <= TALK_LINE {
             h.look_at(part)
         } else {
             h.start.push_bytes(part)
-            if ends { h.end() }
+            // Codex keeps no pictures in its messages, and has many long lines of tools.
+            if h.start.len() > TALK_LINE && h.agent is .Claude { h.start = without_data(h.start) }
+            if h.start.len() > TALK_LINE {
+                h.start = []
+                h.passing = !ends
+            } else if ends {
+                h.end()
+            }
         }
     }
+}
+
+/// The start of a line without what its pictures hold. More of the last one can still come, and it goes
+/// the next time.
+priv fn without_data(line: [u8]) -> Vec<u8> {
+    let kept: Vec<u8> = []
+    let at: u64 = 0
+    while at < line.len() {
+        let mark = std.bytes.find(line, at, line.len(), PICTURE_MARK)
+        let from = std.num.min(mark + PICTURE_MARK.len(), line.len())
+        kept.push_bytes(line[at..from])
+        let quote = std.bytes.find_byte(line, from, line.len(), '"')
+        // A picture has no escapes. Cutting one in two would break the line.
+        at = std.bytes.find_byte(line, from, quote, '\\')
+    }
+    kept
 }
 
 /// Looks at the line that was kept, whose end has come. The last one of a file can have no newline.

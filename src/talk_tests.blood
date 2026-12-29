@@ -97,6 +97,70 @@ test "a line that is too long is passed over and the next ones count" {
     }
 }
 
+/// A message of the person to Claude Code with `before`, `images` pictures and `after`.
+priv fn pictures_line(before: str, images: u64, after: str) -> str {
+    let data = std.text.repeat("iVBORw0K", 87500)
+    let image = "{\"type\":\"image\",\"source\":{\"type\":\"base64\",\"media_type\":\"image/png\",\"data\":\"$data\"}},"
+    let (first, last) = ("{\"type\":\"text\",\"text\":\"$before\"},", "{\"type\":\"text\",\"text\":\"$after\"}")
+    claude_line("user", "{\"role\":\"user\",\"content\":[$first${std.text.repeat(image, images)}$last]}", "")
+}
+
+test "the text beside big pictures counts" {
+    let line = pictures_line("a wombat before", 8, "a bilby after")
+    let text = std.bytes.of_str(line)
+    assert text.len() > 4194304
+    for size in [100003u64, 262144, 8388608] {
+        for (words, found) in [("wombat", "a wombat before"), ("bilby", "a bilby after"), ("ivborw0k", "—")] {
+            assert heard(.Claude, words, text, size) == found
+            assert heard(.Claude, words, std.bytes.of_str("$line\n${agent_line(.Claude, "next")}\n"), size) == found
+        }
+        let hunt = TalkHunt.new(.Claude, ["bilby"])
+        let at: u64 = 0
+        while at < text.len() {
+            let to = std.num.min(at + size, text.len())
+            hunt.take(text[at..to])
+            assert hunt.start.len() <= 4194304
+            at = to
+        }
+    }
+
+    // Cut at every byte around the start and the end of the last picture.
+    let last = std.bytes.rfind(text, "\"data\":\"") ?? 0
+    assert last > 4194304
+    let end = std.bytes.find(text, last, text.len(), "a bilby")
+    for (from, to) in [(last - 2, last + 12), (end - 40, end + 8)] {
+        for cut in from..to {
+            let hunt = TalkHunt.new(.Claude, ["bilby"])
+            hunt.take(text[0..cut])
+            hunt.take(text[cut..text.len()])
+            hunt.end()
+            assert (hunt.found() ?? "—") == "a bilby after"
+        }
+    }
+
+    // A text that is too long is still passed over, and one that quotes the name of the field stays whole.
+    let long = pictures_line("a wombat ${std.text.repeat("x", 4194304)}", 2, "after")
+    let quoted = pictures_line("the \\\"data\\\":\\\"numbat\\\" field", 8, "after")
+    for size in [262144u64, 8388608] {
+        assert heard(.Claude, "wombat", std.bytes.of_str(long), size) == "—"
+        assert heard(.Claude, "numbat", std.bytes.of_str(quoted), size) == "the \"data\":\"numbat\" field"
+    }
+}
+
+test "only what a picture holds is left out" {
+    for (line, left) in [
+        ("", ""),
+        ("{\"text\":\"data\"}", "{\"text\":\"data\"}"),
+        ("{\"data\":\"iVBO\",\"a\":1,\"data\":\"Rw0K\"}", "{\"data\":\"\",\"a\":1,\"data\":\"\"}"),
+        // The rest of it has not come yet.
+        ("{\"data\":\"iVBO", "{\"data\":\""),
+        ("{\"data\":\"", "{\"data\":\""),
+        ("{\"dat", "{\"dat"),
+        // An escaped quote is not the end.
+        ("{\"data\":\"a\\\"b\"}", "{\"data\":\"\\\"b\"}"),
+    ] { assert without_data(std.bytes.of_str(line)) == std.bytes.of_str(left) }
+}
+
 test "broken lines are passed over" {
     for agent in [Agent.Claude, Agent.Codex] {
         let cut_person = person_line(agent, "wombat cut")
