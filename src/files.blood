@@ -39,15 +39,17 @@ pub fn typed_path(path: str, kind: ShellKind) -> Option<str> {
     .Some(move quoted)
 }
 
-/// False for control characters, broken text, and marks that change the direction of text, with
-/// which the row would show another name.
+/// False when a row with `path` would show another name.
 priv fn can_be_shown(path: str) -> bool {
-    for c in path.chars() {
-        let control = c < 32 || (c >= 127 && c <= 159)
-        let turns = c == 0x61C || c == 0x200E || c == 0x200F || (c >= 0x2028 && c <= 0x202E) || (c >= 0x2066 && c <= 0x2069)
-        if control || turns || c == 0xFFFD { return false }
-    }
+    for c in path.chars() { if is_hidden(c) { return false } }
     true
+}
+
+/// Control characters, broken text, and marks that change the direction of text.
+priv fn is_hidden(c: u32) -> bool {
+    let control = c < 32 || (c >= 127 && c <= 159)
+    let turns = c == 0x61C || c == 0x200E || c == 0x200F || (c >= 0x2028 && c <= 0x202E) || (c >= 0x2066 && c <= 0x2069)
+    control || turns || c == 0xFFFD
 }
 
 /// False when a program could take the path for something else, quotes or not: `-name` for an
