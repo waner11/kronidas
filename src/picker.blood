@@ -8,6 +8,20 @@ namespace trama
 /// How far the files of the typed text have been looked for.
 @derive(Copy, Eq, Show) pub enum Looking { No, Yes, Done, Limit }
 
+/// The one kind of result the search lists, or all of them. Tabs come with their groups.
+@derive(Copy, Eq, Show) pub enum SearchKind { All, Tabs, Files, Sessions }
+
+/// In the order in which they show.
+pub const SEARCH_KINDS: [SearchKind; 4] = [.All, .Tabs, .Files, .Sessions]
+
+/// The next kind or the one before, going round at both ends.
+fn SearchKind.step(kind: SearchKind, forward: bool) -> SearchKind {
+    let at: u64 = 0
+    for i in 0..SEARCH_KINDS.len() { if SEARCH_KINDS[i] == kind { at = i } }
+    let by = if forward { 1 } else { SEARCH_KINDS.len() - 1 }
+    SEARCH_KINDS[(at + by) % SEARCH_KINDS.len()]
+}
+
 pub struct PickerItem {
     /// Tells a row from the others while the list changes.
     pub id: u64
@@ -33,6 +47,7 @@ pub struct PickerPane {
 
 pub struct Picker {
     pub finds: Finds
+    pub kind: SearchKind
     pub items: Vec<PickerItem>
     pub text: str
     /// The chosen row among those found.
@@ -43,8 +58,8 @@ pub struct Picker {
     pub wheel: Wheel
     /// The rows of the sessions that have come, newest first, listed after the places.
     pub sessions: Vec<PickerItem>
-    /// Whether they have been asked for since the box opened.
-    pub asked_sessions: bool
+    /// How far the sessions have been read.
+    pub reading: Looking
     /// Those of sessions start between the ids of the places and those of the files.
     pub next_session: u64
     /// The rows of the files found, listed last.
@@ -67,7 +82,7 @@ pub fn Picker.places(m: Model, home: str) -> Picker {
 }
 
 priv fn Picker.listing(finds: Finds, move items: Vec<PickerItem>) -> Picker {
-    Picker { finds, items: move items, text: "", at: 0, top: 0, wheel: Wheel.new(), sessions: [], asked_sessions: false, next_session: 1u64 << 62, files: [], looking: .No, old: [], next_file: 1u64 << 63 }
+    Picker { finds, kind: .All, items: move items, text: "", at: 0, top: 0, wheel: Wheel.new(), sessions: [], reading: .No, next_session: 1u64 << 62, files: [], looking: .No, old: [], next_file: 1u64 << 63 }
 }
 
 /// Shows other shortcuts and leaves the rest as it is. Places have none.
@@ -151,6 +166,31 @@ pub fn Picker.add_session(mut p: Picker, move s: AgentSession, home: str) {
     p.sessions.push(PickerItem { id, label: s.title.clone(), also: short_folder(s.folder, home), note: s.agent.title(), command: .ResumeSession(id), panes: [], file: .None, session: .Some(move s) })
 }
 
+/// Drops the sessions of a reading that will not go on, as the rest would never come. The next
+/// ones get new ids.
+pub fn Picker.forget_sessions(mut p: Picker) {
+    if p.reading != .Yes { return }
+    p.sessions = []
+    p.reading = .No
+}
+
+/// Whether the search lists results of `kind` now. The palette has no kinds.
+pub fn Picker.shows(p: Picker, kind: SearchKind) -> bool {
+    p.finds == .Places && (p.kind == .All || p.kind == kind)
+}
+
+priv fn PickerItem.kind(item: PickerItem) -> SearchKind {
+    if item.file is .Some { return .Files }
+    if item.session is .Some { return .Sessions }
+    .Tabs
+}
+
+pub fn Picker.choose_kind(mut p: Picker, kind: SearchKind) {
+    if p.finds != .Places || p.kind == kind { return }
+    p.kind = kind
+    p.rewind()
+}
+
 /// The session of row `id`.
 pub fn Picker.session(p: Picker, id: u64) -> Option<AgentSession> {
     for i in 0..p.items.len() {
@@ -202,6 +242,23 @@ pub fn Picker.file(p: Picker, id: u64) -> Option<str> {
 /// What the box says without rows.
 pub fn Picker.nothing(p: Picker) -> str {
     if p.finds == .Actions { return "No action matches" }
+    // Told by the kind first: rows of another kind can still be held.
+    match p.kind {
+        .All => {}
+        .Tabs => return "No tab or group matches"
+        .Files => {
+            if p.words().is_empty() { return "Type part of a file's name or folder" }
+            return match p.looking {
+                .No => "Files cannot be listed here",
+                .Yes => "Looking for files…",
+                .Done | .Limit => "No file matches",
+            }
+        }
+        .Sessions => return match p.reading {
+            .No | .Yes => "Looking for sessions…",
+            .Done | .Limit => "No session matches",
+        }
+    }
     let none = p.sessions.is_empty()
     match p.looking {
         .No => if none { "No tab or group matches" } else { "No tab, group or session matches" },
@@ -217,11 +274,12 @@ pub fn Picker.count(p: Picker, found: u64) -> str {
     if p.looking == .Limit { "$note, first ${FILES_MOST} files" } else { note }
 }
 
-/// The indices in `items` of those that hold every word typed.
+/// The indices in `items` of those of the kind shown that hold every word typed.
 pub fn Picker.found(p: Picker) -> Vec<u64> {
     let words = p.words()
     let out: Vec<u64> = []
     for i in 0..p.items.len() {
+        if p.finds == .Places && !p.shows(p.items[i].kind()) { continue }
         let all = true
         for word in words {
             let held = p.items[i].named(word)
@@ -381,7 +439,7 @@ pub enum Answer {
     Run(Command)
 }
 
-pub fn Picker.key(mut p: Picker, key: i32) -> Answer {
+pub fn Picker.key(mut p: Picker, key: i32, mods: vt.KeyMods) -> Answer {
     if key == ui.engine.HOST_KEY_ESCAPE { return .Close }
     if key == ui.engine.HOST_KEY_ENTER {
         let found = p.found()
@@ -394,6 +452,10 @@ pub fn Picker.key(mut p: Picker, key: i32) -> Answer {
         p.rewind()
     }
     else if key == ui.engine.HOST_KEY_SPACE { p.write(" ") }
+    else if key == ui.engine.HOST_KEY_TAB && !mods.ctrl && !mods.alt && !mods.super_key {
+        let next = p.kind.step(!mods.shift)
+        p.choose_kind(next)
+    }
     .Stay
 }
 

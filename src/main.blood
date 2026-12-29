@@ -760,7 +760,7 @@ fn App.files_wanted(app: App) -> Option<FileAsk> {
     let .Some(open) = app.model.picker else { return .None }
     let .Some(id) = app.model.ws.focused_pane() else { return .None }
     let .Some(p) = app.model.pane(id) else { return .None }
-    file_ask(open.finds == .Places, open.words(), id, app.model.panes[p].ended, app.told_folder(p), app.model.panes[p].kind, std.os.target() is .Windows)
+    file_ask(open.shows(.Files), open.words(), id, app.model.panes[p].ended, app.told_folder(p), app.model.panes[p].kind, std.os.target() is .Windows)
 }
 
 /// Asks for the files of the text in the search when it or the place changes, and lists what has come.
@@ -821,15 +821,22 @@ fn App.join_finished(mut app: App) {
 
 // Agents' sessions.
 
-/// Reads the sessions once for each time the search opens, and lists what has come.
+/// Reads the sessions while the search shows them, and lists what has come. A reading left before it
+/// ended starts again from none; one that ended is not repeated until the box opens again.
 fn App.list_sessions(mut app: App) needs { std.sys.Env, std.sys.Fs, std.sys.Threads } {
-    if !(app.model.picker is .Some(open) && open.finds == .Places) {
+    let open = std.mem.replace(mut app.model.picker, .None)
+    let .Some(p) = move open else {
         app.stop_sessions()
         return
     }
-    let .Some(p) = std.mem.replace(mut app.model.picker, .None) else { return }
-    if !p.asked_sessions {
-        p.asked_sessions = true
+    if !p.shows(.Sessions) {
+        p.forget_sessions()
+        app.model.picker = .Some(move p)
+        app.stop_sessions()
+        return
+    }
+    if p.reading == .No {
+        p.reading = .Yes
         let claude = claude_folder(std.sys.Env.var("CLAUDE_CONFIG_DIR") ?? "", app.home)
         let codex = codex_folder(codex_home_here() ?? std.sys.Env.var("CODEX_HOME") ?? "", app.home)
         let older = std.mem.replace(mut app.sessions, AgentFinder.start(claude, codex, std.os.target() is .Windows))
@@ -840,6 +847,12 @@ fn App.list_sessions(mut app: App) needs { std.sys.Env, std.sys.Fs, std.sys.Thre
     let came: Vec<AgentSession> = if app.sessions is .Some(f) { f.take() } else { [] }
     if !came.is_empty() { app.dirty = true }
     for session in move came { p.add_session(move session, app.home) }
+    // Without a thread the system gave none, and nothing will come.
+    if p.reading == .Yes && (ended || app.sessions is .None) {
+        p.reading = .Done
+        // The text of an empty list changes.
+        app.dirty = true
+    }
     app.model.picker = .Some(move p)
     if ended { app.stop_sessions() }
 }
@@ -1189,7 +1202,9 @@ fn App.key(mut app: App, ev: ui.engine.HostEvent) needs { std.sys.Env, std.sys.F
     let open = std.mem.replace(mut app.model.picker, .None)
     if open is .Some(p) {
         app.dirty = true
-        let answer = p.key(ev.a)
+        // Holding Tab changes the kind once.
+        let held_tab = ev.a == ui.engine.HOST_KEY_TAB && (ev.mods & ui.engine.MOD_REPEAT) != 0
+        let answer: Answer = if held_tab { .Stay } else { p.key(ev.a, ui.terminal.mods_from_host_for(ev.mods, ui.terminal.HostPlatform.current())) }
         // A command can need what the box holds, and closes it itself.
         if !(answer is .Close) { app.model.picker = .Some(move p) }
         if answer is .Run(c) { app.command(c) }
