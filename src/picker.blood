@@ -14,6 +14,15 @@ namespace trama
 /// In the order in which they show.
 pub const SEARCH_KINDS: [SearchKind; 4] = [.All, .Tabs, .Files, .Sessions]
 
+pub fn SearchKind.title(kind: SearchKind) -> str {
+    match kind {
+        .All => "All",
+        .Tabs => "Tabs",
+        .Files => "Files",
+        .Sessions => "Sessions",
+    }
+}
+
 /// The next kind or the one before, going round at both ends.
 fn SearchKind.step(kind: SearchKind, forward: bool) -> SearchKind {
     let at: u64 = 0
@@ -237,6 +246,17 @@ pub fn Picker.file(p: Picker, id: u64) -> Option<str> {
         if p.items[i].id == id && p.items[i].file is .Some(f) { return .Some(f.typed.clone()) }
     }
     .None
+}
+
+/// What a box says in which nothing is typed.
+pub fn Picker.asks(p: Picker) -> str {
+    if p.finds == .Actions { return "Search actions" }
+    match p.kind {
+        .All => "Search tabs, groups and files",
+        .Tabs => "Search tabs and groups",
+        .Files => "Search files",
+        .Sessions => "Search sessions",
+    }
 }
 
 /// What the box says without rows.

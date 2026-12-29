@@ -330,22 +330,39 @@ pub fn hint_rect(button: Rect, text_w: f32, w: f32) -> Rect {
 pub const PICKER_W: f32 = 440.0
 pub const PICKER_Y: f32 = 48.0
 pub const PICKER_HEAD: f32 = 40.0
+/// The height of the row of kinds in the search.
+pub const PICKER_KINDS: f32 = 32.0
 pub const PICKER_ROW: f32 = 30.0
 pub const PICKER_MOST: u64 = 10
 
+/// The height of what is above the line of the box.
+pub fn picker_head(finds: Finds) -> f32 {
+    match finds {
+        .Actions => PICKER_HEAD,
+        .Places => PICKER_HEAD + PICKER_KINDS,
+    }
+}
+
 /// How many rows of the box that finds actions or places fit in a window `h` tall.
-pub fn picker_rows(h: f32) -> u64 {
+pub fn picker_rows(h: f32, head: f32) -> u64 {
     // 6 under the rows and 8 between the box and the window's edge.
-    let fit = std.f32.floor((h - PICKER_Y - PICKER_HEAD - 6.0 - 8.0) / PICKER_ROW)
+    let fit = std.f32.floor((h - PICKER_Y - head - 6.0 - 8.0) / PICKER_ROW)
     std.f32.min(PICKER_MOST.to_f32(), std.f32.max(1.0, fit)).to_u64()
 }
 
 /// Where that box goes with `found` rows to list.
-pub fn picker_rect(w: f32, h: f32, found: u64) -> Rect {
+pub fn picker_rect(w: f32, h: f32, head: f32, found: u64) -> Rect {
     let wide = std.f32.min(PICKER_W, w - 24.0)
     // One row stays to say that nothing was found.
-    let rows = std.num.max(1, std.num.min(found, picker_rows(h)))
-    Rect { x: (w - wide) / 2.0, y: PICKER_Y, w: wide, h: PICKER_HEAD + rows.to_f32() * PICKER_ROW + 6.0 }
+    let rows = std.num.max(1, std.num.min(found, picker_rows(h, head)))
+    Rect { x: (w - wide) / 2.0, y: PICKER_Y, w: wide, h: head + rows.to_f32() * PICKER_ROW + 6.0 }
+}
+
+/// Where kind `i` of the search goes, inside a box `wide` points wide.
+pub fn kind_rect(i: u64, wide: f32) -> Rect {
+    // Four equal parts between margins of 14, with 4 points between them.
+    let part = (wide - 28.0 - 3.0 * 4.0) / 4.0
+    Rect { x: 14.0 + i.to_f32() * (part + 4.0), y: PICKER_HEAD, w: part, h: 24.0 }
 }
 
 /// Where a dragged tab would land: in front of a tab, and in which group.

@@ -229,18 +229,35 @@ test "the chosen action stays in view" {
 }
 
 test "the palette stays inside the window" {
-    assert picker_rows(740.0) == 10 && picker_rows(300.0) == 6 && picker_rows(50.0) == 1
     let sizes = [(1180.0f32, 740.0f32), (WINDOW_MIN_W, WINDOW_MIN_H)]
-    for k in 0..2u64 {
-        let (w, h) = sizes[k]
-        for (found, rows) in [(0u64, 1u64), (3, 3), (32, picker_rows(h))] {
-            let r = picker_rect(w, h, found)
-            assert r.x >= 8.0 && r.x + r.w <= w - 8.0 && r.y + r.h <= h - 8.0
-            assert r.x + r.w / 2.0 == w / 2.0 && r.y == PICKER_Y
-            assert r.h == PICKER_HEAD + rows.to_f32() * PICKER_ROW + 6.0
+    for (head, tall, small) in [(PICKER_HEAD, 10u64, 6u64), (picker_head(.Places), 10, 5)] {
+        assert picker_rows(740.0, head) == tall && picker_rows(300.0, head) == small && picker_rows(50.0, head) == 1
+        for k in 0..2u64 {
+            let (w, h) = sizes[k]
+            for (found, rows) in [(0u64, 1u64), (3, 3), (32, picker_rows(h, head))] {
+                let r = picker_rect(w, h, head, found)
+                assert r.x >= 8.0 && r.x + r.w <= w - 8.0 && r.y + r.h <= h - 8.0
+                assert r.x + r.w / 2.0 == w / 2.0 && r.y == PICKER_Y
+                assert r.h == head + rows.to_f32() * PICKER_ROW + 6.0
+            }
+        }
+        assert picker_rect(300.0, 740.0, head, 3).w == 276.0
+    }
+}
+
+test "the kinds fit under the text of the search" {
+    assert picker_head(.Actions) == PICKER_HEAD
+    assert picker_head(.Places) == PICKER_HEAD + PICKER_KINDS
+    for (w, h) in [(1180.0f32, 740.0f32), (WINDOW_MIN_W, WINDOW_MIN_H)] {
+        let box = picker_rect(w, h, picker_head(.Places), 0)
+        let left: f32 = 0.0
+        for i in 0..SEARCH_KINDS.len() {
+            let r = kind_rect(i, box.w)
+            assert r.x > left && r.x + r.w < box.w && r.w == kind_rect(0, box.w).w
+            assert r.y >= PICKER_HEAD && r.y + r.h < picker_head(.Places)
+            left = r.x + r.w
         }
     }
-    assert picker_rect(300.0, 740.0, 3).w == 276.0
 }
 
 test "the palette has a shortcut of its own and is not in its own list" {
@@ -907,4 +924,16 @@ test "the palette has no kinds" {
     }
     p.choose_kind(.Files)
     assert p.kind == .All && p.at == 1 && labels(p) == before
+}
+
+test "an empty box says what it searches" {
+    assert usual_picker().asks() == "Search actions"
+    let p = search(four_places(), "")
+    for (kind, asks) in [(SearchKind.All, "Search tabs, groups and files"), (.Tabs, "Search tabs and groups"), (.Files, "Search files"), (.Sessions, "Search sessions")] {
+        p.choose_kind(kind)
+        assert p.asks() == asks
+    }
+    let titles: Vec<str> = []
+    for i in 0..SEARCH_KINDS.len() { titles.push(SEARCH_KINDS[i].title()) }
+    assert std.text.join(titles, ", ") == "All, Tabs, Files, Sessions"
 }

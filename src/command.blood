@@ -46,6 +46,8 @@ pub enum Command {
     OpenPicker
     /// Opens the search of tabs, groups, sessions and files.
     OpenSearch
+    /// Changes what the open search looks for and leaves it open.
+    SearchOnly(SearchKind)
     /// Closes a menu or an open box.
     CloseMenu
 }

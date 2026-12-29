@@ -639,6 +639,15 @@ fn App.run_queued(mut app: App) needs { std.sys.Env, std.sys.Fs, std.sys.Process
 fn App.command(mut app: App, c: Command) needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Clock, std.os.Libc, pty.PtySys, ui.WindowHost } {
     app.dirty = true
     app.model.menu = .None
+    // Returns before the box is closed below.
+    if c is .SearchOnly(kind) {
+        let open = std.mem.replace(mut app.model.picker, .None)
+        if open is .Some(p) {
+            p.choose_kind(kind)
+            app.model.picker = .Some(move p)
+        }
+        return
+    }
     // Taken while the box is open. A path starts at the folder it was found in, with quotes for its shell.
     let path: Option<str> = if c is .WritePath(id) && same_place(app.asked, app.files_wanted()) && app.model.picker is .Some(p) { p.file(id) } else { .None }
     let session: Option<AgentSession> = if c is .ResumeSession(id) && app.model.picker is .Some(p) { p.session(id) } else { .None }
@@ -740,7 +749,7 @@ fn App.command(mut app: App, c: Command) needs { std.sys.Env, std.sys.Fs, std.sy
         // The release belongs to what is dragged, so nothing opens over it.
         .OpenPicker => { if app.drag is .None { app.model.picker = .Some(Picker.new(app.mac, app.settings.keys)) } }
         .OpenSearch => { if app.drag is .None { app.model.picker = .Some(Picker.places(app.model, app.home)) } }
-        .CloseMenu => {}
+        .CloseMenu | .SearchOnly(_) => {}
     }
 }
 
@@ -1270,7 +1279,7 @@ fn App.pointer_down(mut app: App, ev: ui.engine.HostEvent) needs { std.sys.Env, 
     app.finish_rename()
     let button = ui.engine.button_from_mods(ev.mods)
     if app.model.picker is .Some(p) {
-        let inside = picker_rect(app.model.w, app.model.h, p.found().len()).contains(app.x, app.y)
+        let inside = picker_rect(app.model.w, app.model.h, picker_head(p.finds), p.found().len()).contains(app.x, app.y)
         if !inside { app.command(.CloseMenu) } else if button == .Left { app.scene_input(ev) }
         return
     }
@@ -1519,7 +1528,7 @@ fn App.frame(mut app: App, now: u64) needs { std.sys.Env, std.sys.Fs, std.sys.Pr
         let open = std.mem.replace(mut app.model.picker, .None)
         if open is .Some(p) {
             p.refresh(app.model, app.home)
-            p.show_chosen(picker_rows(app.model.h))
+            p.show_chosen(picker_rows(app.model.h, picker_head(p.finds)))
             app.model.picker = .Some(move p)
         }
         app.fit_panes(now)
