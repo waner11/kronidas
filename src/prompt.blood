@@ -87,8 +87,9 @@ priv fn blank_row(t: vt.Terminal, row: u64) -> bool { t.row_text(row).trim().is_
 pub fn Prompt.text(p: Prompt, mut t: vt.Terminal) -> str {
     let left = between(mut t, vt.AbsPoint.new(p.top, 0), p.typed)
     let cols = t.cols()
-    if cols < 2 { return left }
     let cursor = t.cursor()
+    // Text that goes on in the next row is a long command, not something drawn at the right.
+    if cols < 2 || t.row_wrapped(cursor.row) { return left }
     let row = t.scrollback_len() + cursor.row
     let end = vt.AbsPoint.new(row + 1, 0)
     if between(mut t, vt.AbsPoint.new(row, cols - 2), end).is_empty() { return left }

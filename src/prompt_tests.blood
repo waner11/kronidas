@@ -77,6 +77,7 @@ test "a prompt waits until its command runs" {
     let ps = prompted("PS> ")
     assert waits(ps)
     assert waits("${ps}dir")
+    assert waits("${ps}echo 'one\r\n> two")
     assert !waits("${ps}dir\r\n$C")
     assert !waits("${ps}dir\r\n${C}a\r\n$D")
     assert !waits("PS> ")
@@ -106,6 +107,7 @@ test "the text of a prompt leaves out what is typed" {
     let right = "${prompted("> ")}\x1b[16Gtrama\x1b[3G"
     assert said(10, 20, "${right}ls") == ">\ntrama"
     assert said(10, 20, "${prompted("> ")}echo  trama") == ">"
+    assert said(10, 20, "${prompted("> ")}cp  trama/a /srv/b/long\x1b[1;3H") == ">"
     assert said(10, 20, "${right}日本") == ">\ntrama"
     let texts = ["", "a", "abcdefgh", "日本"]
     for cols in 1..4u64 {
@@ -165,6 +167,7 @@ test "the folder line shows only when the prompt lacks the folder and there is r
     assert line_for(10, 20, bare, "/srv/trama", 0) == .None
     assert line_for(4, 20, "\x1b[4;1H$bare", "/srv/trama", 0) == .None
     assert line_for(4, 20, "1\r\n2\r\n3\r\n4\r\n$bare", "/srv/trama", 0) == .Some(FolderLine { row: 3, text: "/srv/trama" })
+    assert line_for(4, 20, "1\r\n2\r\n3\r\n4\r\n5\x1b[H\x1b[J${bare}\r\na\r\nb\r\nc", "/srv/trama", 0) == .None
     let t = term(4, 10, "${prompted("me\r\n$$ ")}123456789012345678901234567890")
     let p = open_prompt(t)
     assert p is .Some(found) && found.top < t.scrollback_len()
