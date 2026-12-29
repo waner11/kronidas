@@ -303,3 +303,39 @@ fn edge(r: Rect, strip: Strip, after: bool) -> Rect {
         Rect { x: if after { r.x + r.w } else { r.x - 2.0 }, w: 2.0, ..r }
     }
 }
+
+/// The space above the first row and below the last one.
+pub const PAD_Y: f32 = 8.0
+
+@derive(Copy, Eq, Show)
+pub struct Rows {
+    /// The height of a row in points.
+    pub cell: f32
+    /// How many rows lower than usual the rows start.
+    pub drop: u64
+    /// The row with the folder line right above it; the rows before it are drawn one row higher.
+    pub gap: Option<u64>
+}
+
+/// The top margin the terminal gets.
+pub fn Rows.pad(r: Rows) -> f32 { PAD_Y + r.drop.to_f32() * r.cell }
+
+/// Where a row starts.
+pub fn Rows.top(r: Rows, row: u64) -> f32 {
+    let y = r.pad() + row.to_f32() * r.cell
+    if r.gap is .Some(gap) && row < gap { y - r.cell } else { y }
+}
+
+/// The height at which the terminal, which knows nothing of the gap, has the row drawn at `y`.
+/// Nothing is the empty space above the text, unless a press that began on the text is `held`.
+pub fn Rows.point(r: Rows, y: f32, held: bool) -> Option<f32> {
+    let first = if r.gap is .Some(_) { r.pad() - r.cell } else { r.pad() }
+    if y < std.f32.max(PAD_Y, first) {
+        if held { return .Some(y) }
+        if r.drop > 0 { return .None }
+    }
+    let .Some(gap) = r.gap else { return .Some(y) }
+    let edge = r.top(gap)
+    // The folder line counts as the row below it.
+    if y >= edge - r.cell { .Some(std.f32.max(y, edge)) } else { .Some(std.f32.max(y, PAD_Y) + r.cell) }
+}
