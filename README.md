@@ -27,6 +27,8 @@ A light terminal with vertical and horizontal tabs, tab groups and split panes, 
   It also finds files under the folder of the pane. It finds your Claude Code and Codex sessions too,
   by title, folder or anything said in them, and resumes one in a new tab. It is always in view at the
   top, and you can narrow it to one kind.
+- A mark on each tab whose program says that it works, waits for you, is done or failed, as Claude
+  Code and Codex do.
 - New tabs and panes open in the folder you are in. WSL, and plain sh outside Linux, do not report it.
 - Your tabs, groups, panes, folders, text size and layout come back when you reopen it. Each shell
   starts when you first look at its tab, so remembered tabs cost next to nothing.
@@ -60,7 +62,8 @@ in for that and keeps them for 90 days.
   it asks for `VCRUNTIME140.dll`, install Microsoft's
   [Visual C++ runtime](https://aka.ms/vs/17/release/vc_redist.x64.exe). Keep `conpty.dll` and
   `OpenConsole.exe` beside it: they are Microsoft's newer console. Without them long output is slower,
-  and Shift+Enter in Claude Code sends the message instead of adding a line.
+  Shift+Enter in Claude Code sends the message instead of adding a line, and Claude Code does not
+  report its state to Trama, though Codex still does.
 - Linux: it is built on Ubuntu 24.04 and needs a system about as new, a monospaced font and a Vulkan
   driver (`mesa-vulkan-drivers` on Ubuntu). Keep `libwgpu_native.so` beside `trama`.
 
@@ -140,6 +143,19 @@ id to any file. Your shell can keep the command, with the id, in its own history
 folder is remembered like that of any tab. Neither agent's session files are a public format, so a new
 version of one can leave its sessions out of the list.
 
+The mark on a tab is a blue ring while its program works, two amber bars while it waits for you, a
+green disc when it is done and a red exclamation mark when it failed. In the sidebar, the second line
+of the tab says it in words and, if the program says which, that it needs permission, has a question
+or needs you to sign in. A tab with several panes, like a folded group, shows the most pressing state:
+waiting, then failed, then done, then working. The mark for done goes once you have had the pane on
+screen in the window you are using; the others stay while the program reports them. When the shell
+shows a new prompt, what a program that ended was doing goes away, and what it finished or failed
+stays until you look. Only what a program reports counts, with an open protocol,
+[OSC 7501](https://www.superlogical.com/rex/docs/build/program-status). Trama does not guess, so a
+program that reports nothing has no mark. In shells that do not mark their commands, such as WSL,
+`sh` and shells reached over SSH, the state of a program that was killed stays until another report or
+the end of the shell.
+
 The button beside **+** makes a new group with a new tab in it; type its name and press Enter. Rest
 the pointer on a button to see what it does. The gear beside the buttons at the top opens the
 settings. Right-click a tab or a group for everything else, and right-click **+** to pick a shell,
@@ -209,7 +225,7 @@ changing them. WSL, sh and shells reached over SSH have no blocks unless they se
 One file, `trama/session.json`, in `%LOCALAPPDATA%` on Windows and in `$XDG_STATE_HOME` or
 `~/.local/state` elsewhere. It holds tab and group names, folders, shell names and the window's
 look. It never holds what was on the screen or what you typed, and running programs do not come
-back. Delete it to start over.
+back. It does not hold the state of programs either. Delete it to start over.
 
 The `trama/shell` folder beside it holds the start-up files Trama hands to bash and zsh. It writes them
 again when they are missing or changed.
@@ -264,6 +280,7 @@ Blood is pre-alpha and changes without notice, so `package.blood` pins the exact
 | `src/agent_finder.blood` | The thread that reads the sessions |
 | `src/talk_finder.blood` | The thread that looks in the conversations |
 | `src/resume.blood` | When a session is resumed, and when it is over |
+| `src/status.blood` | What programs report about their state, and which of it matters most |
 | `src/command.blood` | What a person can ask for |
 | `src/keys.blood` | The shortcut of each action, and reading and matching them |
 | `src/settings.blood` | Reading the settings, and the file made for a new person |
