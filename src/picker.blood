@@ -156,12 +156,12 @@ pub fn Picker.command_of(p: Picker, at: u64) -> Command {
 pub fn Picker.folder_text(p: Picker, at: u64, cells: u64) -> str {
     let shown = p.folder_shown(at)
     if ui.tokens.fit(shown, cells, .Right) == shown { return shown }
-    let path = forward(shown)
+    let path = trimmed_path(shown)
     let parts = path.split("/")
     let alike: Option<u64> = .None
     for i in 0..p.items.len() {
         if i == at || p.items[i].label != p.items[at].label { continue }
-        let other = forward(p.folder_shown(i))
+        let other = trimmed_path(p.folder_shown(i))
         if other.is_empty() || other == path { continue }
         let n = same_end(parts, other.split("/"))
         if alike is .Some(most) && most >= n { continue }

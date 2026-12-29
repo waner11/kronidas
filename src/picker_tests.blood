@@ -372,6 +372,12 @@ test "the search shows where the folders of two tabs with the same name differ" 
         assert p.folder_text(0, 10) == "…y/to/here"
     }
 
+    // A shell can end the folder with a separator.
+    for (one, two) in [("/w/one/backend/api/", "/w/two/backend/api"), ("C:\\w\\one\\backend\\api\\", "C:\\w\\two\\backend\\api")] {
+        let p = Picker.places(tabs_in([("api", one.clone(), "bash"), ("api", two.clone(), "bash")]), "/home/ana")
+        assert p.folder_text(0, 12).starts_with("…one") && p.folder_text(1, 12).starts_with("…two")
+    }
+
     let inside = Picker.places(tabs_in([("p", "/p", "bash"), ("p", "/p/sub", "bash")]), "/home/ana")
     assert inside.folder_text(0, 5) != inside.folder_text(1, 5)
 
