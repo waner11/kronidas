@@ -20,8 +20,8 @@ pub struct Pane {
     pub drop: Option<u64>
     /// Since when more rows are free than `drop` says.
     pub loose: Option<u64>
-    /// Whether the shell said which folder it is in.
-    pub told: bool
+    /// The newest mark when the shell last said which folder it is in. Nothing when that is not known.
+    pub told: Option<u64>
     /// The folder line above the prompt.
     pub line: Option<FolderLine>
 }

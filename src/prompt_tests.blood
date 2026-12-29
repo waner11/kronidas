@@ -50,6 +50,8 @@ test "free rows end at the last thing on screen" {
     assert free(term(10, 20, "\x1b[5;1H\x1b[41m  \x1b[0m\x1b[H"), 10, 0) == .Some(5)
     assert free(term(10, 20, "\x1b[4;1H\x1b[7m  \x1b[0m\x1b[H"), 10, 0) == .Some(6)
     assert free(term(10, 20, "\x1b[4;1H\x1b[4m  \x1b[0m\x1b[H"), 10, 0) == .Some(6)
+    assert free(term(10, 20, "\x1b[4;1H\x1b[9m  \x1b[0m\x1b[H"), 10, 0) == .Some(6)
+    assert free(term(10, 20, "\x1b[4;1H\x1b[53m  \x1b[0m\x1b[H"), 10, 0) == .Some(6)
     assert free(term(10, 20, "one\r\ntwo\x1b[2J\x1b[H"), 10, 0) == .Some(9)
     assert free_rows(two, two.snapshot(), false, 0, 10) == .None
     assert free(term(10, 20, "one\x1b[?1049h"), 10, 0) == .None
@@ -95,6 +97,9 @@ test "a prompt starts at its first line with text" {
     assert first_row(10, "$A\r\nme\r\n$$ $B") == .Some(1)
     assert first_row(10, "${A}me\r\n$$ $B\x1b[H\x1b[2Jme\r\n$$ $B") == .Some(0)
     assert first_row(10, "x\r\ny\r\nz\r\n${A}me\r\n$$ $B\x1b[H\x1b[2Jme\r\n$$ $B") == .Some(0)
+    // Bash lists what Tab could write and draws its prompt again below, with only the second mark.
+    assert first_row(10, "$A> ${B}cd \r\na/ b/\r\nc/ d/\r\n> ${B}cd ") == .Some(3)
+    assert first_row(10, "${A}me\r\n> ${B}cd \r\na/ b/\r\nc/ d/\r\nme\r\n> ${B}cd ") == .Some(4)
     let t = term(4, 20, "1\r\n2\r\n3\r\n4\r\n5\r\n${prompted("> ")}")
     assert open_prompt(t) is .Some(_)
     t.scroll(.Delta(1))
@@ -136,6 +141,9 @@ test "a prompt shows the folder whole, shortened or by its last part" {
     }
     assert shows_folder("ñu>", "/srv/ñu", "/home/ana")
     assert !shows_folder("ñus>", "/srv/ñu", "/home/ana")
+    // Icons touch the name in many prompts, and are no letters.
+    for text in ["\u{E0B6}trama\u{E0B0}", "trama\u{1F512}", "\u{F024B}trama>"] { assert shows_folder(text, "/srv/trama", "/home/ana") }
+    for text in ["tramá trama2", "trama\u{20000}>", "日trama>"] { assert !shows_folder(text, "/srv/trama", "/home/ana") }
     assert shows_folder("~ $$", "/home/ana", "/home/ana")
     assert shows_folder("/c $$", "c:/", home)
     assert shows_folder("/ #", "/", "/home/ana")
@@ -156,6 +164,40 @@ test "the home folder is written as ~" {
     assert short_folder("C:\\dev", other) == "C:\\dev"
     assert short_folder("C:\\Proyectos\\ñandú", other) == "C:\\Proyectos\\ñandú"
     assert short_folder("C:\\Users\\maria\\ñandú", other) == "~\\ñandú"
+}
+
+/// Whether the folder told after `before` still holds once `after` is printed too.
+priv fn holds(before: str, after: str) -> bool {
+    let t = term(10, 20, before)
+    let told: Option<u64> = .Some(newest_mark(t))
+    t.feed_str(after)
+    folder_holds(t, told)
+}
+
+test "a folder holds until a command ends without telling one" {
+    let ps = prompted("> ")
+    assert !folder_holds(term(10, 20, ps), .None)
+    assert holds("", ps)
+    assert holds(ps, "cd x\r\n$C")
+    assert !holds(ps, "cd x\r\n$C$D$ps")
+    assert holds("${ps}cd x\r\n$C$D", ps)
+    // Some prompts are announced twice, or again when they are drawn anew.
+    assert holds("${ps}cd x\r\n$C$D", "$A$ps\r\n$ps")
+    // Command Prompt marks the start of the next command at once.
+    assert holds("$ps${C}cd x\r\n$D", "$ps$C")
+    assert !holds("$ps$C", "cd x\r\n$D$ps$C")
+}
+
+test "the folder line covers the first row of a full pane only" {
+    let bare = prompted("> ")
+    let full = term(4, 20, "1\r\n2\r\n3\r\n4\r\n$bare")
+    assert hides_first_row(mut full, true, "/srv/trama", "/home/ana")
+    assert !hides_first_row(mut full, false, "/srv/trama", "/home/ana")
+    assert !hides_first_row(mut full, true, "", "/home/ana")
+    full.scroll(.Delta(1))
+    assert !hides_first_row(mut full, true, "/srv/trama", "/home/ana")
+    let cleared = term(4, 20, "1\r\n2\r\n3\r\n4\r\n5\x1b[H\x1b[Jx\r\n$bare")
+    assert !hides_first_row(mut cleared, true, "/srv/trama", "/home/ana")
 }
 
 test "the folder line shows only when the prompt lacks the folder and there is room" {

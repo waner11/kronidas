@@ -326,6 +326,11 @@ pub fn Rows.top(r: Rows, row: u64) -> f32 {
     if r.gap is .Some(gap) && row < gap { y - r.cell } else { y }
 }
 
+/// Whether the folder line is at `y`.
+pub fn Rows.on_line(r: Rows, y: f32) -> bool {
+    r.gap is .Some(gap) && y >= r.top(gap) - r.cell && y < r.top(gap)
+}
+
 /// The height at which the terminal, which knows nothing of the gap, has the row drawn at `y`.
 /// Nothing is the empty space above the text, unless a press that began on the text is `held`.
 pub fn Rows.point(r: Rows, y: f32, held: bool) -> Option<f32> {

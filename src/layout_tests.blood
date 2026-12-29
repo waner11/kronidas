@@ -23,6 +23,12 @@ test "rows start low and leave room for the folder" {
     assert plain.top(1) == 28.0
 }
 
+test "the folder line is right above its prompt" {
+    let parted = Rows { cell: 20.0, drop: 5, gap: .Some(3) }
+    assert !parted.on_line(147.0) && parted.on_line(148.0) && parted.on_line(167.0) && !parted.on_line(168.0)
+    assert !Rows { cell: 20.0, drop: 5, gap: .None }.on_line(148.0)
+}
+
 test "the pointer finds the row a person sees" {
     let low = Rows { cell: 20.0, drop: 5, gap: .None }
     assert low.point(107.0, false) is .None
