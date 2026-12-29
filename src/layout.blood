@@ -226,6 +226,55 @@ pub fn scroll_to_show(ws: Workspace, strip: Strip, side_w: f32, w: f32, h: f32, 
     at
 }
 
+/// The position after one row or tab for each notch, below zero for down, stopping at both ends.
+pub fn scroll_by(ws: Workspace, strip: Strip, side_w: f32, w: f32, h: f32, scroll: u64, notches: i32) -> u64 {
+    let last = strip_entries(ws).len()
+    let at = scroll
+    for _i in notches..0 {
+        // Asked again at each step, as headers and tabs differ in size.
+        if at + (strip_slots(ws, strip, side_w, w, h, at).len() - TOOLS) >= last { break }
+        at += 1
+    }
+    for _i in 0..notches {
+        if at == 0 { break }
+        at -= 1
+    }
+    at
+}
+
+/// One notch of a usual wheel on Windows and X11, 24 points, in the sixteenths the window counts in.
+priv const NOTCH: i32 = 384
+
+/// What Windows gives as the lines of a notch when it is set to scroll a whole page.
+pub const WHOLE_PAGE: u32 = 4294967295
+
+/// `by` as it would be with the usual 3 lines a notch, for a window `h` points high. Blood has already
+/// multiplied it by the lines Windows is set to, 8 points for each, or by the height for a whole page.
+pub fn usual_turn(by: i32, lines: u32, h: f32) -> i32 {
+    let points = if lines == WHOLE_PAGE { std.f32.max(24.0, h) } else { std.num.max(1, lines).to_f32() * 8.0 }
+    let whole = by.to_f64() * NOTCH.to_f64() / (points.to_f64() * 16.0)
+    (if whole < 0.0 { whole - 0.5 } else { whole + 0.5 }).to_i32()
+}
+
+/// Adds up the turns of the wheel, as a touchpad sends a single swipe as many small events.
+@derive(Copy)
+pub struct Wheel {
+    /// How far it has turned since the last whole notch.
+    turned: i32
+}
+
+pub fn Wheel.new() -> Wheel { Wheel { turned: 0 } }
+
+/// The whole notches that `by` completes, below zero for down.
+pub fn Wheel.turn(mut w: Wheel, by: i32) -> i32 {
+    // Turning back starts over, so that the first notch the other way counts.
+    if (by < 0 && w.turned > 0) || (by > 0 && w.turned < 0) { w.turned = 0 }
+    w.turned += by
+    let notches = w.turned / NOTCH
+    w.turned -= notches * NOTCH
+    notches
+}
+
 fn in_group(ws: Workspace, id: TabId) -> bool {
     if ws.tab_index(id) is .Some(i) { ws.tabs[i].group is .Some } else { false }
 }

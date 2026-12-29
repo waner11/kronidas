@@ -197,7 +197,7 @@ Blood is pre-alpha and changes without notice, so `package.blood` pins the exact
 | `src/prompt.blood` | Whether a prompt waits, whether it shows the folder, and how low the rows of a pane go |
 | `src/session.blood` | What is remembered, and checking it when it is read back |
 | `src/store.blood` | The session and settings files, and which window may write the session |
-| `src/desktop.blood` | Opening the window where a Linux desktop gives it a title bar |
+| `src/desktop.blood` | Opening the window where a Linux desktop gives it a title bar, and how far Windows scrolls for a notch |
 | `src/view.blood` | Drawing |
 | `src/main.blood` | The window, its input, and the loop that feeds the panes |
 | `src/conpty.c` | Choosing between Microsoft's newer console and the one in Windows |

@@ -1,9 +1,6 @@
 /// The command palette: what it lists, how typing narrows it and what each key does.
 namespace trama
 
-/// One notch of a usual wheel on Windows and X11, 24 points, in the sixteenths the window counts in.
-priv const NOTCH: i32 = 384
-
 pub struct PickerItem {
     pub label: str
     pub name: str
@@ -19,12 +16,12 @@ pub struct Picker {
     pub at: u64
     /// The first row on screen.
     pub top: u64
-    /// How far the wheel has turned since it last moved a row.
-    pub turned: i32
+    /// What the wheel has turned since it last moved a row.
+    pub wheel: Wheel
 }
 
 pub fn Picker.new(mac: bool, keys: Vec<Binding>) -> Picker {
-    Picker { items: picker_items(mac, keys), text: "", at: 0, top: 0, turned: 0 }
+    Picker { items: picker_items(mac, keys), text: "", at: 0, top: 0, wheel: Wheel.new() }
 }
 
 /// Shows other shortcuts and leaves the rest as it is.
@@ -62,7 +59,7 @@ pub fn Picker.write(mut p: Picker, text: str) {
 fn Picker.rewind(mut p: Picker) {
     p.at = 0
     p.top = 0
-    p.turned = 0
+    p.wheel = Wheel.new()
 }
 
 /// One row, going round at both ends.
@@ -72,17 +69,11 @@ pub fn Picker.step(mut p: Picker, down: bool) {
     p.at = if down { (p.at + 1) % n } else { (p.at + n - 1) % n }
 }
 
-/// One row for each notch. A touchpad sends a single swipe as many small events.
+/// One row for each notch.
 pub fn Picker.scroll(mut p: Picker, by: i32) {
-    p.turned += by
-    while p.turned <= -NOTCH {
-        p.turned += NOTCH
-        p.roll(true)
-    }
-    while p.turned >= NOTCH {
-        p.turned -= NOTCH
-        p.roll(false)
-    }
+    let notches = p.wheel.turn(by)
+    for _ in notches..0 { p.roll(true) }
+    for _ in 0..notches { p.roll(false) }
 }
 
 /// One row, stopping at both ends, as the wheel does.
