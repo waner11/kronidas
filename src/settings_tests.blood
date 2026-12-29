@@ -30,6 +30,29 @@ test "macOS uses Command for the same actions" {
     assert shortcut(key_of('t'), mods(true, true, false, false), keys) is .None
 }
 
+test "Ctrl+V pastes on Windows and belongs to the program elsewhere" {
+    assert paste_keys(true) == "ctrl+v ctrl+shift+v" && paste_keys(false) == "ctrl+shift+v"
+    let keys = usual_keys(false)
+    let (ctrl, both) = (mods(true, false, false, false), mods(true, true, false, false))
+    assert shortcut(key_of('v'), both, keys) == .Some(.Paste)
+    if std.os.target() is .Windows { assert shortcut(key_of('v'), ctrl, keys) == .Some(.Paste) } else { assert shortcut(key_of('v'), ctrl, keys) is .None }
+    let mac = usual_keys(true)
+    assert shortcut(key_of('v'), ctrl, mac) is .None && shortcut(key_of('v'), mods(false, false, false, true), mac) == .Some(.Paste)
+}
+
+test "the settings can give Ctrl+V back to the program" {
+    let s = Settings.parse("[keys]\npaste = \"ctrl+shift+v\"", false)?
+    assert s.problems.is_empty() && shortcut(key_of('v'), mods(true, false, false, false), s.keys) is .None
+    assert shortcut(key_of('v'), mods(true, true, false, false), s.keys) == .Some(.Paste)
+}
+
+test "Ctrl+V is told from other keys that paste" {
+    let ctrl = mods(true, false, false, false)
+    for key in [key_of('v'), key_of('V'), 22] { assert is_ctrl_v(key, ctrl) }
+    assert !is_ctrl_v(key_of('v'), mods(true, true, false, false)) && !is_ctrl_v(key_of('v'), mods(true, false, true, false))
+    assert !is_ctrl_v(key_of('c'), ctrl) && !is_ctrl_v(key_of('v'), mods(false, false, false, false))
+}
+
 test "signs count however the system reports them" {
     let keys = usual_keys(false)
     let (ctrl, both) = (mods(true, false, false, false), mods(true, true, false, false))

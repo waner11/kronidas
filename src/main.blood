@@ -580,14 +580,7 @@ fn App.perform(mut app: App, id: PaneId, move actions: Vec<ui.terminal.PaneActio
                 }
             }
             .CopyText(text) => { let _ = app.sh.clipboard_write(text) }
-            .RequestPaste => {
-                if by_user && app.sh.clipboard_read() is .Some(text) && !text.is_empty() {
-                    app.call_off(id)
-                    let more: Vec<ui.terminal.PaneAction> = []
-                    app.model.panes[p].state.handle_input(.Paste(text), std.sys.Clock.now(), mut more)
-                    app.perform(id, move more, false)
-                }
-            }
+            .RequestPaste => { if by_user { let _ = app.paste_clipboard(id) } }
             .OpenLink(target) => { if by_user && target is .Url(url) { open_url(url) } }
             .TitleChanged(title) => {
                 app.model.panes[p].title = title
@@ -760,6 +753,18 @@ fn App.ask_pane(mut app: App, id: PaneId, input: ui.terminal.PaneInput) needs { 
     let actions: Vec<ui.terminal.PaneAction> = []
     app.model.panes[p].state.handle_input(input, std.sys.Clock.now(), mut actions)
     app.perform(id, move actions, true)
+}
+
+/// Pastes what a person copied. False when there was nothing to give the pane.
+fn App.paste_clipboard(mut app: App, id: PaneId) -> bool needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Clock, std.os.Libc, pty.PtySys, ui.WindowHost } {
+    let .Some(p) = app.model.pane(id) else { return false }
+    let text = app.sh.clipboard_read() ?? ""
+    let actions: Vec<ui.terminal.PaneAction> = []
+    hand_paste(mut app.model.panes[p].state, text, std.sys.Clock.now(), mut actions)
+    if text.is_empty() && actions.is_empty() { return false }
+    app.call_off(id)
+    app.perform(id, move actions, false)
+    true
 }
 
 // Files.
@@ -1246,6 +1251,7 @@ fn App.take_shortcut(mut app: App, key: i32, bits: u32) -> bool needs { std.sys.
     // Someone who copies with Ctrl+C still needs it to stop a program.
     if c is .Copy && mods.ctrl && !mods.shift && !app.has_selection() { return false }
     let held = (bits & ui.engine.MOD_REPEAT) != 0
+    if c is .Paste && !held && is_ctrl_v(key, mods) { return app.paste_with_ctrl_v() }
     if !held || c is (.CycleTab(_) | .Focus(_) | .Zoom(_) | .StepBlock(_)) { app.command(c) }
     true
 }
@@ -1253,6 +1259,11 @@ fn App.take_shortcut(mut app: App, key: i32, bits: u32) -> bool needs { std.sys.
 fn App.has_selection(app: App) -> bool {
     let .Some(id) = app.model.ws.focused_pane() else { return false }
     app.model.pane(id) is .Some(p) && (app.model.panes[p].selected is .Some || app.model.panes[p].state.selection is .Some)
+}
+
+/// False when there is nothing to paste. Then the program gets the key, since it may take a picture.
+fn App.paste_with_ctrl_v(mut app: App) -> bool needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Clock, std.os.Libc, pty.PtySys, ui.WindowHost } {
+    app.model.ws.focused_pane() is .Some(id) && app.paste_clipboard(id)
 }
 
 /// Drops the last character, however many bytes it takes.

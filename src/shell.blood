@@ -105,8 +105,12 @@ pub fn Shell.start(shell: Shell, cwd: str, size: vt.GridSize, hooks: str, more: 
 
 /// Blood's hook asks for the Enter key in a way the PSReadLine that comes with Windows lacks, which
 /// prints an error in every new pane. This asks in a way every version knows.
+///
+/// PowerShell and Command Prompt never ask for marked pastes and would run each line of one, so their
+/// prompts take back the request that a killed program left.
 pub fn power_shell_hook() -> str {
-    ui.terminal.shell_integration_script(.PowerShell).replace("Get-PSReadLineKeyHandler -Key Enter -ErrorAction SilentlyContinue |", "Get-PSReadLineKeyHandler | Where-Object { $$_.Key -eq 'Enter' } |")
+    let script = ui.terminal.shell_integration_script(.PowerShell).replace("$${esc}]133;A", "$${esc}[?2004l$${esc}]133;A")
+    script.replace("Get-PSReadLineKeyHandler -Key Enter -ErrorAction SilentlyContinue |", "Get-PSReadLineKeyHandler | Where-Object { $$_.Key -eq 'Enter' } |")
 }
 
 /// Hands input to a pane. The Windows console takes the Shift off Enter, so a program that asked for
@@ -117,6 +121,30 @@ pub fn hand_input(mut state: ui.terminal.PaneState, input: ui.terminal.PaneInput
     if input is .Key(k) && k.key is .Enter && k.mods.shift && !state.term.kitty_flags().is_empty() { state.term.modes.win32_input = false }
     state.handle_input(input, now, mut actions)
     state.term.modes.win32_input = console_keys
+}
+
+/// Hands a pane a paste. No text means the clipboard may hold a picture. Line breaks need no question
+/// where the program marks pastes, so Blood's question is opened and answered at once.
+pub fn hand_paste(mut state: ui.terminal.PaneState, text: str, now: u64, mut actions: Vec<ui.terminal.PaneAction>) {
+    if text.is_empty() {
+        // Blood answers an empty paste by asking for the clipboard again.
+        if takes_alt_v(state) { hand_input(mut state, .Key(vt.KeyEvent { key: .Char(118), mods: vt.KeyMods { alt: true }, action: .Press }), now, mut actions) }
+        return
+    }
+    if state.overlay is .None && state.term.modes().bracketed_paste && vt.check_paste(text) is .Unsafe { has_newline, has_control, has_bracket_end } && has_newline && !has_control && !has_bracket_end {
+        state.handle_input(.Paste(text.replace("\r\n", "\r").replace("\n", "\r")), now, mut actions)
+        state.confirm_paste(mut actions)
+        return
+    }
+    state.handle_input(.Paste(text.clone()), now, mut actions)
+}
+
+/// Claude Code takes pictures with Alt+V on Windows. It is known by the mark at the start of its
+/// title, which stays when the rest changes.
+fn takes_alt_v(state: ui.terminal.PaneState) -> bool {
+    if !(state.overlay is .None && state.term.modes().win32_input && state.term.modes().bracketed_paste) { return false }
+    let title = state.term.title()
+    title.starts_with("✳ ") || title.starts_with("◐ ") || title.starts_with("◑ ")
 }
 
 /// Hands a pane what its shell printed. A program that is killed cannot take back its request for
@@ -142,9 +170,10 @@ fn newest_prompt(marks: vt.PromptMarks) -> u64 {
 
 /// Command Prompt has no hooks, so its prompt carries the marks and the folder.
 pub fn marked_prompt(own: str) -> str {
-    if own.contains("]133;") { return own.clone() }
+    if own.contains("[?2004l") { return own.clone() }
+    if own.contains("]133;") { return "$$E[?2004l$own" }
     let shown = if own.is_empty() { "$$P$$G" } else { own.clone() }
-    "$$E]133;D$$E\\$$E]9;9;$$P$$E\\$$E]133;A$$E\\$shown$$E]133;B$$E\\$$E]133;C$$E\\"
+    "$$E[?2004l$$E]133;D$$E\\$$E]9;9;$$P$$E\\$$E]133;A$$E\\$shown$$E]133;B$$E\\$$E]133;C$$E\\"
 }
 
 /// Bash only takes a start-up file, so this one reads the user's own files first.

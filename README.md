@@ -80,6 +80,7 @@ in for that and keeps them for 90 days.
 | Previous / next command | Ctrl+Shift+Up / Ctrl+Shift+Down | Cmd+Up / Cmd+Down |
 | Copy the output of the selected or last command | Ctrl+Shift+O | Cmd+O |
 | Copy / paste / find | Ctrl+Shift+C / V / F | Cmd+C / V / F |
+| Paste, on Windows | Ctrl+V too | |
 | Text size | Ctrl and + - 0 | Cmd and + - 0 |
 | Open the settings | Ctrl+Shift+, | Cmd+, |
 
@@ -133,6 +134,15 @@ settings. Right-click a tab or a group for everything else, and right-click **+*
 make a group or open the settings. Right-click a command to copy parts of it. With a command selected
 and no text selected, Copy takes the command and its output; Escape lets go of it.
 
+On Windows, Ctrl+V pastes as well as Ctrl+Shift+V. With a picture copied and no text, either one
+attaches it in Claude Code, which takes pictures with Alt+V there: Trama sends that key when the
+pane's title starts with Claude Code's mark. With `CLAUDE_CODE_DISABLE_TERMINAL_TITLE` set there is
+no mark, so press Alt+V yourself. In any other program, Ctrl+V goes to the program when there is no
+text to paste.
+
+Several lines go in at once where the program can tell a paste from typing, as Claude Code and bash
+can. In PowerShell and Command Prompt every line would run, so Trama asks first.
+
 `trama FOLDER` adds a tab in that folder. `TRAMA_SHELL` names the shell to start first,
 ahead of the one in the settings.
 
@@ -156,7 +166,7 @@ accent = "#cb4b16"
 [keys]
 new_tab = ["ctrl+shift+t", "f2"]
 copy = "ctrl+c"               # with nothing to copy it still stops the running program
-paste = "ctrl+v"
+paste = "ctrl+shift+v"        # on Windows, leaves Ctrl+V to programs such as Vim
 rename_tab = []               # no shortcut
 ```
 
