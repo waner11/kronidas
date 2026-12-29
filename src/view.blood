@@ -500,7 +500,7 @@ fn draw_picker(p: Picker, w: f32, h: f32, look: Palette, mut v: ui.View<Command>
                 }
                 let font = ui.Font.sized(12.5, ui.FACE_REGULAR)
                 let cells = std.f32.max(1.0, wide / 2.0 / (12.5 * 0.54)).to_u64()
-                let keys = ui.tokens.fit(p.items[at].keys, cells, .Right)
+                let keys = ui.tokens.fit(p.items[at].note, cells, .Right)
                 if !keys.is_empty() {
                     // The muted color cannot be read over the accent.
                     let taken = v.measure_text(keys, font)

@@ -15,7 +15,7 @@ priv fn typed(text: str) -> Picker {
 }
 
 priv fn shown(p: Picker, name: str) -> str {
-    for i in 0..p.items.len() { if p.items[i].name == name { return p.items[i].keys.clone() } }
+    for i in 0..p.items.len() { if p.items[i].also == name { return p.items[i].note.clone() } }
     "no such action"
 }
 
@@ -27,7 +27,7 @@ test "the palette lists every action with the shortcuts in use" {
     let at = 0u64
     for a in all {
         if a.command == .OpenPicker { continue }
-        assert p.items[at].name == a.name && p.items[at].label == a.label && p.items[at].command == a.command
+        assert p.items[at].also == a.name && p.items[at].label == a.label && p.items[at].command == a.command
         at += 1
     }
     assert shown(p, "new_tab") == "F3, Ctrl+Shift+N"
@@ -117,31 +117,31 @@ test "new settings change the shortcuts of an open palette and nothing else" {
 
 test "a key that opened or closed the palette does not repeat on the other side" {
     let held = Held.new()
-    assert held.repeats(false)
-    held.press(key_of('p'), false)
+    assert held.repeats(.None)
+    held.press(key_of('p'), .None)
     held.opened(key_of('p'))
-    assert held.repeats(false) && !held.repeats(true)
+    assert held.repeats(.None) && !held.repeats(.Some(.Actions))
     // Enter closes it, and so can a click while a key is held.
-    held.press(ui.engine.HOST_KEY_ENTER, true)
-    assert held.repeats(true) && !held.repeats(false)
-    held.press(ui.engine.HOST_KEY_ENTER, false)
-    assert held.repeats(false)
+    held.press(ui.engine.HOST_KEY_ENTER, .Some(.Actions))
+    assert held.repeats(.Some(.Actions)) && !held.repeats(.None)
+    held.press(ui.engine.HOST_KEY_ENTER, .None)
+    assert held.repeats(.None)
 }
 
 test "the palette keeps the release of the keys it took" {
     let held = Held.new()
-    held.press(key_of('x'), false)
-    held.press(key_of('p'), false)
+    held.press(key_of('x'), .None)
+    held.press(key_of('p'), .None)
     held.opened(key_of('p'))
-    held.press(key_of('t'), true)
-    held.press(key_of('t'), true)
-    held.press(ui.engine.HOST_KEY_ENTER, true)
+    held.press(key_of('t'), .Some(.Actions))
+    held.press(key_of('t'), .Some(.Actions))
+    held.press(ui.engine.HOST_KEY_ENTER, .Some(.Actions))
     assert !held.release(key_of('x'))
     for key in [key_of('t'), key_of('p'), ui.engine.HOST_KEY_ENTER] { assert held.release(key) && !held.release(key) }
 
     // Let go of in another window, and then pressed in the shell.
-    held.press(key_of('t'), true)
-    held.press(key_of('t'), false)
+    held.press(key_of('t'), .Some(.Actions))
+    held.press(key_of('t'), .None)
     assert !held.release(key_of('t'))
 }
 
@@ -256,4 +256,169 @@ test "the palette has a shortcut of its own and is not in its own list" {
     let p = usual_picker()
     for i in 0..p.items.len() { assert p.items[i].command != .OpenPicker }
     assert p.items.len() == actions(false).len() - 1
+}
+
+/// One tab for each name, folder and shell.
+priv fn tabs_in(list: Vec<(str, str, str)>) -> Model {
+    let ws = Workspace.new()
+    for _ in 1..list.len() { let _ = ws.add_tab(.None) }
+    let waiting: Vec<Waiting> = []
+    for i in 0..list.len() {
+        let (name, folder, shell) = list[i]
+        ws.tabs[i].name = name.clone()
+        waiting.push(Waiting { id: ws.tabs[i].focused, folder: folder.clone(), shell: shell.clone() })
+    }
+    with_panes(ws, move waiting)
+}
+
+/// `notes`, two tabs named `api` in the folded group `work`, and `web` split in two.
+priv fn four_places() -> Model {
+    let m = tabs_in([("notes", "/home/ana/docs", "bash"), ("api", "/w/one/backend/api", "bash"), ("api", "/w/two/backend/api", "zsh"), ("web", "C:\\Srv\\left", "PowerShell 7")])
+    let left = m.ws.tabs[3].focused
+    if m.ws.split(left, .Row) is .Some(right) { m.waiting.push(Waiting { id: right, folder: "C:\\Srv\\right", shell: "Git Bash" }) }
+    m.ws.tabs[3].focused = left
+    if m.ws.group_tab(m.ws.tabs[1].id) is .Some(work) {
+        m.ws.set_group(m.ws.tabs[2].id, .Some(work))
+        m.ws.groups[0].name = "work"
+        m.ws.groups[0].collapsed = true
+    }
+    move m
+}
+
+priv fn search(m: Model, text: str) -> Picker {
+    let p = Picker.places(m, "/home/ana")
+    p.write(text)
+    move p
+}
+
+priv fn found_ids(p: Picker) -> Vec<u64> {
+    let out: Vec<u64> = []
+    for i in p.found() { out.push(p.items[i].id) }
+    move out
+}
+
+priv fn has_id(p: Picker, id: TabId) -> bool {
+    for i in 0..p.items.len() { if p.items[i].id == id.raw { return true } }
+    false
+}
+
+test "the search lists every tab and group with its kind and folder" {
+    let m = four_places()
+    let p = Picker.places(m, "/home/ana")
+    assert p.finds == .Places && labels(p) == "notes, work, api, api, web"
+    let kinds: Vec<str> = []
+    for i in 0..p.items.len() { kinds.push(p.items[i].note.clone()) }
+    assert std.text.join(kinds, ", ") == "Tab, Group, Tab, Tab, Tab"
+    assert p.folder_text(0, 40) == "~/docs" && p.folder_text(1, 40) == ""
+    assert p.command_of(0) == .GoTo(.Tab(m.ws.tabs[0].id)) && p.command_of(1) == .GoTo(.Group(m.ws.groups[0].id))
+    for i in 1..4u64 { assert p.command_of(i + 1) == .GoTo(.Tab(m.ws.tabs[i].id)) }
+
+    let unnamed = tabs_in([("", "/x/site", "bash")])
+    let _ = unnamed.ws.group_tab(unnamed.ws.tabs[0].id)
+    assert labels(Picker.places(unnamed, "/home/ana")) == "Group, site"
+}
+
+test "the search finds a tab by its name, its group and the folder and shell of any pane" {
+    let m = four_places()
+    let (t0, t1, t2, t3) = (m.ws.tabs[0].id.raw, m.ws.tabs[1].id.raw, m.ws.tabs[2].id.raw, m.ws.tabs[3].id.raw)
+    let work = m.ws.groups[0].id.raw
+    assert found_ids(search(m, "notes")) == [t0]
+    assert found_ids(search(m, "WORK")) == [work, t1, t2]
+    assert found_ids(search(m, "work zsh")) == [t2] && found_ids(search(m, "zsh work")) == [t2]
+    assert found_ids(search(m, "right")) == [t3] && found_ids(search(m, "git bash")) == [t3]
+    assert found_ids(search(m, "srv/right")) == [t3] && found_ids(search(m, "srv\\right")) == [t3]
+    assert found_ids(search(m, "~/docs")) == [t0] && found_ids(search(m, "/home/ana")) == [t0]
+    assert found_ids(search(m, "left right")) == [t3]
+    assert found_ids(search(m, "api left")).is_empty() && found_ids(search(m, "tab")).is_empty()
+    assert found_ids(search(m, "  ")) == [t0, work, t1, t2, t3]
+}
+
+test "the search goes to the pane that has the typed words" {
+    let m = four_places()
+    let web = m.ws.tabs[3].id
+    let (left, right) = (m.ws.tabs[3].panes()[0], m.ws.tabs[3].panes()[1])
+    for (text, place) in [("web", Place.Tab(web)), ("right", Place.Pane(right)), ("web right", Place.Pane(right)), ("left", Place.Pane(left)), ("srv", Place.Pane(left)), ("left right", Place.Tab(web))] {
+        assert search(m, text).command_of(4) == .GoTo(place)
+    }
+    assert search(m, "").folder_text(4, 40) == "C:\\Srv\\left" && search(m, "right").folder_text(4, 40) == "C:\\Srv\\right"
+
+    let p = search(m, "right")
+    assert p.key(ui.engine.HOST_KEY_ENTER) == .Run(.GoTo(.Pane(right)))
+    assert p.key(ui.engine.HOST_KEY_BACKSPACE) == .Stay && p.text == "righ"
+    assert p.key(ui.engine.HOST_KEY_ENTER) == .Run(.GoTo(.Pane(right)))
+    let group = search(m, "work")
+    assert group.key(ui.engine.HOST_KEY_ENTER) == .Run(.GoTo(.Group(m.ws.groups[0].id)))
+    assert group.key(ui.engine.HOST_KEY_DOWN) == .Stay
+    assert group.key(ui.engine.HOST_KEY_ENTER) == .Run(.GoTo(.Tab(m.ws.tabs[1].id)))
+
+    m.ws.tabs[3].focused = right
+    assert search(m, "srv").command_of(4) == .GoTo(.Pane(right))
+}
+
+test "the search shows where the folders of two tabs with the same name differ" {
+    let p = Picker.places(four_places(), "/home/ana")
+    assert p.folder_text(2, 16) == "…one/backend/api" && p.folder_text(3, 16) == "…two/backend/api"
+    assert p.folder_text(2, 12).starts_with("…one/") && p.folder_text(3, 12).starts_with("…two/")
+    assert p.folder_text(2, 40) == "/w/one/backend/api" && p.folder_text(3, 40) == "/w/two/backend/api"
+
+    let alone = Picker.places(tabs_in([("far", "/a/very/long/way/to/here", "bash")]), "/home/ana").folder_text(0, 10)
+    assert alone.starts_with("…") && alone.ends_with("here")
+
+    let inside = Picker.places(tabs_in([("p", "/p", "bash"), ("p", "/p/sub", "bash")]), "/home/ana")
+    assert inside.folder_text(0, 5) != inside.folder_text(1, 5)
+
+    let three = Picker.places(tabs_in([("x", "/a/k/s/x", "bash"), ("x", "/b/k/s/x", "bash"), ("x", "/b/m/s/x", "bash")]), "/home/ana")
+    let (a, b, c) = (three.folder_text(0, 7), three.folder_text(1, 7), three.folder_text(2, 7))
+    assert a != b && b != c && a != c
+}
+
+test "the search keeps its place while tabs close" {
+    let m = four_places()
+    let (t0, t2, t3) = (m.ws.tabs[0].id, m.ws.tabs[2].id, m.ws.tabs[3].id)
+    let p = Picker.places(m, "/home/ana")
+    for _ in 0..3u64 { p.step(true) }
+    p.show_chosen(2)
+    assert p.at == 3 && p.top == 2
+    let _ = m.ws.close_tab(t0)
+    p.refresh(m, "/home/ana")
+    assert !has_id(p, t0) && p.at == 2 && p.top == 2 && p.items[p.found()[2]].id == t2.raw
+    let _ = m.ws.close_tab(t2)
+    p.refresh(m, "/home/ana")
+    assert !has_id(p, t2) && p.at == 2 && p.items[p.found()[2]].id == t3.raw
+    let _ = m.ws.close_tab(t3)
+    p.refresh(m, "/home/ana")
+    assert !has_id(p, t3) && p.at == 1 && p.found().len() == 2
+
+    // Rows are counted among those found, not among all.
+    let some = four_places()
+    let api = search(some, "api")
+    api.step(true)
+    let _ = some.ws.close_tab(some.ws.tabs[0].id)
+    api.refresh(some, "/home/ana")
+    assert api.text == "api" && api.at == 1 && found_ids(api)[1] == some.ws.tabs[1].id.raw
+    let _ = some.ws.close_tab(some.ws.tabs[1].id)
+    let _ = some.ws.close_tab(some.ws.tabs[0].id)
+    api.refresh(some, "/home/ana")
+    assert api.text == "api" && api.at == 0 && api.found().is_empty()
+
+    let slow = Picker.places(four_places(), "/home/ana")
+    for _ in 0..7u64 { slow.scroll(-48) }
+    slow.refresh(four_places(), "/home/ana")
+    assert slow.at == 0
+    slow.scroll(-48)
+    assert slow.at == 1
+
+    slow.use_keys(false, usual_keys(false))
+    assert labels(slow) == "notes, work, api, api, web" && slow.at == 1
+    let actions_box = usual_picker()
+    let before = labels(actions_box)
+    actions_box.step(true)
+    actions_box.refresh(four_places(), "/home/ana")
+    assert labels(actions_box) == before && actions_box.at == 1
+}
+
+test "a key held in the palette does not act in the search it opened" {
+    let held = Held.new()
+    held.press(ui.engine.HOST_KEY_ENTER, .Some(.Actions))
+    assert held.repeats(.Some(.Actions)) && !held.repeats(.Some(.Places)) && !held.repeats(.None)
 }
