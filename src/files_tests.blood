@@ -26,6 +26,9 @@ test "a path is written the way each shell reads it" {
         ("a\u{A0}b", "'a\u{A0}b'", "\"a\u{A0}b\"", "'a\u{A0}b'", "'a\u{A0}b'"),
         ("-name", "./-name", ".\\-name", "./-name", "./-name"),
         ("-a b/c", "'./-a b/c'", "\".\\-a b\\c\"", "'./-a b/c'", "'./-a b/c'"),
+        ("+!touch x", "'./+!touch x'", "\".\\+!touch x\"", "'./+!touch x'", "'./+!touch x'"),
+        ("+so docs/a.md", "'./+so docs/a.md'", "\".\\+so docs\\a.md\"", "'./+so docs/a.md'", "'./+so docs/a.md'"),
+        ("@args", "'./@args'", "\".\\@args\"", "./@args", "./@args"),
         ("sub/-name", "sub/-name", "sub\\-name", "sub/-name", "sub/-name"),
     ] {
         assert written(path, .PowerShell) == power
@@ -44,6 +47,9 @@ test "a name that would show or run as something else is not listed" {
     for kind in kinds {
         for name in ["a\nb", "a\tb", "a\x1bb", "a\x7fb", "a\u{85}b", "a\u{61C}b", "a\u{200E}b", "a\u{2028}b", "a\u{202E}b", "a\u{2066}b", "a\u{FFFD}b"] {
             assert typed_path(name, kind) is .None
+        }
+        for (first, last) in [(0x200Eu32, 0x200Fu32), (0x2028u32, 0x202Eu32), (0x2066u32, 0x2069u32)] {
+            for c in first..=last { assert typed_path("a${std.text.from_scalar(c)}b", kind) is .None }
         }
         assert typed_path("", kind) is .None
     }
@@ -109,13 +115,23 @@ test "a search skips .git and what .gitignore leaves out" {
     provide { std.sys.MemFs } {
         put_text("/w/.gitignore", "build/\n*.log\n!.git\n")?
         put_text("/w/sub/.gitignore", "secret.txt\n")?
-        put(["/w/.git/config", "/w/build/out.txt", "/w/a.log", "/w/sub/a.log", "/w/sub/secret.txt", "/w/sub/kept.txt"])?
+        put(["/w/.git/config", "/w/deep/.git/config", "/w/build/out.txt", "/w/a.log", "/w/sub/a.log", "/w/sub/secret.txt", "/w/sub/kept.txt"])?
         assert listed("/w", "") == [".gitignore", "sub/.gitignore", "sub/kept.txt"]
         assert listed("/w/sub", "") == [".gitignore", "kept.txt"]
         put_text("/w/sub/.ignore", "kept.txt\n")?
         assert listed("/w", "") == [".gitignore", "sub/.gitignore", "sub/.ignore", "sub/kept.txt"]
+        put_text("/w/.git/info/exclude", "kept.txt\n")?
+        assert listed("/w", "") == [".gitignore", "sub/.gitignore", "sub/.ignore", "sub/kept.txt"]
         std.sys.Fs.remove_tree("/w/.git")?
         assert listed("/w", "") == [".gitignore", "sub/.gitignore", "sub/.ignore", "sub/kept.txt"]
+    }
+}
+
+test "a rule of .gitignore takes capitals as git does on this system" {
+    provide { std.sys.MemFs } {
+        put_text("/w/.gitignore", "*.log\n")?
+        put(["/w/A.LOG"])?
+        assert listed("/w", "a.log").is_empty() == (std.os.target() is .Windows)
     }
 }
 

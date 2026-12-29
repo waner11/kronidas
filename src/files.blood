@@ -16,8 +16,9 @@ pub fn typed_path(path: str, kind: ShellKind) -> Option<str> {
     if kind is .CommandPrompt && (path.contains("%") || path.contains("\"")) { return .None }
     // Both take `\` for a separator, so they would read another path.
     if windows_shell && path.contains("\\") { return .None }
-    // A name that starts with `-` would be read as an option.
-    let text = if path.starts_with("-") { "./$path" } else { path.clone() }
+    // Quotes do not stop a program from taking `-name` for an option, `+name` for a command (vim) or
+    // `@name` for a file of options.
+    let text = if path.starts_with("-") || path.starts_with("+") || path.starts_with("@") { "./$path" } else { path.clone() }
     // Command Prompt takes `/` for the start of an option.
     if kind is .CommandPrompt { text = text.replace("/", "\\") }
     if is_plain(text, kind) { return .Some(move text) }
