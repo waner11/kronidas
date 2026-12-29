@@ -24,7 +24,7 @@ A light terminal with vertical and horizontal tabs, tab groups and split panes, 
   failed. Click one, or jump between them with the keyboard, and copy the command, its output or both.
 - A command palette: type part of an action's name and run it.
 - A search box for your tabs and groups: type part of a name, a folder or a shell and go there.
-  It is always in view at the top.
+  It also finds files under the folder of the pane. It is always in view at the top.
 - New tabs and panes open in the folder you are in. WSL, and plain sh outside Linux, do not report it.
 - Your tabs, groups, panes, folders, text size and layout come back when you reopen it. Each shell
   starts when you first look at its tab, so remembered tabs cost next to nothing.
@@ -67,7 +67,7 @@ in for that and keeps them for 90 days.
 | Action | Windows and Linux | macOS |
 |---|---|---|
 | Find and run an action | Ctrl+Shift+P | Cmd+P |
-| Find a tab or a group | Ctrl+Shift+S | Cmd+S |
+| Find tabs, groups and files | Ctrl+Shift+S | Cmd+S |
 | New tab / close pane | Ctrl+Shift+T / Ctrl+Shift+W | Cmd+T / Cmd+W |
 | Split right / down | Ctrl+Shift+D / Ctrl+Shift+E | Cmd+D / Cmd+Shift+D |
 | Move between panes | Alt+arrows | Cmd+Option+arrows |
@@ -91,6 +91,12 @@ folder or shell of any of its panes. Every word must match, in any order. Choosi
 and to the pane that has those words. Choosing a group goes to its first tab. A folded group opens.
 A click on the box that says *Search* opens it as well. It is under the buttons of the sidebar, or
 beside them in the top bar, where a narrow window leaves only its icon.
+
+Once you type, it also lists files under the folder of the pane you are in, after the tabs and
+groups. Choosing one writes its path where you are typing, with the quotes your shell needs, and does
+not press Enter, which is handy for giving a file to an AI agent. What `.gitignore` leaves out does
+not show. It stops at 200 files; type more to narrow it. In WSL, and in a shell Trama does not know,
+it finds no files.
 
 The button beside **+** makes a new group with a new tab in it; type its name and press Enter. Rest
 the pointer on a button to see what it does. The gear beside the buttons at the top opens the
@@ -198,6 +204,8 @@ Blood is pre-alpha and changes without notice, so `package.blood` pins the exact
 | `src/layout.blood` | Every rectangle: panes, dividers, the tab strip and drop targets |
 | `src/hint.blood` | When the label of a button shows, and what it says |
 | `src/picker.blood` | The box of the command palette and the search: what it lists, how typing narrows it and its keys |
+| `src/files.blood` | Which files the search lists, and how their paths are written for each shell |
+| `src/finder.blood` | The thread that looks for those files |
 | `src/command.blood` | What a person can ask for |
 | `src/keys.blood` | The shortcut of each action, and reading and matching them |
 | `src/settings.blood` | Reading the settings, and the file made for a new person |
