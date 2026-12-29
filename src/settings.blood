@@ -72,7 +72,7 @@ fn Settings.read_prompt(mut s: Settings, v: toml.Value) {
     let place = s.read_text("prompt", v)
     if place == "top" {
         s.prompt_low = false
-    } else if place != "bottom" && !place.is_empty() {
+    } else if place != "bottom" && v is .Str {
         s.problems.push("prompt: \"$place\" is not \"bottom\" or \"top\"")
     }
 }

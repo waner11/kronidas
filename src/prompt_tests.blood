@@ -152,10 +152,10 @@ test "the home folder is written as ~" {
     assert short_folder("/srv", "/") == "/srv"
     assert short_folder("/srv", ".") == "/srv"
     assert short_folder("/srv", "") == "/srv"
-    let other = "C:\\Users\\waner"
+    let other = "C:\\Users\\maria"
     assert short_folder("C:\\dev", other) == "C:\\dev"
     assert short_folder("C:\\Proyectos\\ñandú", other) == "C:\\Proyectos\\ñandú"
-    assert short_folder("C:\\Users\\waner\\ñandú", other) == "~\\ñandú"
+    assert short_folder("C:\\Users\\maria\\ñandú", other) == "~\\ñandú"
 }
 
 test "the folder line shows only when the prompt lacks the folder and there is room" {

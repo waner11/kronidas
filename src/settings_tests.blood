@@ -95,7 +95,7 @@ test "the prompt goes at the bottom unless the settings say so" {
         let s = Settings.parse(text, false)?
         assert s.problems.is_empty() && s.prompt_low == low
     }
-    for (text, why) in [("prompt = \"left\"", "prompt: \"left\" is not \"bottom\" or \"top\""), ("prompt = 3", "prompt: this has to be text in quotes")] {
+    for (text, why) in [("prompt = \"left\"", "prompt: \"left\" is not \"bottom\" or \"top\""), ("prompt = \"\"", "prompt: \"\" is not \"bottom\" or \"top\""), ("prompt = 3", "prompt: this has to be text in quotes")] {
         let s = Settings.parse(text, false)?
         assert s.prompt_low && s.problems.len() == 1 && s.problems[0] == why
     }
