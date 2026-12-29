@@ -510,8 +510,12 @@ fn draw_picker(p: Picker, w: f32, h: f32, look: Palette, mut v: ui.View<Command>
                 }
                 // From the left margin to 12 points short of the note.
                 let room = wide - 32.0 - taken
-                let has_folder = !p.folder_text(at, wide.to_u64()).is_empty()
-                let most = if has_folder { room / 2.0 } else { room }
+                let whole = p.folder_text(at, wide.to_u64())
+                let has_folder = !whole.is_empty()
+                // A short folder leaves the rest of the row to the name. The folder is cut by the usual
+                // letter, so it needs that much even when its own letters are narrower.
+                let folder_w = std.f32.max(letters_width(whole, font, mut v), (whole.len() + 1).to_f32() * 12.5 * 0.54)
+                let most = if has_folder { std.f32.max(room / 2.0, room - 10.0 - folder_w) } else { room }
                 let label = p.items[at].label.clone()
                 let used = v.measure_text(label, font)
                 if used > most {
