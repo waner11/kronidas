@@ -192,25 +192,20 @@ pub fn strip_slots(ws: Workspace, strip: Strip, side_w: f32, w: f32, h: f32, scr
 }
 
 /// Group headers and tabs in display order, those of folded groups included.
-pub fn all_entries(ws: Workspace) -> Vec<Slot> {
+pub fn all_entries(ws: Workspace) -> Vec<Slot> { entries_of(ws, true) }
+
+/// Group headers and tabs in display order, leaving out the tabs of folded groups.
+pub fn strip_entries(ws: Workspace) -> Vec<Slot> { entries_of(ws, false) }
+
+priv fn entries_of(ws: Workspace, folded_too: bool) -> Vec<Slot> {
     let out: Vec<Slot> = []
     let last: Option<GroupId> = .None
     for i in 0..ws.tabs.len() {
         let g = ws.tabs[i].group
         if g != last && g is .Some(id) { out.push(Slot.Group(id)) }
         last = g
-        out.push(Slot.Tab(ws.tabs[i].id))
-    }
-    move out
-}
-
-/// Group headers and tabs in display order, leaving out the tabs of folded groups.
-pub fn strip_entries(ws: Workspace) -> Vec<Slot> {
-    let all = all_entries(ws)
-    let out: Vec<Slot> = []
-    for i in 0..all.len() {
-        if all[i] is .Tab(id) && ws.tab_index(id) is .Some(t) && ws.tabs[t].group is .Some(g) && ws.group_index(g) is .Some(gi) && ws.groups[gi].collapsed { continue }
-        out.push(all[i])
+        let folded = if g is .Some(id) && ws.group_index(id) is .Some(gi) { ws.groups[gi].collapsed } else { false }
+        if folded_too || !folded { out.push(Slot.Tab(ws.tabs[i].id)) }
     }
     move out
 }
