@@ -1,8 +1,8 @@
 # Third-party notices
 
 Trama is built on [Blood](https://blood-lang.org/) and links its standard library and its `ui`,
-`ui.terminal`, `ui.tokens`, `vt`, `pty` and `toml` packages. The font lookup and cell measuring in
-`src/main.blood` are adapted from Blood's `bterm` app. Blood's license:
+`ui.terminal`, `ui.tokens`, `vt`, `pty`, `toml` and `walk` packages. The font lookup and cell
+measuring in `src/main.blood` are adapted from Blood's `bterm` app. Blood's license:
 
 ```text
 MIT License

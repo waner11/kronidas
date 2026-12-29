@@ -1,0 +1,243 @@
+namespace trama
+
+/// What is written for `path`, or `—` when it is not listed.
+priv fn written(path: str, kind: ShellKind) -> str { typed_path(path, kind) ?? "—" }
+
+test "a path is written the way each shell reads it" {
+    // The path, then what PowerShell, Command Prompt, the shells like bash and fish get.
+    for (path, power, command, bash, fish) in [
+        ("src/main.blood", "src/main.blood", "src\\main.blood", "src/main.blood", "src/main.blood"),
+        ("año/café.txt", "año/café.txt", "año\\café.txt", "año/café.txt", "año/café.txt"),
+        ("a b.txt", "'a b.txt'", "\"a b.txt\"", "'a b.txt'", "'a b.txt'"),
+        ("it's.txt", "'it''s.txt'", "\"it's.txt\"", "'it'\\''s.txt'", "'it\\'s.txt'"),
+        ("it’s.txt", "'it’’s.txt'", "\"it’s.txt\"", "'it’s.txt'", "'it’s.txt'"),
+        ("say \"hi\".txt", "'say \"hi\".txt'", "—", "'say \"hi\".txt'", "'say \"hi\".txt'"),
+        ("cost $$HOME.txt", "'cost $$HOME.txt'", "\"cost $$HOME.txt\"", "'cost $$HOME.txt'", "'cost $$HOME.txt'"),
+        ("tick `id`.txt", "'tick `id`.txt'", "\"tick `id`.txt\"", "'tick `id`.txt'", "'tick `id`.txt'"),
+        ("you&me.txt", "'you&me.txt'", "\"you&me.txt\"", "'you&me.txt'", "'you&me.txt'"),
+        ("bang!.txt", "'bang!.txt'", "\"bang!.txt\"", "'bang!.txt'", "'bang!.txt'"),
+        ("~tilde", "'./~tilde'", "\".\\~tilde\"", "'./~tilde'", "'./~tilde'"),
+        ("a+b.txt", "a+b.txt", "\"a+b.txt\"", "a+b.txt", "a+b.txt"),
+        ("a,b@c.txt", "'a,b@c.txt'", "\"a,b@c.txt\"", "a,b@c.txt", "a,b@c.txt"),
+        ("100%.txt", "'100%.txt'", "—", "'100%.txt'", "'100%.txt'"),
+        ("back\\slash", "—", "—", "'back\\slash'", "'back\\\\slash'"),
+        ("\\'; touch x; #", "—", "—", "'./\\'\\''; touch x; #'", "'./\\\\\\'; touch x; #'"),
+        ("a;b|c.txt", "'a;b|c.txt'", "\"a;b|c.txt\"", "'a;b|c.txt'", "'a;b|c.txt'"),
+        ("a\u{A0}b", "'a\u{A0}b'", "\"a\u{A0}b\"", "'a\u{A0}b'", "'a\u{A0}b'"),
+        ("-name", "./-name", ".\\-name", "./-name", "./-name"),
+        ("-a b/c", "'./-a b/c'", "\".\\-a b\\c\"", "'./-a b/c'", "'./-a b/c'"),
+        ("+!touch x", "'./+!touch x'", "\".\\+!touch x\"", "'./+!touch x'", "'./+!touch x'"),
+        ("+so docs/a.md", "'./+so docs/a.md'", "\".\\+so docs\\a.md\"", "'./+so docs/a.md'", "'./+so docs/a.md'"),
+        ("@args", "'./@args'", "\".\\@args\"", "./@args", "./@args"),
+        ("|touch x", "'./|touch x'", "\".\\|touch x\"", "'./|touch x'", "'./|touch x'"),
+        (":!x", "'./:!x'", "\".\\:!x\"", "'./:!x'", "'./:!x'"),
+        ("€+x", "'./€+x'", "\".\\€+x\"", "'./€+x'", "'./€+x'"),
+        ("_a", "_a", "_a", "_a", "_a"),
+        (".env", ".env", ".env", ".env", ".env"),
+        ("ñ", "ñ", "ñ", "ñ", "ñ"),
+        ("sub/-name", "sub/-name", "sub\\-name", "sub/-name", "sub/-name"),
+    ] {
+        assert written(path, .PowerShell) == power
+        assert written(path, .CommandPrompt) == command
+        assert written(path, .Bash) == bash && written(path, .Zsh) == bash && written(path, .Sh) == bash
+        assert written(path, .Fish) == fish
+    }
+}
+
+test "each of the quotes PowerShell knows is written twice" {
+    assert written("a'b‘c’d‚e‛f", .PowerShell) == "'a''b‘‘c’’d‚‚e‛‛f'"
+}
+
+test "a name that would show or run as something else is not listed" {
+    let kinds: [ShellKind; 6] = [.PowerShell, .Bash, .Zsh, .Fish, .Sh, .CommandPrompt]
+    for kind in kinds {
+        for name in ["a\nb", "a\tb", "a\x1bb", "a\x7fb", "a\u{85}b", "a\u{61C}b", "a\u{200E}b", "a\u{2028}b", "a\u{202E}b", "a\u{2066}b", "a\u{FFFD}b"] {
+            assert typed_path(name, kind) is .None
+        }
+        for (first, last) in [(0x200Eu32, 0x200Fu32), (0x2028u32, 0x202Eu32), (0x2066u32, 0x2069u32)] {
+            for c in first..=last { assert typed_path("a${std.text.from_scalar(c)}b", kind) is .None }
+        }
+        assert typed_path("", kind) is .None
+    }
+    assert typed_path("a.txt", .Other) is .None
+}
+
+test "only folders of this computer are read" {
+    for folder in ["C:\\Users", "c:/w", "C:\\"] { assert can_look_in(folder, true) }
+    for folder in ["", "C:", "C:w", "/tmp", "\\\\server\\share", "//server/share", "\\\\?\\C:\\w"] { assert !can_look_in(folder, true) }
+    assert can_look_in("/tmp", false)
+    for folder in ["", "tmp", "C:\\w"] { assert !can_look_in(folder, false) }
+}
+
+test "a word is looked for in the whole path" {
+    for word in ["main", "src/ma", "src\\ma"] { assert path_has("src/Main.blood", word) }
+    assert !path_has("src/Main.blood", "lib")
+}
+
+priv fn put(paths: [str]) needs { std.sys.Fs } fails { std.sys.IoError } {
+    for path in paths { put_text(path, "")? }
+}
+
+priv fn put_text(path: str, text: str) needs { std.sys.Fs } fails { std.sys.IoError } {
+    let cut = path.rfind("/") ?? 0
+    std.sys.Fs.make_dir_all(path[0..cut].clone())?
+    std.sys.Fs.write(path, std.bytes.of_str(text))?
+}
+
+priv fn ask_for(folder: str, words: str, kind: ShellKind) -> FileAsk {
+    FileAsk { pane: PaneId { raw: 1 }, folder: folder.clone(), kind, words: std.text.split(words, " ") }
+}
+
+/// The paths a search gives, sorted, up to the step that ends it.
+priv fn found(mut search: FileSearch) -> (Vec<str>, bool) needs { std.sys.Fs } {
+    let paths: Vec<str> = []
+    loop {
+        match search.next() {
+            .File(file) => paths.push(file.path.clone()),
+            .Passed => {}
+            .Limit => { paths.sort(); break (move paths, true) }
+            .End => { paths.sort(); break (move paths, false) }
+        }
+    }
+}
+
+priv fn listed(folder: str, words: str) -> Vec<str> needs { std.sys.Fs } {
+    let search = FileSearch.new(ask_for(folder, words, .Bash))
+    found(mut search).0
+}
+
+test "a search finds files by name and by path" {
+    provide { std.sys.MemFs } {
+        put(["/w/readme.md", "/w/src/main.blood", "/w/src/view.blood", "/w/docs/main.md", "/w/.env.example"])?
+        assert listed("/w", "main") == ["docs/main.md", "src/main.blood"]
+        assert listed("/w", "main src") == ["src/main.blood"]
+        assert listed("/w", "docs/") == ["docs/main.md"]
+        assert listed("/w", "env") == [".env.example"]
+        assert listed("/w", "src") == ["src/main.blood", "src/view.blood"]
+    }
+}
+
+test "a search skips .git and what .gitignore leaves out" {
+    provide { std.sys.MemFs } {
+        put_text("/w/.gitignore", "build/\n*.log\n!.git\n")?
+        put_text("/w/sub/.gitignore", "secret.txt\n")?
+        put(["/w/.git/config", "/w/deep/.git/config", "/w/build/out.txt", "/w/a.log", "/w/sub/a.log", "/w/sub/secret.txt", "/w/sub/kept.txt"])?
+        assert listed("/w", "") == [".gitignore", "sub/.gitignore", "sub/kept.txt"]
+        assert listed("/w/sub", "") == [".gitignore", "kept.txt"]
+        put_text("/w/sub/.ignore", "kept.txt\n")?
+        assert listed("/w", "") == [".gitignore", "sub/.gitignore", "sub/.ignore", "sub/kept.txt"]
+        put_text("/w/.git/info/exclude", "kept.txt\n")?
+        assert listed("/w", "") == [".gitignore", "sub/.gitignore", "sub/.ignore", "sub/kept.txt"]
+        std.sys.Fs.remove_tree("/w/.git")?
+        assert listed("/w", "") == [".gitignore", "sub/.gitignore", "sub/.ignore", "sub/kept.txt"]
+    }
+}
+
+test "a rule of .gitignore takes capitals as git does on this system" {
+    provide { std.sys.MemFs } {
+        put_text("/w/.gitignore", "*.log\n")?
+        put(["/w/A.LOG"])?
+        assert listed("/w", "a.log").is_empty() == (std.os.target() is .Windows)
+    }
+}
+
+test "a search does not follow links" {
+    provide { std.sys.MemFs } {
+        put(["/outside/far.txt", "/w/near.txt"])?
+        std.sys.Fs.symlink("/outside", "/w/away")?
+        std.sys.Fs.symlink("/w", "/w/again")?
+        assert listed("/w", "") == ["near.txt"]
+    }
+}
+
+test "a .gitignore that is a link is not read" {
+    provide { std.sys.MemFs } {
+        put_text("/outside/rules", "a.txt\n")?
+        put(["/w/a.txt", "/w/sub/a.txt"])?
+        std.sys.Fs.symlink("/outside/rules", "/w/.gitignore")?
+        assert listed("/w", "") == ["a.txt", "sub/a.txt"]
+        put(["/w/.git/config"])?
+        assert listed("/w/sub", "") == ["a.txt"]
+        put_text("/w/sub/.gitignore", "a.txt\n")?
+        assert listed("/w", "") == ["a.txt", "sub/.gitignore"]
+    }
+}
+
+test "a .gitignore that is a link is not read from a real disk" {
+    // Windows lets only some people make links.
+    if std.os.target() is .Windows { return }
+    provide { std.sys.Host } {
+        let dir = std.r#test.TempDir.new()?
+        defer dir.close_quiet()
+        let folder = dir.path()
+        put_text("$folder/rules", "a.txt\n")?
+        put(["$folder/w/.git/config", "$folder/w/a.txt", "$folder/w/sub/a.txt"])?
+        std.sys.Fs.symlink("$folder/rules", "$folder/w/.gitignore")?
+        assert listed("$folder/w", "") == ["a.txt", "sub/a.txt"]
+        assert listed("$folder/w/sub", "") == ["a.txt"]
+    }
+}
+
+test "the files of a folder that .gitignore leaves out are found from inside it" {
+    provide { std.sys.MemFs } {
+        put_text("/w/.gitignore", "out/\n*.log\n")?
+        put(["/w/.git/config", "/w/out/a.txt", "/w/out/a.log", "/w/out/sub/b.txt"])?
+        assert listed("/w", "") == [".gitignore"]
+        assert listed("/w/out", "") == ["a.txt", "sub/b.txt"]
+        assert listed("/w/out/sub", "") == ["b.txt"]
+    }
+}
+
+test "a search leaves out names it cannot write" {
+    provide { std.sys.MemFs } {
+        put(["/w/100%.txt"])?
+        let power = FileSearch.new(ask_for("/w", "100", .PowerShell))
+        assert found(mut power).0 == ["100%.txt"]
+        let command = FileSearch.new(ask_for("/w", "100", .CommandPrompt))
+        assert found(mut command).0.is_empty()
+    }
+}
+
+test "a search stops at the limit" {
+    provide { std.sys.MemFs } {
+        for i in 0..FILES_MOST { put(["/w/f$i"])? }
+        let all = FileSearch.new(ask_for("/w", "f", .Bash))
+        let (paths, limited) = found(mut all)
+        assert paths.len() == 200 && !limited
+        put(["/w/further"])?
+        let over = FileSearch.new(ask_for("/w", "f", .Bash))
+        let (first, stopped) = found(mut over)
+        assert first.len() == 200 && stopped
+        assert over.next() is .Limit
+        assert over.next() is .Limit
+    }
+}
+
+test "a folder that is not there has no files" {
+    provide { std.sys.MemFs } {
+        let search = FileSearch.new(ask_for("/nowhere", "a", .Bash))
+        assert search.next() is .End
+    }
+}
+
+test "files are looked for only where their paths can be written" {
+    let pane = PaneId { raw: 1 }
+    assert file_ask(true, ["main"], pane, false, "/w", .Bash, false) is .Some(ask) && ask == ask_for("/w", "main", .Bash)
+    assert file_ask(false, ["main"], pane, false, "/w", .Bash, false) is .None
+    assert file_ask(true, [], pane, false, "/w", .Bash, false) is .None
+    assert file_ask(true, ["main"], pane, true, "/w", .Bash, false) is .None
+    assert file_ask(true, ["main"], pane, false, "", .Bash, false) is .None
+    assert file_ask(true, ["main"], pane, false, "\\\\server\\share", .Bash, true) is .None
+    assert file_ask(true, ["main"], pane, false, "/w", .Other, false) is .None
+}
+
+test "a path is only for the pane, folder and shell it was found for" {
+    let asked = ask_for("/w", "main", .Bash)
+    let other_pane = FileAsk { pane: PaneId { raw: 2 }, folder: "/w", kind: .Bash, words: ["main"] }
+    assert same_place(.Some(asked.clone()), .Some(ask_for("/w", "view", .Bash)))
+    assert !same_place(.Some(asked.clone()), .Some(move other_pane))
+    assert !same_place(.Some(asked.clone()), .Some(ask_for("/w/src", "main", .Bash)))
+    assert !same_place(.Some(asked.clone()), .Some(ask_for("/w", "main", .Fish)))
+    assert !same_place(.None, .Some(asked.clone()))
+    assert !same_place(.Some(move asked), .None)
+}

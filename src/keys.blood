@@ -50,7 +50,7 @@ pub fn actions(mac: bool) -> Vec<Action> {
         action("copy_output", "Copy output", .CopyBlock(.Output), "ctrl+shift+o", "cmd+o", mac)
         action("paste", "Paste", .Paste, "ctrl+shift+v", "cmd+v", mac)
         action("find", "Find", .Find, "ctrl+shift+f", "cmd+f", mac)
-        action("search", "Search tabs and groups", .OpenSearch, "ctrl+shift+s", "cmd+s", mac)
+        action("search", "Search tabs, groups and files", .OpenSearch, "ctrl+shift+s", "cmd+s", mac)
         action("zoom_in", "Larger text", .Zoom(1), "ctrl+= ctrl++", "cmd+= cmd++", mac)
         action("zoom_out", "Smaller text", .Zoom(-1), "ctrl+-", "cmd+-", mac)
         action("zoom_reset", "Usual text size", .Zoom(0), "ctrl+0", "cmd+0", mac)

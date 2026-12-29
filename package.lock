@@ -181,5 +181,16 @@ Lock {
       path: "pkg/vt"
       deps: ["ui.tokens"]
     }
+    LockedDep {
+      name: "walk"
+      url: "https://github.com/anomalyco/blood.git"
+      version: "0.1.0"
+      ref: "refs/tags/v0.0.24"
+      commit: "41b020de0f8213cccfbd1d538d937ca0eb4b9c1a"
+      hash: "blake3:e1e070411ac897501c68b054850c97eda1167027e3fb2fba919b4470a6bc9e82"
+      path: "pkg/walk"
+      caps: [.Env, .Fs]
+      allow_ffi: true
+    }
   ]
 }

@@ -1,0 +1,113 @@
+namespace trama
+
+/// What the thread answers, up to the end of ask `number`, or to 10 s without any answer.
+priv fn answers_until(f: Finder, number: u64) -> Vec<FileAnswer> {
+    let got: Vec<FileAnswer> = []
+    loop {
+        let .Ok(first) = f.answers.recv_timeout(10_000_000_000) else { return got }
+        got.push(first)
+        for more in move f.take() { got.push(more) }
+        for answer in got {
+            if answer is .Done { number: done, .. } && done == number { return got }
+        }
+    }
+}
+
+/// The paths found for ask `number`, sorted.
+priv fn paths_of(answers: Vec<FileAnswer>, number: u64) -> Vec<str> {
+    let paths: Vec<str> = []
+    for answer in answers {
+        if answer is .File { number: asked, file } && asked == number { paths.push(file.path.clone()) }
+    }
+    paths.sort()
+    paths
+}
+
+/// Joins a thread that was told to stop. One that does not end fails the test and does not hang it.
+priv fn join_soon(move thread: std.sys.Thread<()>) needs { std.sys.Clock } {
+    let end = std.sys.Clock.now() + 10_000_000_000
+    while !thread.is_finished() && std.sys.Clock.now() < end { std.sys.Clock.sleep(std.time.millis(1)) }
+    assert thread.is_finished()
+    std.sys.Thread.join(move thread)
+}
+
+test "a thread finds files and says when it is done" {
+    provide { std.sys.Host, std.sys.Threads.Live } {
+        let dir = std.r#test.TempDir.new()?
+        defer dir.close_quiet()
+        let folder = dir.path()
+        put(["$folder/one.txt", "$folder/sub/one.md", "$folder/two.txt"])?
+        for i in 0..=FILES_MOST { put(["$folder/many/f$i"])? }
+        let .Some(finder) = Finder.start() else { assert false; return }
+
+        finder.ask(7, ask_for(folder, "one", .Bash))
+        let few = answers_until(finder, 7)
+        assert paths_of(few, 7) == ["one.txt", "sub/one.md"]
+        assert few.len() == 3 && few[2] is .Done { number: 7, limited: false }
+
+        finder.ask(8, ask_for(folder, "many/", .Bash))
+        let many = answers_until(finder, 8)
+        assert paths_of(many, 8).len() == 200
+        assert many.len() == 201 && many[200] is .Done { number: 8, limited: true }
+        join_soon(finder.stop())
+    }
+}
+
+test "a newer ask takes the place of the one before" {
+    provide { std.sys.Host, std.sys.Threads.Live } {
+        let dir = std.r#test.TempDir.new()?
+        defer dir.close_quiet()
+        let folder = dir.path()
+        for i in 0..20 { put(["$folder/old/$i"])? }
+        put(["$folder/new/b.txt", "$folder/new/c.txt", "$folder/new/d.txt"])?
+        // With room for one answer, the thread is always in the middle of the search.
+        let .Some(finder) = start_finder(std.sync.Channel.new<FileAnswer>(1)) else { assert false; return }
+
+        finder.ask(1, ask_for(folder, "old", .Bash))
+        let .Ok(first) = finder.answers.recv_timeout(10_000_000_000) else { assert false; return }
+        assert first is .File { number: 1, .. }
+        finder.ask(2, ask_for(folder, "new", .Bash))
+        let got = answers_until(finder, 2)
+        join_soon(finder.stop())
+
+        assert paths_of(got, 1).len() < 19
+        assert paths_of(got, 2) == ["new/b.txt", "new/c.txt", "new/d.txt"]
+        let newer = false
+        for answer in got {
+            assert !(answer is .Done { number: 1, .. })
+            if answer is .File { number: 2, .. } { newer = true }
+            assert !(newer && answer is .File { number: 1, .. })
+        }
+    }
+}
+
+test "a thread ends when the search closes" {
+    provide { std.sys.Host, std.sys.Threads.Live } {
+        let dir = std.r#test.TempDir.new()?
+        defer dir.close_quiet()
+        let folder = dir.path()
+        for i in 0..100 { put(["$folder/sub$i/a.txt"])? }
+        let .Some(asked) = Finder.start() else { assert false; return }
+        asked.ask(1, ask_for(folder, "a", .Bash))
+        join_soon(asked.stop())
+
+        let .Some(idle) = Finder.start() else { assert false; return }
+        join_soon(idle.stop())
+    }
+}
+
+test "nothing is looked for once the search has closed" {
+    provide { std.sys.Host } {
+        let dir = std.r#test.TempDir.new()?
+        defer dir.close_quiet()
+        let folder = dir.path()
+        put(["$folder/a1", "$folder/a2", "$folder/a3"])?
+        let asks = std.sync.Channel.unbounded<(u64, FileAsk)>()
+        let asking = asks.sink()
+        assert asking.send((1, ask_for(folder, "a", .Bash))) is .Ok
+        std.sync.Sink.release(move asking)
+        let answers = std.sync.Channel.unbounded<FileAnswer>()
+        look_for_files(move asks, answers.sink())
+        assert answers.into_vec().is_empty()
+    }
+}

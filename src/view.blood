@@ -8,6 +8,8 @@ pub struct Pane {
     pub cwd: str
     /// The name of the shell it runs, as listed in the shell menu.
     pub shell: str
+    /// The list of shells can change with the settings, so the name does not tell this.
+    pub kind: ShellKind
     /// Set once the shell has ended and the pane only shows its last output.
     pub ended: bool
     /// The command picked with a click or the keyboard, by `Block.id`.
@@ -530,7 +532,7 @@ fn draw_picker(p: Picker, w: f32, h: f32, look: Palette, mut v: ui.View<Command>
         if found.is_empty() {
             place(mut v, "picker_none", 0, Rect { x: 5.0, y: top, w: wide, h: PICKER_ROW }, ui.StyleId.none()) { mut v =>
                 v.row("text", ui.Box { h: .Fill, align: .Center, pad: ui.Insets.xy(10.0, 0.0) }) { mut v =>
-                    v.text("t", if p.finds == .Actions { "No action matches" } else { "No tab or group matches" }, faint)
+                    v.text("t", p.nothing(), faint)
                 }
             }
         }
@@ -613,14 +615,14 @@ fn draw_picker_head(p: Picker, found: u64, width: f32, look: Palette, mut v: ui.
     let ink = v.style(ui.Style { overlay: true, blocks_input: false, color: .Some(look.text), font })
     let faint = v.style(ui.Style { overlay: true, blocks_input: false, color: .Some(look.muted), font })
     let small = v.style(ui.Style { overlay: true, blocks_input: false, color: .Some(look.muted), font: ui.Font.sized(11.0, ui.FACE_REGULAR) })
-    let note = if found == 0 { "" } else { "${p.at + 1} of $found" }
+    let note = p.count(found)
     let taken = if note.is_empty() { 0.0 } else { v.measure_text(note, ui.Font.sized(11.0, ui.FACE_REGULAR)) }
     let room = width - 38.0 - taken
     place(mut v, "picker_text", 0, Rect { x: 14.0, y: 0.0, w: room, h: PICKER_HEAD }, ui.StyleId.none()) { mut v =>
         v.row("text", ui.Box { h: .Fill, align: .Center }) { mut v =>
             if p.text.is_empty() {
                 v.text("caret", "▏", ink)
-                v.text("t", if p.finds == .Actions { "Search actions" } else { "Search tabs and groups" }, faint)
+                v.text("t", if p.finds == .Actions { "Search actions" } else { "Search tabs, groups and files" }, faint)
             } else {
                 v.text("t", ui.tokens.fit("${p.text}▏", std.f32.max(1.0, room / (13.0 * 0.54)).to_u64(), .Left), ink)
             }

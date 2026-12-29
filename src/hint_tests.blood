@@ -40,7 +40,7 @@ test "a label is only for the buttons" {
     assert hint_text(.NewGroup) == .Some("New group")
     assert hint_text(.ToggleStrip) == .Some("Sidebar or top bar")
     assert hint_text(.OpenSettings) == .Some("Open the settings")
-    assert hint_text(.SearchButton) == .Some("Search tabs and groups")
+    assert hint_text(.SearchButton) == .Some("Search tabs, groups and files")
     assert hint_text(.SearchBox) is .None
 
     let ws = Workspace.new()

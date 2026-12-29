@@ -468,3 +468,176 @@ test "the search has a shortcut of its own and the palette lists it" {
     let found = p.found()
     assert found.len() == 1 && p.items[found[0]].command == .OpenSearch && p.items[found[0]].note == "Ctrl+Shift+S"
 }
+
+priv fn add_files(mut p: Picker, m: Model, paths: Vec<str>) {
+    for path in paths { p.add_file(FoundFile { path: path.clone(), typed: "'$path'" }) }
+    p.refresh(m, "/home/ana")
+}
+
+priv fn with_files(m: Model, text: str, paths: Vec<str>) -> Picker {
+    let p = search(m, text)
+    p.look(false)
+    add_files(mut p, m, paths)
+    move p
+}
+
+priv fn chosen_id(p: Picker) -> u64 { p.items[p.found()[p.at]].id }
+
+test "files come after the tabs and groups" {
+    let m = four_places()
+    let p = with_files(m, "api", ["src/api.blood", "api/notes.txt"])
+    assert labels(p) == "api, api, api.blood, notes.txt"
+    let found = p.found()
+    for (row, folder) in [(2u64, "src"), (3u64, "api")] {
+        let at = found[row]
+        assert p.items[at].note == "File" && p.folder_text(at, 40) == folder
+        assert p.command_of(at) == .WritePath(p.items[at].id)
+    }
+
+    // A file called like a tab does not change how the folder of the tab is cut.
+    let named = tabs_in([("far", "/a/very/long/way/to/here", "bash")])
+    let q = with_files(named, "", ["deep/far"])
+    assert q.folder_text(0, 10) == "…y/to/here" && q.folder_text(1, 10) == "deep"
+    let bare = with_files(named, "", ["far"])
+    assert bare.folder_text(1, 10) == ""
+}
+
+test "a file is found by its path" {
+    let m = four_places()
+    for text in ["src/ap", "src\\ap", "SRC/Ap"] {
+        assert labels(with_files(m, text, ["src/api.blood", "api/notes.txt"])) == "api.blood"
+    }
+    assert labels(with_files(m, "slash", ["src/back\\slash.txt"])) == "back\\slash.txt"
+}
+
+test "the files of the text before stay until the search ends" {
+    let m = four_places()
+    let p = with_files(m, "api", ["src/api.blood", "api/notes.txt"])
+    p.write(".b")
+    p.look(true)
+    p.refresh(m, "/home/ana")
+    assert labels(p) == "api.blood"
+    add_files(mut p, m, ["src/api.build"])
+    assert labels(p) == "api.blood, api.build"
+    add_files(mut p, m, ["src/api.bin"])
+    p.looked(false)
+    p.refresh(m, "/home/ana")
+    assert labels(p) == "api.build, api.bin"
+
+    p.look(true)
+    p.looked(false)
+    p.refresh(m, "/home/ana")
+    assert labels(p) == ""
+
+    add_files(mut p, m, ["src/api.blood"])
+    p.look(false)
+    p.refresh(m, "/home/ana")
+    assert labels(p) == ""
+
+    add_files(mut p, m, ["src/api.blood"])
+    p.no_files()
+    p.refresh(m, "/home/ana")
+    assert labels(p) == "" && p.looking == .No
+}
+
+test "the chosen row stays while files come" {
+    let m = four_places()
+    let p = search(m, "api")
+    p.step(true)
+    let tab = chosen_id(p)
+    p.look(false)
+    add_files(mut p, m, ["src/api.blood"])
+    assert p.at == 1 && chosen_id(p) == tab
+
+    p.step(true)
+    let file = chosen_id(p)
+    add_files(mut p, m, ["api/notes.txt"])
+    assert p.at == 2 && chosen_id(p) == file && p.found().len() == 4
+}
+
+test "the chosen file stays chosen when a new search finds it too" {
+    let m = four_places()
+    let p = with_files(m, "src/", ["src/one.txt", "src/two.txt", "src/three.txt"])
+    p.looked(false)
+    p.step(false)
+    let three = chosen_id(p)
+    assert p.file(three) == .Some("'src/three.txt'")
+
+    p.look(true)
+    p.refresh(m, "/home/ana")
+    add_files(mut p, m, ["src/one.txt"])
+    assert p.key(ui.engine.HOST_KEY_ENTER) == .Run(.WritePath(three))
+    add_files(mut p, m, ["src/two.txt", "src/three.txt"])
+    p.looked(false)
+    p.refresh(m, "/home/ana")
+    assert labels(p) == "one.txt, two.txt, three.txt" && chosen_id(p) == three
+
+    // A search that starts before the last one ends keeps it too.
+    p.look(true)
+    add_files(mut p, m, ["src/one.txt"])
+    p.look(true)
+    add_files(mut p, m, ["src/three.txt"])
+    p.looked(false)
+    p.refresh(m, "/home/ana")
+    assert labels(p) == "three.txt" && chosen_id(p) == three
+}
+
+test "a row of the list is chosen when a new search does not find the chosen file" {
+    let m = four_places()
+    let p = with_files(m, "src/", ["src/one.txt", "src/two.txt", "src/three.txt"])
+    p.step(false)
+    p.look(true)
+    add_files(mut p, m, ["src/one.txt", "src/two.txt"])
+    p.looked(false)
+    p.refresh(m, "/home/ana")
+    assert labels(p) == "one.txt, two.txt"
+    assert p.file(chosen_id(p)) == .Some("'src/two.txt'")
+}
+
+test "a file's row is never taken for another's" {
+    let m = four_places()
+    let p = search(m, "")
+    let ids = found_ids(p)
+    for paths in [["a", "b"], ["c", "d"], ["a", "b"]] {
+        p.look(true)
+        add_files(mut p, m, [paths[0].clone(), paths[1].clone()])
+        p.looked(false)
+        p.refresh(m, "/home/ana")
+        let found = p.found()
+        assert found.len() == 7
+        for row in found.len() - 2..found.len() {
+            let id = p.items[found[row]].id
+            assert !ids.contains(id)
+            ids.push(id)
+        }
+    }
+    assert ids.len() == 11
+}
+
+test "the box says what it knows about files" {
+    let actions_box = usual_picker()
+    actions_box.step(true)
+    assert actions_box.nothing() == "No action matches" && actions_box.count(9) == "2 of 9"
+    assert actions_box.looking == .No
+
+    let p = search(four_places(), "")
+    p.step(true)
+    assert p.looking == .No && p.nothing() == "No tab or group matches" && p.count(9) == "2 of 9"
+    p.look(false)
+    assert p.looking == .Yes && p.nothing() == "Looking for files…" && p.count(9) == "2 of 9"
+    p.looked(false)
+    assert p.looking == .Done && p.nothing() == "No tab, group or file matches" && p.count(9) == "2 of 9"
+    p.looked(true)
+    assert p.looking == .Limit && p.nothing() == "No tab, group or file matches"
+    assert p.count(205) == "2 of 205, first 200 files"
+    assert p.count(0) == "" && actions_box.count(0) == ""
+}
+
+test "a row gives the text to write" {
+    let m = four_places()
+    let p = with_files(m, "", ["src/api.blood"])
+    let found = p.found()
+    let id = p.items[found[found.len() - 1]].id
+    assert p.file(id) == .Some("'src/api.blood'")
+    assert p.file(m.ws.tabs[0].id.raw) is .None && p.file(id + 1) is .None
+}

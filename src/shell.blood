@@ -3,7 +3,7 @@ namespace trama
 
 /// What Trama knows how to ask to mark its commands and report its folder.
 @derive(Copy, Eq, Show)
-pub enum ShellKind { PowerShell, Bash, Zsh, Fish, CommandPrompt, Other }
+pub enum ShellKind { PowerShell, Bash, Zsh, Fish, Sh, CommandPrompt, Other }
 
 pub struct Shell {
     pub name: str
@@ -59,7 +59,7 @@ pub fn shell_for(program: str) -> Shell {
     let base = file_name(program)
     let lower = std.text.ascii_lower_str(base)
     let bare = if lower.ends_with(".exe") { lower[0..lower.len() - 4].clone() } else { lower }
-    let kind: ShellKind = if bare == "pwsh" || bare == "powershell" { .PowerShell } else if bare == "bash" { .Bash } else if bare == "zsh" { .Zsh } else if bare == "fish" { .Fish } else if bare == "cmd" { .CommandPrompt } else { .Other }
+    let kind: ShellKind = if bare == "pwsh" || bare == "powershell" { .PowerShell } else if bare == "bash" { .Bash } else if bare == "zsh" { .Zsh } else if bare == "fish" { .Fish } else if bare == "sh" { .Sh } else if bare == "cmd" { .CommandPrompt } else { .Other }
     Shell { name: base, program: program.clone(), kind, login: std.os.target_os() == 1 }
 }
 
@@ -96,7 +96,7 @@ pub fn Shell.start(shell: Shell, cwd: str, size: vt.GridSize, hooks: str) -> ui.
             }
         }
         .CommandPrompt => env.push(("PROMPT", marked_prompt(std.sys.Env.var("PROMPT") ?? "")))
-        .Other => {}
+        .Sh | .Other => {}
     }
     ui.terminal.LocalSession.spawn_with_env(shell.program, args, cwd, size, env)?
 }

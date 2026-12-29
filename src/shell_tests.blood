@@ -20,7 +20,9 @@ test "folders are read from plain paths and local URLs only" {
 test "a program's name says which kind of shell it is" {
     assert shell_for("C:\\x\\pwsh.exe").kind == .PowerShell && shell_for("C:\\Git\\bin\\bash.exe").kind == .Bash
     assert shell_for("/usr/bin/zsh").kind == .Zsh && shell_for("fish").kind == .Fish
-    assert shell_for("cmd.exe").kind == .CommandPrompt && shell_for("/bin/sh").kind == .Other
+    assert shell_for("cmd.exe").kind == .CommandPrompt
+    assert shell_for("/bin/sh").kind == .Sh && shell_for("C:\\Git\\bin\\sh.exe").kind == .Sh
+    assert shell_for("wsl.exe").kind == .Other && shell_for("nu").kind == .Other
 }
 
 test "the PowerShell hook suits old versions of PSReadLine" {

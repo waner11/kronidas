@@ -1,4 +1,5 @@
-/// The program: one window, one thread, and a loop that moves bytes between shells and panes.
+/// The program: one window, and a loop in one thread that moves bytes between shells and panes. Only
+/// files are looked for in another.
 namespace trama
 
 pub const VERSION: str = "0.1.0"
@@ -89,12 +90,20 @@ struct App {
     store: Store
     /// When the oldest change not yet saved happened.
     unsaved: Option<u64>
+    /// Runs while the search has something to look for.
+    finder: Option<Finder>
+    /// Threads that were told to stop and may still be reading a folder.
+    leaving: Vec<std.sys.Thread<()>>
+    /// What the files in the box were looked for with.
+    asked: Option<FileAsk>
+    /// The number of the newest ask, which tells its answers from those of older ones.
+    ask_number: u64
 }
 
 pub fn main() -> u8 {
     provide {
         std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemStdio, std.sys.SystemProcess,
-        std.sys.Clock.Live, std.os.Libc, pty.PtySys, ui.WindowHost, DesktopSys, ConsoleSys,
+        std.sys.Clock.Live, std.sys.Threads.Live, std.os.Libc, pty.PtySys, ui.WindowHost, DesktopSys, ConsoleSys,
     } {
         let args = std.os.args()
         if args.len() > 0 && args[0] == "--version" {
@@ -125,7 +134,7 @@ fn say(text: str) needs { std.sys.Stdio, ConsoleSys } {
     try { std.sys.Stdio.write_out("$text\n")? } catch { std.sys.IoError { .. } => {} }
 }
 
-fn run(folder: str) -> u8 needs { DesktopSys, std.sys.Env, std.sys.Fs, std.sys.Stdio, std.sys.Process, std.sys.Clock, std.os.Libc, pty.PtySys, ui.WindowHost } {
+fn run(folder: str) -> u8 needs { DesktopSys, std.sys.Env, std.sys.Fs, std.sys.Stdio, std.sys.Process, std.sys.Clock, std.sys.Threads, std.os.Libc, pty.PtySys, ui.WindowHost } {
     let state_dir = std.sys.state_dir()
     let hooks = std.path.join(state_dir ?? "", "trama/shell").replace("\\", "/")
     if state_dir is .None || !write_hooks(hooks) { hooks = "" }
@@ -186,6 +195,10 @@ fn run(folder: str) -> u8 needs { DesktopSys, std.sys.Env, std.sys.Fs, std.sys.S
         strip_wheel: Wheel.new()
         store: move store
         unsaved: .None
+        finder: .None
+        leaving: []
+        asked: .None
+        ask_number: 0
         home
         sh: move sh
     }
@@ -220,6 +233,7 @@ fn run(folder: str) -> u8 needs { DesktopSys, std.sys.Env, std.sys.Fs, std.sys.S
             app.dirty = true
         }
         app.watch_settings(std.sys.Clock.now())
+        app.find_files()
         app.frame(std.sys.Clock.now())
         if app.unsaved is .Some(since) && std.sys.Clock.now() - since > SAVE_AFTER { app.save() }
     }
@@ -231,6 +245,9 @@ fn run(folder: str) -> u8 needs { DesktopSys, std.sys.Env, std.sys.Fs, std.sys.S
     app.scene.close()
     app.sh.close()
     drop_lock(move lock)
+    // The window has gone, so a folder that is slow to read holds nothing up.
+    if move app.finder is .Some(f) { std.sys.Thread.join(f.stop()) }
+    for thread in move app.leaving { std.sys.Thread.join(move thread) }
     0
 }
 
@@ -414,7 +431,7 @@ fn App.start_pane(mut app: App, id: PaneId, shell: u64, folder: str) needs { std
             state.feed(std.bytes.of_str("Could not start ${app.shells[which].program}.\r\nPress Enter to close this pane."), now, mut ignored)
         }
     }
-    app.model.panes.push(Pane { id, state: move state, title: app.shells[which].name.clone(), cwd, shell: app.shells[which].name.clone(), ended, selected: .None, asked: .None, drop: .None, loose: .None, told: .None, line: .None })
+    app.model.panes.push(Pane { id, state: move state, title: app.shells[which].name.clone(), cwd, shell: app.shells[which].name.clone(), kind: app.shells[which].kind, ended, selected: .None, asked: .None, drop: .None, loose: .None, told: .None, line: .None })
     app.dirty = true
     app.busy_at = now
 }
@@ -606,6 +623,8 @@ fn App.run_queued(mut app: App) needs { std.sys.Env, std.sys.Fs, std.sys.Process
 fn App.command(mut app: App, c: Command) needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Clock, std.os.Libc, pty.PtySys, ui.WindowHost } {
     app.dirty = true
     app.model.menu = .None
+    // Taken while the box is open. A path starts at the folder it was found in, with quotes for its shell.
+    let path: Option<str> = if c is .WritePath(id) && same_place(app.asked, app.files_wanted()) && app.model.picker is .Some(p) { p.file(id) } else { .None }
     app.model.picker = .None
     let active = app.model.ws.tabs[app.model.ws.active].id
     let focused = app.model.ws.tabs[app.model.ws.active].focused
@@ -695,6 +714,8 @@ fn App.command(mut app: App, c: Command) needs { std.sys.Env, std.sys.Fs, std.sy
             if whole { app.copy_block(focused, .Both) } else { app.ask_pane(focused, .Copy) }
         }
         .Paste => app.ask_pane(focused, .Paste(""))
+        // Without a path nothing is sent: an empty paste reads the clipboard.
+        .WritePath(_) => { if path is .Some(text) { app.ask_pane(focused, .Paste(text)) } }
         .Find => app.ask_pane(focused, .OpenFind)
         .OpenSettings => app.open_settings()
         // The release belongs to what is dragged, so nothing opens over it.
@@ -710,6 +731,72 @@ fn App.ask_pane(mut app: App, id: PaneId, input: ui.terminal.PaneInput) needs { 
     let actions: Vec<ui.terminal.PaneAction> = []
     app.model.panes[p].state.handle_input(input, std.sys.Clock.now(), mut actions)
     app.perform(id, move actions, true)
+}
+
+// Files.
+
+/// What to look for now, or nothing when files must not be listed.
+fn App.files_wanted(app: App) -> Option<FileAsk> {
+    let .Some(open) = app.model.picker else { return .None }
+    let .Some(id) = app.model.ws.focused_pane() else { return .None }
+    let .Some(p) = app.model.pane(id) else { return .None }
+    file_ask(open.finds == .Places, open.words(), id, app.model.panes[p].ended, app.told_folder(p), app.model.panes[p].kind, std.os.target() is .Windows)
+}
+
+/// Asks for the files of the text in the search when it or the place changes, and lists what has come.
+fn App.find_files(mut app: App) needs { std.sys.Fs, std.sys.Threads } {
+    app.join_finished()
+    let wanted = app.files_wanted()
+    if wanted is .None {
+        app.stop_finder()
+        app.asked = .None
+    }
+    let open = std.mem.replace(mut app.model.picker, .None)
+    let .Some(p) = move open else { return }
+    if wanted is .Some(ask) {
+        // A box closed and opened again in one turn has not asked yet, though the text can be the same.
+        let fresh = p.looking == .No && app.finder is .Some
+        if app.asked != wanted || fresh {
+            app.finder = match move app.finder { .Some(f) => .Some(move f), .None => Finder.start() }
+            if app.finder is .Some(f) {
+                app.ask_number += 1
+                f.ask(app.ask_number, ask)
+                p.look(same_place(app.asked, wanted))
+            } else { p.no_files() }
+            app.asked = wanted.clone()
+            app.dirty = true
+        }
+        let came: Vec<FileAnswer> = if app.finder is .Some(f) { f.take() } else { [] }
+        for answer in move came {
+            match move answer {
+                .File { number, file } => {
+                    if number != app.ask_number { continue }
+                    p.add_file(move file)
+                }
+                .Done { number, limited } => {
+                    if number != app.ask_number { continue }
+                    p.looked(limited)
+                }
+            }
+            app.dirty = true
+        }
+    } else if !p.files.is_empty() || p.looking != .No {
+        p.no_files()
+        app.dirty = true
+    }
+    app.model.picker = .Some(move p)
+}
+
+fn App.stop_finder(mut app: App) {
+    if std.mem.replace(mut app.finder, .None) is .Some(f) { app.leaving.push(f.stop()) }
+}
+
+/// Never waits: a thread can be held by a slow folder.
+fn App.join_finished(mut app: App) {
+    let leaving = std.mem.replace(mut app.leaving, Vec.new<std.sys.Thread<()>>())
+    for thread in move leaving {
+        if thread.is_finished() { std.sys.Thread.join(move thread) } else { app.leaving.push(move thread) }
+    }
 }
 
 // Command blocks.
@@ -989,11 +1076,10 @@ fn App.key(mut app: App, ev: ui.engine.HostEvent) needs { std.sys.Env, std.sys.F
     let open = std.mem.replace(mut app.model.picker, .None)
     if open is .Some(p) {
         app.dirty = true
-        match p.key(ev.a) {
-            .Stay => app.model.picker = .Some(move p)
-            .Close => {}
-            .Run(c) => app.command(c)
-        }
+        let answer = p.key(ev.a)
+        // A command can need what the box holds, and closes it itself.
+        if !(answer is .Close) { app.model.picker = .Some(move p) }
+        if answer is .Run(c) { app.command(c) }
         return
     }
     if app.model.menu is .Some && ev.a == ui.engine.HOST_KEY_ESCAPE {

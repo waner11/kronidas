@@ -1,0 +1,176 @@
+/// Which files can be listed, and how the path of each is written for a shell.
+namespace trama
+
+/// `path` is from the pane's folder, with `/`; `typed` is the text to write in the pane.
+pub struct FoundFile {
+    pub path: str
+    pub typed: str
+}
+
+/// `path` as a shell of this kind reads it, or nothing when it must not be listed. Names come from
+/// anyone, and a wrong quote would run what a name says.
+pub fn typed_path(path: str, kind: ShellKind) -> Option<str> {
+    if kind is .Other || path.is_empty() || !can_be_shown(path) { return .None }
+    let windows_shell = kind is .CommandPrompt | .PowerShell
+    // Between its quotes Command Prompt still swaps `%name%` for a text, which can hold a quote.
+    if kind is .CommandPrompt && (path.contains("%") || path.contains("\"")) { return .None }
+    // Both take `\` for a separator, so they would read another path.
+    if windows_shell && path.contains("\\") { return .None }
+    let text = if starts_like_a_name(path) { path.clone() } else { "./$path" }
+    // Command Prompt takes `/` for the start of an option.
+    if kind is .CommandPrompt { text = text.replace("/", "\\") }
+    if is_plain(text, kind) { return .Some(move text) }
+    let quoted = match kind {
+        .CommandPrompt => "\"$text\"",
+        .PowerShell => {
+            // PowerShell takes the curly and low quotes for `'` too.
+            for quote in ["'", "‘", "’", "‚", "‛"] { text = text.replace(quote, "$quote$quote") }
+            "'$text'"
+        }
+        .Fish => {
+            let escaped = text.replace("\\", "\\\\").replace("'", "\\'")
+            "'$escaped'"
+        }
+        .Bash | .Zsh | .Sh | .Other => {
+            let escaped = text.replace("'", "'\\''")
+            "'$escaped'"
+        }
+    }
+    .Some(move quoted)
+}
+
+/// False for control characters, broken text, and marks that change the direction of text, with
+/// which the row would show another name.
+priv fn can_be_shown(path: str) -> bool {
+    for c in path.chars() {
+        let control = c < 32 || (c >= 127 && c <= 159)
+        let turns = c == 0x61C || c == 0x200E || c == 0x200F || (c >= 0x2028 && c <= 0x202E) || (c >= 0x2066 && c <= 0x2069)
+        if control || turns || c == 0xFFFD { return false }
+    }
+    true
+}
+
+/// False when a program could take the path for something else, quotes or not: `-name` for an
+/// option, `+name` for a command (vim), `|name` for a program to run (perl).
+priv fn starts_like_a_name(path: str) -> bool {
+    for c in path.chars() { return std.text.is_alphanumeric(c) || c == '_' || c == '.' }
+    false
+}
+
+/// Whether the shell reads `text` as it is, without quotes.
+priv fn is_plain(text: str, kind: ShellKind) -> bool {
+    let also = match kind {
+        .CommandPrompt => "_.-\\",
+        .PowerShell => "_.-/+",
+        .Bash | .Zsh | .Fish | .Sh | .Other => "_.-/+,:@",
+    }
+    for c in text.chars() {
+        if !std.text.is_alphanumeric(c) && !also.contains(std.text.from_scalar(c)) { return false }
+    }
+    true
+}
+
+/// Whether files may be listed under `folder`. A program can report any folder, and reading
+/// `\\server\share` would sign in to a computer of its choice. A drive letter only leads where this
+/// person connected it.
+pub fn can_look_in(folder: str, windows: bool) -> bool {
+    if !windows { return folder.starts_with("/") }
+    on_drive(folder) && folder.len() > 2 && (folder.byte(2) == '/' || folder.byte(2) == '\\')
+}
+
+/// `word` is in small letters already. `\` and `/` count as the same.
+fn path_has(path: str, word: str) -> bool {
+    std.text.lower(forward(path)).contains(forward(word))
+}
+
+/// The most files one search lists.
+pub const FILES_MOST: u64 = 200
+
+/// What to look for, and where. The words are in small letters.
+@derive(Eq)
+pub struct FileAsk {
+    pub pane: PaneId
+    pub folder: str
+    pub kind: ShellKind
+    pub words: Vec<str>
+}
+
+/// Nothing when files must not be looked for.
+priv fn file_ask(searching: bool, move words: Vec<str>, pane: PaneId, ended: bool, folder: str, kind: ShellKind, windows: bool) -> Option<FileAsk> {
+    if !searching || words.is_empty() || ended || !can_look_in(folder, windows) || kind is .Other { return .None }
+    .Some(FileAsk { pane, folder: folder.clone(), kind, words: move words })
+}
+
+/// Asked again when a path is written: the path starts at the folder it was found in, and its quotes
+/// are for that shell.
+pub fn same_place(asked: Option<FileAsk>, now: Option<FileAsk>) -> bool {
+    match (asked, now) {
+        (.Some(a), .Some(b)) => a.pane == b.pane && a.folder == b.folder && a.kind == b.kind,
+        _ => false,
+    }
+}
+
+/// One step of a search. `Passed` is an entry that is not listed, so whoever asks gets a turn
+/// between entries.
+pub enum FileStep { File(FoundFile), Passed, Limit, End }
+
+/// The files under a folder that have every word of an ask.
+pub struct FileSearch {
+    priv walker: walk.Walk
+    priv ask: FileAsk
+    priv given: u64
+    priv full: bool
+}
+
+pub fn FileSearch.new(ask: FileAsk) -> FileSearch {
+    let options = walk.Options {
+        hidden: true,
+        // A `.gitignore` counts outside a repository too, and those above the folder only up to
+        // its repository.
+        gitignore: .ForceRepo,
+        // The disk's list comes sorted already.
+        sorted: false,
+        // A `.gitignore` with `!.git` would otherwise let the walk in.
+        excludes: [walk.Glob.parse_case_insensitive(".git")],
+        ignore: walk.IgnoreOptions {
+            no_ignore_dot: true,
+            no_ignore_global: true,
+            no_ignore_exclude: true,
+            // Git on Windows takes capitals and small letters as the same.
+            ignore_file_case_insensitive: std.os.target() is .Windows,
+            ..walk.IgnoreOptions.default()
+        },
+        ..walk.Options.new([ask.folder.clone()])
+    }
+    FileSearch { walker: walk.Walk.new(options), ask: ask.clone(), given: 0, full: false }
+}
+
+/// The disk without the ignore files that are links, which git does not read either: they can lead
+/// out of the folder. `walk` opens ignore files, and nothing else, with `ReadNonBlock`.
+priv layer LinkedRulesUnread: std.sys.Fs needs { std.sys.Fs } {
+    fn open(path: str, how: std.sys.OpenHow) -> std.os.Fd fails { std.sys.IoError } {
+        if how is .ReadNonBlock && std.sys.Fs.stat(path)?.kind is .Symlink { fail std.sys.io(.NotFound, path) }
+        std.sys.Fs.open(path, how)?
+    }
+    ..
+}
+
+/// Looks at one entry more.
+pub fn FileSearch.next(mut s: FileSearch) -> FileStep needs { std.sys.Fs } {
+    if s.full { return .Limit }
+    let entry = provide { LinkedRulesUnread } { s.walker.next() }
+    // Folders that cannot be read are passed over, and their list would grow without end.
+    s.walker.errors.clear()
+    let .Some(found) = entry else { return .End }
+    if !(found.kind is .File) { return .Passed }
+    for word in s.ask.words {
+        if !path_has(found.rel, word) { return .Passed }
+    }
+    let .Some(typed) = typed_path(found.rel, s.ask.kind) else { return .Passed }
+    if s.given == FILES_MOST {
+        s.full = true
+        return .Limit
+    }
+    s.given += 1
+    .File(FoundFile { path: found.rel.clone(), typed: move typed })
+}

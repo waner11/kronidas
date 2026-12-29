@@ -1,8 +1,12 @@
-/// The box that finds actions or places: what it lists, how typing narrows it and what each key does.
+/// The box that finds actions, or places and files: what it lists, how typing narrows it and what
+/// each key does.
 namespace trama
 
 /// What the box looks for.
 @derive(Copy, Eq, Show) pub enum Finds { Actions, Places }
+
+/// How far the files of the typed text have been looked for.
+@derive(Copy, Eq, Show) pub enum Looking { No, Yes, Done, Limit }
 
 pub struct PickerItem {
     /// Tells a row from the others while the list changes.
@@ -15,6 +19,7 @@ pub struct PickerItem {
     pub command: Command
     /// The panes of a tab, the focused one first.
     pub panes: Vec<PickerPane>
+    pub file: Option<FoundFile>
 }
 
 pub struct PickerPane {
@@ -35,15 +40,27 @@ pub struct Picker {
     pub top: u64
     /// What the wheel has turned since it last moved a row.
     pub wheel: Wheel
+    /// The rows of the files found, listed after the places.
+    pub files: Vec<PickerItem>
+    pub looking: Looking
+    /// The ids of the files that the search before found and this one has not yet.
+    pub old: Vec<u64>
+    /// An id is never used for two files in one box, as Blood pairs a press with its release by it.
+    /// Those of tabs and groups count up from 1, so files start far from them.
+    pub next_file: u64
 }
 
 pub fn Picker.new(mac: bool, keys: Vec<Binding>) -> Picker {
-    Picker { finds: .Actions, items: picker_items(mac, keys), text: "", at: 0, top: 0, wheel: Wheel.new() }
+    Picker.listing(.Actions, picker_items(mac, keys))
 }
 
 /// Lists every tab and group in the order of the strip.
 pub fn Picker.places(m: Model, home: str) -> Picker {
-    Picker { finds: .Places, items: place_items(m, home), text: "", at: 0, top: 0, wheel: Wheel.new() }
+    Picker.listing(.Places, place_items(m, home))
+}
+
+priv fn Picker.listing(finds: Finds, move items: Vec<PickerItem>) -> Picker {
+    Picker { finds, items: move items, text: "", at: 0, top: 0, wheel: Wheel.new(), files: [], looking: .No, old: [], next_file: 1u64 << 63 }
 }
 
 /// Shows other shortcuts and leaves the rest as it is. Places have none.
@@ -51,12 +68,14 @@ pub fn Picker.use_keys(mut p: Picker, mac: bool, keys: Vec<Binding>) {
     if p.finds == .Actions { p.items = picker_items(mac, keys) }
 }
 
-/// Lists the places open now and keeps the same one chosen, or the one that took its row.
+/// Lists the places open now and the files found, and keeps the same one chosen, or the one that
+/// took its row.
 pub fn Picker.refresh(mut p: Picker, m: Model, home: str) {
     if p.finds != .Places { return }
     let old = p.found()
     let chosen: Option<u64> = if p.at < old.len() { .Some(p.items[old[p.at]].id) } else { .None }
     p.items = place_items(m, home)
+    for i in 0..p.files.len() { p.items.push(p.files[i].clone()) }
     let found = p.found()
     for i in 0..found.len() {
         if chosen == .Some(p.items[found[i]].id) {
@@ -71,7 +90,7 @@ fn picker_items(mac: bool, keys: Vec<Binding>) -> Vec<PickerItem> {
     let items: Vec<PickerItem> = []
     for a in actions(mac) {
         if a.command == .OpenPicker { continue }
-        items.push(PickerItem { id: items.len(), label: a.label.clone(), also: a.name.clone(), note: std.text.join(shortcuts_of(a.command, keys, mac), ", "), command: a.command, panes: [] })
+        items.push(PickerItem { id: items.len(), label: a.label.clone(), also: a.name.clone(), note: std.text.join(shortcuts_of(a.command, keys, mac), ", "), command: a.command, panes: [], file: .None })
     }
     move items
 }
@@ -81,13 +100,13 @@ priv fn place_items(m: Model, home: str) -> Vec<PickerItem> {
     let entries = all_entries(m.ws)
     for i in 0..entries.len() {
         if entries[i] is .Group(id) && m.ws.group_index(id) is .Some(g) {
-            items.push(PickerItem { id: id.raw, label: m.group_label(g), also: "", note: "Group", command: .GoTo(.Group(id)), panes: [] })
+            items.push(PickerItem { id: id.raw, label: m.group_label(g), also: "", note: "Group", command: .GoTo(.Group(id)), panes: [], file: .None })
         } else if entries[i] is .Tab(id) && m.ws.tab_index(id) is .Some(t) {
             let group = if m.ws.tabs[t].group is .Some(g) && m.ws.group_index(g) is .Some(at) { m.group_label(at) } else { "" }
             let focused = m.ws.tabs[t].focused
             let panes: Vec<PickerPane> = [picker_pane(m, focused, home)]
             for pane in m.ws.tabs[t].panes() { if pane != focused { panes.push(picker_pane(m, pane, home)) } }
-            items.push(PickerItem { id: id.raw, label: m.tab_label(m.ws.tabs[t]), also: group, note: "Tab", command: .GoTo(.Tab(id)), panes: move panes })
+            items.push(PickerItem { id: id.raw, label: m.tab_label(m.ws.tabs[t]), also: group, note: "Tab", command: .GoTo(.Tab(id)), panes: move panes, file: .None })
         }
     }
     move items
@@ -97,6 +116,82 @@ priv fn picker_pane(m: Model, id: PaneId, home: str) -> PickerPane {
     let folder = m.folder_of(id)
     let shown = short_folder(folder, home)
     PickerPane { id, folder: move folder, shown: move shown, shell: m.shell_of(id) }
+}
+
+/// A new search for files has started. Those of the same place stay until it ends, so the list does
+/// not flash at each letter and the chosen file stays chosen when it is found again.
+pub fn Picker.look(mut p: Picker, same_place: bool) {
+    if !same_place { p.files = [] }
+    p.old = []
+    for i in 0..p.files.len() { p.old.push(p.files[i].id) }
+    p.looking = .Yes
+}
+
+pub fn Picker.add_file(mut p: Picker, move file: FoundFile) {
+    if p.found_again(file.path) { return }
+    let id = p.next_file
+    p.next_file += 1
+    // Only `/` separates here: outside Windows a name can hold a `\`.
+    let parts = file.path.split("/")
+    let label = parts[parts.len() - 1].clone()
+    p.files.push(PickerItem { id, label: move label, also: "", note: "File", command: .WritePath(id), panes: [], file: .Some(move file) })
+}
+
+/// Every file has been looked at, or the search stopped at the limit.
+pub fn Picker.looked(mut p: Picker, limited: bool) {
+    p.drop_old()
+    p.looking = if limited { .Limit } else { .Done }
+}
+
+pub fn Picker.no_files(mut p: Picker) {
+    p.files = []
+    p.old = []
+    p.looking = .No
+}
+
+/// True when `path` has a row from the search before, which it keeps.
+priv fn Picker.found_again(mut p: Picker, path: str) -> bool {
+    for i in 0..p.files.len() {
+        if !(p.files[i].file is .Some(f) && f.path == path) { continue }
+        let id = p.files[i].id
+        let left: Vec<u64> = []
+        for old in p.old { if old != id { left.push(old) } }
+        p.old = move left
+        return true
+    }
+    false
+}
+
+priv fn Picker.drop_old(mut p: Picker) {
+    let left: Vec<PickerItem> = []
+    for i in 0..p.files.len() { if !p.old.contains(p.files[i].id) { left.push(p.files[i].clone()) } }
+    p.files = move left
+    p.old = []
+}
+
+/// The text to write in the pane for the file of row `id`.
+pub fn Picker.file(p: Picker, id: u64) -> Option<str> {
+    for i in 0..p.items.len() {
+        if p.items[i].id == id && p.items[i].file is .Some(f) { return .Some(f.typed.clone()) }
+    }
+    .None
+}
+
+/// What the box says without rows.
+pub fn Picker.nothing(p: Picker) -> str {
+    if p.finds == .Actions { return "No action matches" }
+    match p.looking {
+        .No => "No tab or group matches",
+        .Yes => "Looking for files…",
+        .Done | .Limit => "No tab, group or file matches",
+    }
+}
+
+/// Which of the `found` rows is chosen, or nothing without rows.
+pub fn Picker.count(p: Picker, found: u64) -> str {
+    if found == 0 { return "" }
+    let note = "${p.at + 1} of $found"
+    if p.looking == .Limit { "$note, first ${FILES_MOST} files" } else { note }
 }
 
 /// The indices in `items` of those that hold every word typed.
@@ -115,13 +210,14 @@ pub fn Picker.found(p: Picker) -> Vec<u64> {
     move out
 }
 
-priv fn Picker.words(p: Picker) -> Vec<str> {
+fn Picker.words(p: Picker) -> Vec<str> {
     let out: Vec<str> = []
     for word in std.text.lower(p.text).split(" ") { if !word.is_empty() { out.push(word.clone()) } }
     move out
 }
 
 priv fn PickerItem.named(item: PickerItem, word: str) -> bool {
+    if item.file is .Some(f) { return path_has(f.path, word) }
     std.text.lower(item.label).contains(word) || std.text.lower(item.also).contains(word)
 }
 
@@ -149,9 +245,9 @@ pub fn Picker.command_of(p: Picker, at: u64) -> Command {
     if p.pane_for(at) is .Some(i) { .GoTo(.Pane(p.items[at].panes[i].id)) } else { p.items[at].command }
 }
 
-/// The folder of the pane that item `at` goes to, in at most `cells`. One that does not fit starts
-/// where it differs from those of the items with the same name, or else keeps its end. What the two
-/// share of the first name that differs is left out when it would hide the difference.
+/// The folder of the file of item `at`, or of the pane it goes to, in at most `cells`. One that does
+/// not fit starts where it differs from those of the items with the same name, or else keeps its end.
+/// What the two share of the first name that differs is left out when it would hide the difference.
 pub fn Picker.folder_text(p: Picker, at: u64, cells: u64) -> str {
     let shown = p.folder_shown(at)
     if ui.tokens.fit(shown, cells, .Right) == shown { return shown }
@@ -160,7 +256,7 @@ pub fn Picker.folder_text(p: Picker, at: u64, cells: u64) -> str {
     let alike: Option<u64> = .None
     let nearest = ""
     for i in 0..p.items.len() {
-        if i == at || p.items[i].label != p.items[at].label { continue }
+        if i == at || p.items[i].label != p.items[at].label || (p.items[i].file is .Some) != (p.items[at].file is .Some) { continue }
         let other = trimmed_path(p.folder_shown(i))
         if other.is_empty() || other == path { continue }
         let theirs = other.split("/")
@@ -190,6 +286,10 @@ priv fn same_start(a: str, b: str) -> u64 {
 }
 
 priv fn Picker.folder_shown(p: Picker, at: u64) -> str {
+    if p.items[at].file is .Some(f) {
+        let cut = f.path.rfind("/") ?? 0
+        return f.path[0..cut].clone()
+    }
     if p.items[at].panes.is_empty() { return "" }
     p.items[at].panes[p.pane_for(at) ?? 0].shown.clone()
 }
