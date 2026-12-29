@@ -120,6 +120,23 @@ pub fn Model.title_of(m: Model, id: PaneId) -> str {
     if m.pane(id) is .Some(i) { m.panes[i].title.clone() } else { m.shell_of(id) }
 }
 
+/// The most pressing report among the panes of the tab at `t`.
+pub fn Model.tab_state(m: Model, t: u64) -> Option<Status> {
+    let out: Option<Status> = .None
+    for pane in m.ws.tabs[t].panes() {
+        if m.pane(pane) is .Some(i) { out = more_pressing(out, m.panes[i].reports.shown()) }
+    }
+    out
+}
+
+pub fn Model.group_state(m: Model, id: GroupId) -> Option<Status> {
+    let out: Option<Status> = .None
+    for t in 0..m.ws.tabs.len() {
+        if m.ws.tabs[t].group == .Some(id) { out = more_pressing(out, m.tab_state(t)) }
+    }
+    out
+}
+
 pub fn Model.slots(m: Model) -> Vec<SlotRect> { strip_slots(m.ws, m.strip, m.side_w, m.w, m.h, m.scroll) }
 
 pub fn Model.content(m: Model) -> Rect { content_rect(m.strip, m.side_w, m.w, m.h) }
@@ -147,7 +164,7 @@ pub fn Menu.rect(menu: Menu, w: f32, h: f32) -> Rect {
 }
 
 @derive(Copy)
-pub struct Palette { ground: ui.Color, strip: ui.Color, raised: ui.Color, hover: ui.Color, line: ui.Color, text: ui.Color, muted: ui.Color, accent: ui.Color, bad: ui.Color }
+pub struct Palette { ground: ui.Color, strip: ui.Color, raised: ui.Color, hover: ui.Color, line: ui.Color, text: ui.Color, muted: ui.Color, accent: ui.Color, bad: ui.Color, working: ui.Color, waiting: ui.Color, done: ui.Color }
 
 /// The window's colors, mixed from those of the terminal so that both always match.
 pub fn palette(s: Settings) -> Palette {
@@ -163,6 +180,18 @@ pub fn palette(s: Settings) -> Palette {
         muted: ui.Color.over_srgb(bg, fg, 0.55)
         accent: ui.terminal.srgb_to_ui(s.accent, 1.0)
         bad: ui.Color.from_rgb(if s.dark { 0xE5787F } else { 0xC4334A }, 1.0)
+        working: ui.Color.from_rgb(if s.dark { 0x6FA8F5 } else { 0x1F64BD }, 1.0)
+        waiting: ui.Color.from_rgb(if s.dark { 0xE7B65C } else { 0x996600 }, 1.0)
+        done: ui.Color.from_rgb(if s.dark { 0x7FCB72 } else { 0x2F7942 }, 1.0)
+    }
+}
+
+fn Palette.of_status(p: Palette, s: Status) -> ui.Color {
+    match s {
+        .Working => p.working,
+        .Done => p.done,
+        .Failed => p.bad,
+        .Waiting(_) => p.waiting,
     }
 }
 
@@ -181,6 +210,41 @@ fn place(mut v: ui.View<Command>, name: str, ix: u64, r: Rect, style: ui.StyleId
 fn fill(mut v: ui.View<Command>, name: str, ix: u64, r: Rect, color: ui.Color, radius: f32) {
     let st = v.style(ui.Style { bg: .Some(color), radius })
     place(mut v, name, ix, r, st) { mut _v => {} }
+}
+
+/// One piece of a state's mark. A ring is hollow, so that what is behind it shows through.
+@derive(Copy)
+priv struct Bit { rect: Rect, radius: f32, ring: bool }
+
+/// The shape of each state inside 10 by 10 points, so that color is not all that tells them apart.
+priv fn mark_bits(s: Status) -> Vec<Bit> {
+    match s {
+        .Working => [Bit { rect: Rect { x: 0.0, y: 0.0, w: 10.0, h: 10.0 }, radius: 5.0, ring: true }],
+        .Done => [Bit { rect: Rect { x: 0.0, y: 0.0, w: 10.0, h: 10.0 }, radius: 5.0, ring: false }],
+        .Waiting(_) => [
+            Bit { rect: Rect { x: 1.0, y: 0.0, w: 3.0, h: 10.0 }, radius: 1.0, ring: false },
+            Bit { rect: Rect { x: 6.0, y: 0.0, w: 3.0, h: 10.0 }, radius: 1.0, ring: false },
+        ],
+        .Failed => [
+            Bit { rect: Rect { x: 3.5, y: 0.0, w: 3.0, h: 6.0 }, radius: 1.0, ring: false },
+            Bit { rect: Rect { x: 3.5, y: 7.0, w: 3.0, h: 3.0 }, radius: 1.5, ring: false },
+        ],
+    }
+}
+
+/// The mark of a state with its corner at `(x, y)`.
+fn draw_mark(mut v: ui.View<Command>, s: Status, x: f32, y: f32, p: Palette) {
+    let color = p.of_status(s)
+    let bits = mark_bits(s)
+    for i in 0..bits.len() {
+        let at = Rect { x: x + bits[i].rect.x, y: y + bits[i].rect.y, w: bits[i].rect.w, h: bits[i].rect.h }
+        if bits[i].ring {
+            let ring = v.style(ui.Style { border_w: 2.0, border: .Some(color), radius: bits[i].radius })
+            place(mut v, "mark", i, at, ring) { mut _v => {} }
+        } else {
+            fill(mut v, "mark", i, at, color, bits[i].radius)
+        }
+    }
 }
 
 /// One line of text cut to `width`, centred on the height it is given.
@@ -350,12 +414,16 @@ fn draw_group(m: Model, g: u64, r: Rect, p: Palette, mut v: ui.View<Command>) {
     let color = group_color(m.ws.groups[g].color)
     let st = v.style(ui.Style { radius: 6.0, bg: if m.strip == .Horizontal { .Some(ui.Color.with_alpha(color, 0.16)) } else { .None }, hover_bg: .Some(ui.Color.with_alpha(color, 0.24)) })
     let editing = m.editing(.Group(id))
+    // An open group says nothing: its tabs are there to.
+    let state: Option<Status> = if m.ws.groups[g].collapsed { m.group_state(id) } else { .None }
+    let room = if state is .Some { r.w - 68.0 } else { r.w - 54.0 }
     place(mut v, "group", id.raw, r, st) { mut v =>
         v.on_click(.ToggleGroup(id))
         fill(mut v, "dot", 0, Rect { x: 10.0, y: r.h / 2.0 - 4.0, w: 8.0, h: 8.0 }, color, 4.0)
-        place(mut v, "label", 0, Rect { x: 26.0, y: 0.0, w: r.w - 54.0, h: r.h }, ui.StyleId.none()) { mut v =>
-            line(mut v, "name", editing ?? m.group_label(g), 12.0, ui.FACE_SEMIBOLD, p.text, r.w - 54.0, r.h)
+        place(mut v, "label", 0, Rect { x: 26.0, y: 0.0, w: room, h: r.h }, ui.StyleId.none()) { mut v =>
+            line(mut v, "name", editing ?? m.group_label(g), 12.0, ui.FACE_SEMIBOLD, p.text, room, r.h)
         }
+        if state is .Some(s) { draw_mark(mut v, s, r.w - 40.0, (r.h - 10.0) / 2.0, p) }
         let note = if m.ws.groups[g].collapsed { "+${m.ws.group_size(id)}" } else { "${m.ws.group_size(id)}" }
         place(mut v, "count", 0, Rect { x: r.w - 26.0, y: 0.0, w: 22.0, h: r.h }, ui.StyleId.none()) { mut v =>
             line(mut v, "n", note, 11.0, ui.FACE_REGULAR, p.muted, 22.0, r.h)
@@ -370,6 +438,9 @@ fn draw_tab(m: Model, t: u64, r: Rect, p: Palette, mut v: ui.View<Command>) {
     let color: Option<ui.Color> = if m.ws.tabs[t].group is .Some(g) && m.ws.group_index(g) is .Some(gi) { .Some(group_color(m.ws.groups[gi].color)) } else { .None }
     let editing = m.editing(.Tab(id))
     let width = r.w - 40.0
+    // The line that holds the mark starts after it.
+    let state = m.tab_state(t)
+    let (left, room): (f32, f32) = if state is .Some { (28.0, width - 16.0) } else { (12.0, width) }
     place(mut v, "tab", id.raw, r, st) { mut v =>
         v.on_click(.SelectTab(id))
         if color is .Some(c) {
@@ -382,12 +453,14 @@ fn draw_tab(m: Model, t: u64, r: Rect, p: Palette, mut v: ui.View<Command>) {
             place(mut v, "name", 0, Rect { x: 12.0, y: 4.0, w: width, h: 19.0 }, ui.StyleId.none()) { mut v =>
                 line(mut v, "l", name, 13.0, if on { ui.FACE_MEDIUM } else { ui.FACE_REGULAR }, ink, width, 19.0)
             }
-            place(mut v, "note", 0, Rect { x: 12.0, y: 22.0, w: width, h: 16.0 }, ui.StyleId.none()) { mut v =>
-                line(mut v, "l", m.tab_note(t), 11.0, ui.FACE_REGULAR, p.muted, width, 16.0)
+            if state is .Some(s) { draw_mark(mut v, s, 12.0, 25.0, p) }
+            place(mut v, "note", 0, Rect { x: left, y: 22.0, w: room, h: 16.0 }, ui.StyleId.none()) { mut v =>
+                line(mut v, "l", m.tab_note(t), 11.0, ui.FACE_REGULAR, p.muted, room, 16.0)
             }
         } else {
-            place(mut v, "name", 0, Rect { x: 12.0, y: 0.0, w: width, h: r.h }, ui.StyleId.none()) { mut v =>
-                line(mut v, "l", name, 12.5, ui.FACE_REGULAR, ink, width, r.h)
+            if state is .Some(s) { draw_mark(mut v, s, 12.0, (r.h - 10.0) / 2.0, p) }
+            place(mut v, "name", 0, Rect { x: left, y: 0.0, w: room, h: r.h }, ui.StyleId.none()) { mut v =>
+                line(mut v, "l", name, 12.5, ui.FACE_REGULAR, ink, room, r.h)
             }
         }
         let close = v.style(ui.Style { radius: 5.0, hover_bg: .Some(p.line), pressed_bg: .Some(p.line), opacity: if on { 1.0 } else { 0.35 }, hover_opacity: .Some(1.0) })
@@ -400,14 +473,15 @@ fn draw_tab(m: Model, t: u64, r: Rect, p: Palette, mut v: ui.View<Command>) {
     }
 }
 
-/// The second line of a vertical tab: the title its program set, and how many panes it holds. Many
-/// Linux shells title themselves after the folder, which the first line says already.
+/// The second line of a vertical tab: what its programs report, how many panes it holds and the title
+/// its program set. Many Linux shells title themselves after the folder, which the first line says already.
 fn Model.tab_note(m: Model, t: u64) -> str {
     let focused = m.ws.tabs[t].focused
     let title = file_name(m.title_of(focused))
     if title == file_name(m.folder_of(focused)) { title = m.shell_of(focused) }
     let n = m.ws.tabs[t].panes().len()
-    if n > 1 { "$n panes · $title" } else { title }
+    let rest = if n > 1 { "$n panes · $title" } else { title }
+    if m.tab_state(t) is .Some(s) { "${s.words()} · $rest" } else { rest }
 }
 
 /// The text being typed over `target`, with a caret, while it is being renamed.
