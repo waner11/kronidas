@@ -102,6 +102,8 @@ struct App {
     ask_number: u64
     /// Runs while the sessions of agents are read.
     sessions: Option<AgentFinder>
+    /// Runs while conversations are looked in for the words of the search.
+    talks: Option<TalkFinder>
     /// The session just chosen in the search.
     to_resume: Option<AgentSession>
     /// The sessions waiting or running in a pane. Never saved.
@@ -208,6 +210,7 @@ fn run(folder: str) -> u8 needs { DesktopSys, std.sys.Env, std.sys.Fs, std.sys.S
         asked: .None
         ask_number: 0
         sessions: .None
+        talks: .None
         to_resume: .None
         resumed: []
         home
@@ -246,6 +249,7 @@ fn run(folder: str) -> u8 needs { DesktopSys, std.sys.Env, std.sys.Fs, std.sys.S
         app.watch_settings(std.sys.Clock.now())
         app.find_files()
         app.list_sessions()
+        app.find_talk(std.sys.Clock.now())
         app.resume_sessions(std.sys.Clock.now())
         app.frame(std.sys.Clock.now())
         if app.unsaved is .Some(since) && std.sys.Clock.now() - since > SAVE_AFTER { app.save() }
@@ -261,6 +265,7 @@ fn run(folder: str) -> u8 needs { DesktopSys, std.sys.Env, std.sys.Fs, std.sys.S
     // The window has gone, so a folder that is slow to read holds nothing up.
     if move app.finder is .Some(f) { std.sys.Thread.join(f.stop()) }
     if move app.sessions is .Some(f) { std.sys.Thread.join(f.stop()) }
+    if move app.talks is .Some(f) { std.sys.Thread.join(f.stop()) }
     for thread in move app.leaving { std.sys.Thread.join(move thread) }
     0
 }
@@ -878,6 +883,43 @@ fn codex_home_here() -> Option<str> needs { std.sys.Env, std.sys.Fs } {
 
 fn App.stop_sessions(mut app: App) {
     if std.mem.replace(mut app.sessions, .None) is .Some(f) { app.leaving.push(f.stop()) }
+}
+
+/// Looks in the conversations for the words of the search, and lists the lines that have come. Other
+/// words, another kind or a closed box stop the thread.
+fn App.find_talk(mut app: App, now: u64) needs { std.sys.Fs, std.sys.Threads } {
+    let open = std.mem.replace(mut app.model.picker, .None)
+    let .Some(p) = move open else {
+        app.stop_talk()
+        return
+    }
+    let listened = p.listens()
+    if p.talk_ready(now) {
+        app.stop_talk()
+        app.talks = match move app.talks { .Some(f) => .Some(move f), .None => TalkFinder.start(p.words(), p.unheard()) }
+    }
+    // Before any answer is taken: a box opened again in the same turn gives its rows the same ids.
+    if p.talking != .Yes {
+        app.stop_talk()
+    } else {
+        // Asked before taking, so what is sent in between is not lost.
+        let ended = app.talks is .Some(f) && f.has_ended()
+        let came: Vec<TalkAnswer> = if app.talks is .Some(f) { f.take() } else { [] }
+        if !came.is_empty() { app.dirty = true }
+        for answer in came { p.add_line(answer.row, answer.line) }
+        // Without a thread the system gave none, and nothing will come.
+        if ended || app.talks is .None {
+            p.talking = .Done
+            app.stop_talk()
+        }
+    }
+    // The count and the text of an empty list change.
+    if p.listens() != listened { app.dirty = true }
+    app.model.picker = .Some(move p)
+}
+
+fn App.stop_talk(mut app: App) {
+    if std.mem.replace(mut app.talks, .None) is .Some(f) { app.leaving.push(f.stop()) }
 }
 
 /// Types the command of each session whose shell is ready, forgets those that are over, and opens

@@ -1,0 +1,64 @@
+/// Looks in the conversations in a thread, so gigabytes of them never hold the window.
+namespace trama
+
+pub linear struct TalkFinder {
+    /// Nothing is sent on it: letting go of it says stop.
+    priv stop_asked: std.sync.Sink<()>
+    priv answers: std.sync.Channel<TalkAnswer>
+    priv thread: std.sys.Thread<()>
+}
+
+/// The conversation of the session of `row` has the words, and `line` shows them.
+struct TalkAnswer { row: u64, line: str }
+
+/// Nothing when the system gives no thread.
+pub fn TalkFinder.start(move words: Vec<str>, move files: Vec<TalkFile>) -> Option<TalkFinder> needs { std.sys.Fs, std.sys.Threads } {
+    let stopped = std.sync.Channel.unbounded<()>()
+    // Made before the thread starts: the channel closes when its last sink goes.
+    let stop_asked = stopped.sink()
+    let answers = std.sync.Channel.unbounded<TalkAnswer>()
+    let answering = answers.sink()
+    let given = (move stopped, move answering, move words, move files)
+    match std.sys.Thread.spawn(move given, { move ends => read_talk(move ends.0, move ends.1, ends.2, ends.3) }) {
+        .Ok(thread) => .Some(TalkFinder { stop_asked: move stop_asked, answers: move answers, thread: move thread }),
+        .Err(refused) => {
+            let std.sys.Thread.SpawnError { arg, .. } = move refused
+            std.sync.Channel.release(move arg.0)
+            std.sync.Sink.release(move arg.1)
+            std.sync.Sink.release(move stop_asked)
+            std.sync.Channel.release(move answers)
+            .None
+        }
+    }
+}
+
+/// What has come since the last time, without waiting.
+pub fn TalkFinder.take(f: TalkFinder) -> Vec<TalkAnswer> {
+    let came: Vec<TalkAnswer> = []
+    f.answers.drain(mut came)
+    came
+}
+
+pub fn TalkFinder.has_ended(f: TalkFinder) -> bool { f.thread.is_finished() }
+
+/// Tells the thread to end and gives it back. It can still be reading a piece, so join it once it
+/// has finished.
+pub fn TalkFinder.stop(move f: TalkFinder) -> std.sys.Thread<()> {
+    let TalkFinder { stop_asked, answers, thread } = move f
+    std.sync.Sink.release(move stop_asked)
+    std.sync.Channel.release(move answers)
+    thread
+}
+
+/// Sends the line of each conversation that has the words, in the order given, unless the search
+/// closes first.
+priv fn read_talk(move stopped: std.sync.Channel<()>, move answers: std.sync.Sink<TalkAnswer>, words: Vec<str>, files: Vec<TalkFile>) needs { std.sys.Fs } {
+    defer std.sync.Channel.release(move stopped)
+    defer std.sync.Sink.release(move answers)
+    for file in files {
+        if stopped.is_closed() { return }
+        let .Some(line) = talk_line(file.path, file.agent, words, || -> bool { !stopped.is_closed() }) else { continue }
+        // Nobody takes answers any more.
+        if answers.send(TalkAnswer { row: file.row, line: move line }) is .Err { return }
+    }
+}
