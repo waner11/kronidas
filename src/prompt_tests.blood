@@ -107,6 +107,11 @@ test "a prompt starts at its first line with text" {
     // Ctrl+L can put the command's mark on or below the row of the old announcement.
     assert first_row(10, "x\r\n${A}me\r\n> $B\x1b[H\x1b[2Jme\r\n> $B") == .Some(0)
     assert first_row(10, "x\r\n${A}me\r\non main\r\n> $B\x1b[H\x1b[2Jme\r\non main\r\n> $B") == .Some(0)
+    // A lower pane drops the marks below its last row, here that of the last command but not of its prompt.
+    let run = "${A}me\r\n> $B\r\n${C}one\r\n$D"
+    let lower = term(10, 20, "$run$run${A}me\r\n> $B\x1b[H\x1b[2Jme\r\n> $B")
+    lower.resize(4, 20)
+    assert open_prompt(lower) is .Some(p) && p.top == 0
     let t = term(4, 20, "1\r\n2\r\n3\r\n4\r\n5\r\n${prompted("> ")}")
     assert open_prompt(t) is .Some(_)
     t.scroll(.Delta(1))

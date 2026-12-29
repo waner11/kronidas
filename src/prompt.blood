@@ -80,27 +80,35 @@ pub fn open_prompt(t: vt.Terminal) -> Option<Prompt> {
 /// How many rows the last announced prompt has above the one where its command starts.
 priv fn announced_rows(t: vt.Terminal) -> u64 {
     let marks = t.prompt_marks()
-    let (from, announced) = newest_announced(t)
-    if announced == 0 { return 0 }
-    let first: Option<u64> = .None
-    for i in 0..marks.len() {
-        let seq = marks.sequence_at(i) ?? 0
-        let .Some(m) = marks.get(i) else { continue }
-        if seq <= announced || m.abs_row < from || !(m.phase is .Input) { continue }
-        // Its own mark comes right after the announcement. Drawing the prompt again in the same place
-        // gives that mark a later number, and then it is the first one from there down.
-        if seq == announced + 1 { return m.abs_row - from }
-        if first is .None { first = .Some(m.abs_row - from) }
+    let (from, announced) = newest_announced(t, .None)
+    // A lower pane can lose the mark of a command and keep that of its prompt, so an earlier prompt tells.
+    while announced > 0 {
+        let first: Option<u64> = .None
+        for i in 0..marks.len() {
+            let seq = marks.sequence_at(i) ?? 0
+            let .Some(m) = marks.get(i) else { continue }
+            if seq <= announced || m.abs_row < from || !(m.phase is .Input) { continue }
+            // Its own mark comes right after the announcement. Drawing the prompt again in the same place
+            // gives that mark a later number, and then it is the first one from there down.
+            if seq == announced + 1 { return m.abs_row - from }
+            if first is .None { first = .Some(m.abs_row - from) }
+        }
+        if first is .Some(rows) { return rows }
+        let earlier = newest_announced(t, .Some(announced))
+        from = earlier.0
+        announced = earlier.1
     }
-    first ?? 0
+    0
 }
 
-/// The row of the last prompt that was announced and its place in the order of the marks. Zeros without one.
-priv fn newest_announced(t: vt.Terminal) -> (u64, u64) {
+/// The row of the last prompt announced, or of the last one before `before`, and its place in the order
+/// of the marks. Zeros without one.
+priv fn newest_announced(t: vt.Terminal, before: Option<u64>) -> (u64, u64) {
     let marks = t.prompt_marks()
     let found: (u64, u64) = (0, 0)
     for i in 0..marks.len() {
         let seq = marks.sequence_at(i) ?? 0
+        if before is .Some(limit) && seq >= limit { continue }
         if seq > found.1 && marks.get(i) is .Some(m) && m.phase is .Prompt { found = (m.abs_row, seq) }
     }
     found
@@ -118,7 +126,7 @@ pub fn newest_mark(t: vt.Terminal) -> u64 {
 /// again after each command, except from a place that is no folder, such as the registry in PowerShell.
 pub fn folder_holds(t: vt.Terminal, told: Option<u64>) -> bool {
     let .Some(at) = told else { return false }
-    let (_, announced) = newest_announced(t)
+    let (_, announced) = newest_announced(t, .None)
     let marks = t.prompt_marks()
     for i in 0..marks.len() {
         let seq = marks.sequence_at(i) ?? 0
