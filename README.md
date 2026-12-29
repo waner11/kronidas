@@ -122,8 +122,9 @@ conversations of the sessions it lists, newest first. Every word has to be in th
 message. Sessions found this way come after everything else, with the line that matched in place of
 the folder. While it looks, the count says `searching…`, and a box with no row yet says what it is
 looking for. Only what you and the agent wrote counts, not the output of tools or what is attached.
-Only *All* and *Sessions* do this. It starts over when you change the text, and stops when you close
-the box or choose something.
+Claude Code keeps what you type while it is still working as an attachment, so that is not found
+either. Only *All* and *Sessions* do this. It starts over when you change the text, and stops when you
+close the box or choose something.
 
 When you open the search, Trama reads the start and the end of the newest Claude Code session files
 in `~/.claude/projects`, or in `projects` in the folder `CLAUDE_CONFIG_DIR` names, for each title and
