@@ -365,7 +365,7 @@ fn App.window_scale(app: App) -> f32 needs { ui.WindowHost } {
 
 fn App.metrics(app: App) -> ui.terminal.CellMetrics needs { ui.WindowHost } {
     // From 7 points on, Blood draws a dot beside every prompt, also those a cleared screen took away.
-    let base = ui.terminal.CellMetrics { pad_x: 6.9, ..ui.terminal.CellMetrics.default_mono() }
+    let base = ui.terminal.CellMetrics { pad_x: 6.9, pad_y: PAD_Y, ..ui.terminal.CellMetrics.default_mono() }
     let ten = app.sh.measure_text("MMMMMMMMMM", app.font_pt, app.regular, "")
     let cell_w = if ten > 20.0 { ten / 10.0 } else { base.cell_w }
     if app.sh.font_metrics(app.font_pt, app.regular) is .Some(f) && f.valid() {
@@ -406,7 +406,7 @@ fn App.start_pane(mut app: App, id: PaneId, shell: u64, folder: str) needs { std
             state.feed(std.bytes.of_str("Could not start ${app.shells[which].program}.\r\nPress Enter to close this pane."), now, mut ignored)
         }
     }
-    app.model.panes.push(Pane { id, state: move state, title: app.shells[which].name.clone(), cwd, shell: app.shells[which].name.clone(), ended, selected: .None, asked: .None })
+    app.model.panes.push(Pane { id, state: move state, title: app.shells[which].name.clone(), cwd, shell: app.shells[which].name.clone(), ended, selected: .None, asked: .None, drop: .None, loose: .None, told: false, line: .None })
     app.dirty = true
     app.busy_at = now
 }
@@ -415,6 +415,7 @@ fn App.start_pane(mut app: App, id: PaneId, shell: u64, folder: str) needs { std
 fn App.look_up_folder(mut app: App, i: u64, id: PaneId) needs { std.sys.Fs } {
     let .Some(folder) = process_folder(app.running[i].pid) else { return }
     let .Some(p) = app.model.pane(id) else { return }
+    app.model.panes[p].told = true
     if app.model.panes[p].cwd == folder { return }
     app.model.panes[p].cwd = folder
     app.dirty = true
@@ -554,9 +555,10 @@ fn App.perform(mut app: App, id: PaneId, move actions: Vec<ui.terminal.PaneActio
             .CwdChanged(raw) => {
                 if reported_folder(raw, app.host, std.os.target() is .Windows) is .Some(dir) {
                     app.model.panes[p].cwd = dir
+                    app.model.panes[p].told = true
                     if app.running_index(id) is .Some(r) { app.running[r].pid = "" }
                     app.dirty = true
-                }
+                } else { app.model.panes[p].told = false }
             }
             .Bell | .OscExt(_) | .TmuxControl(_) => {}
         }
@@ -738,7 +740,8 @@ fn App.block_at(mut app: App, id: PaneId, y: f32) -> Option<Block> {
     let .Some(p) = app.model.pane(id) else { return .None }
     let r = app.model.layout().rect_of(id) ?? app.model.content()
     let size = app.model.panes[p].state.term.size()
-    let (_, row) = app.model.panes[p].state.metrics.hit_cell(0.0, y - r.y, size)
+    let .Some(height) = app.model.panes[p].rows().point(y - r.y, false) else { return .None }
+    let (_, row) = app.model.panes[p].state.metrics.hit_cell(0.0, height, size)
     let (back, now) = (app.model.panes[p].state.term.scrollback_len(), app.model.panes[p].state.term.viewport_offset())
     let at = (if now >= back { 0 } else { back - now }) + row
     for b in run_blocks(mut app.model.panes[p].state.term) { if at >= b.top && at < b.bottom { return .Some(b) } }
@@ -919,11 +922,15 @@ fn App.to_pane(mut app: App, id: PaneId, ev: ui.engine.HostEvent) needs { std.sy
     let .Some(p) = app.model.pane(id) else { return }
     let r = app.model.layout().rect_of(id) ?? app.model.content()
     let pointer = ev.kind == ui.engine.EV_MOVE || ev.kind == ui.engine.EV_DOWN || ev.kind == ui.engine.EV_UP
-    let local = if pointer { ui.engine.HostEvent { a: ev.a - (r.x * 16.0).to_i32(), b: ev.b - (r.y * 16.0).to_i32(), ..ev } } else { ev }
+    let (metrics, size) = (app.model.panes[p].state.metrics, app.model.panes[p].state.term.size())
+    let rows = app.model.panes[p].rows()
+    let held = !(app.model.panes[p].state.drag is .None)
+    // With empty space above the text the last row is empty too, so pointing there finds nothing.
+    let at = rows.point(app.y - r.y, held) ?? rows.top(size.rows - 1) + rows.cell / 2.0
+    let local = if pointer { ui.engine.HostEvent { a: ev.a - (r.x * 16.0).to_i32(), b: (at * 16.0).to_i32(), ..ev } } else { ev }
     let text = if ev.kind == ui.engine.EV_COMMIT || ev.kind == ui.engine.EV_PREEDIT { app.staged_text(ev.kind) } else { "" }
     let context = ui.terminal.InputContext { overlay_open: !(app.model.panes[p].state.overlay is .None), has_selection: app.model.panes[p].state.selection is .Some }
-    let (metrics, size) = (app.model.panes[p].state.metrics, app.model.panes[p].state.term.size())
-    let input = ui.terminal.translate_host_event(local, metrics, size, app.x - r.x, app.y - r.y, context, text, mut app.tracker)
+    let input = ui.terminal.translate_host_event(local, metrics, size, app.x - r.x, at, context, text, mut app.tracker)
     if input is .Some(i) {
         // Panes have keys of their own for these, which the settings could not change or turn off.
         if ev.kind == ui.engine.EV_KEY && i is (.JumpPrompt(_) | .Copy | .Paste(_) | .OpenFind) { return }
@@ -1049,6 +1056,15 @@ fn App.pointer_down(mut app: App, ev: ui.engine.HostEvent) needs { std.sys.Env, 
             app.pane_menu(at.pane)
             return
         }
+        if (!ours || button == .Left) && app.model.pane(at.pane) is .Some(p) && app.model.panes[p].rows().point(app.y - at.rect.y, false) is .None {
+            // The empty space above the text: a plain click only clears what was selected.
+            if ours && !mods.shift {
+                app.model.panes[p].selected = .None
+                app.to_pane(at.pane, ev)
+                app.to_pane(at.pane, ui.engine.HostEvent { kind: ui.engine.EV_UP, ..ev })
+            }
+            return
+        }
         // A click that clears selected text or moves to another pane does only that.
         let picks = ours && was_focused && button == .Left && !mods.shift && !mods.ctrl && !mods.alt && !mods.super_key && app.model.pane(at.pane) is .Some(p) && app.model.panes[p].state.selection is .None
         if button == .Left && !picks && app.model.pane(at.pane) is .Some(p) { app.model.panes[p].selected = .None }
@@ -1121,10 +1137,14 @@ fn App.pointer_up(mut app: App, ev: ui.engine.HostEvent) needs { std.sys.Env, st
     let drag = app.drag
     app.drag = .None
     match drag {
-        .Pane(id) => app.to_pane(id, ev)
+        .Pane(id) => {
+            app.to_pane(id, ev)
+            if app.model.pane(id) is .Some(p) { app.model.panes[p].state.dirty = true }
+        }
         .Block { pane, y, .. } => {
             let on_text = app.model.pane(pane) is .Some(p) && app.model.panes[p].state.drag is .LocalSelecting { .. }
             app.to_pane(pane, ev)
+            if app.model.pane(pane) is .Some(p) { app.model.panes[p].state.dirty = true }
             if app.model.pane(pane) is .Some(p) && on_text {
                 let b = if app.model.panes[p].state.selection is .None { app.block_at(pane, y) } else { Option<Block>.None }
                 app.model.panes[p].selected = if b is .Some(found) && app.model.panes[p].selected != .Some(found.id) { .Some(found.id) } else { .None }
@@ -1184,6 +1204,8 @@ fn App.fit_panes(mut app: App, now: u64) needs { std.sys.Env, std.sys.Fs, std.sy
         let id = l.panes[i].pane
         let .Some(p) = app.model.pane(id) else { continue }
         let actions: Vec<ui.terminal.PaneAction> = []
+        // `grid_for` takes the margin off twice, here and on `.Resize`: a lowered one would cost rows.
+        app.model.panes[p].state.metrics.pad_y = PAD_Y
         let want = app.model.panes[p].state.metrics.grid_for(l.panes[i].rect.w, l.panes[i].rect.h)
         if want == app.model.panes[p].state.term.size() {
             app.model.panes[p].asked = .None
@@ -1195,6 +1217,26 @@ fn App.fit_panes(mut app: App, now: u64) needs { std.sys.Env, std.sys.Fs, std.sy
         if app.model.panes[p].state.focused != on { app.model.panes[p].state.handle_input(.Focus(on), now, mut actions) }
         app.perform(id, move actions, false)
     }
+}
+
+/// Lowers the rows of a pane that is not full, so its prompt is on the last ones.
+fn App.place_rows(mut app: App, p: u64, r: Rect, now: u64) needs { ui.WindowHost } {
+    if app.model.panes[p].state.sync_hold_since_ns is .None {
+        let fits = app.metrics().grid_for(r.w, r.h).rows
+        let lowest: f32 = 0.0
+        for i in 0..app.model.panes[p].state.media.draws.len() {
+            lowest = std.f32.max(lowest, app.model.panes[p].state.media.draws[i].y_pt + app.model.panes[p].state.media.draws[i].h_pt)
+        }
+        let pictures = std.f32.ceil(lowest / app.model.panes[p].state.metrics.cell_h).to_u64()
+        let free = free_rows(app.model.panes[p].state.term, app.model.panes[p].state.snap, app.settings.prompt_low, pictures, fits)
+        let at_once = open_prompt(app.model.panes[p].state.term) is .Some(_) || app.model.panes[p].state.snap.scroll.viewport_offset > 0
+        let held = !(app.model.panes[p].state.drag is .None)
+        let (drop, loose) = next_drop(app.model.panes[p].drop, free, at_once, held, app.model.panes[p].loose, now)
+        app.model.panes[p].drop = drop
+        app.model.panes[p].loose = loose
+    }
+    // `set_metrics` would also work out the pane's height from the margin and make it too tall.
+    app.model.panes[p].state.metrics.pad_y = app.model.panes[p].rows().pad()
 }
 
 fn App.frame(mut app: App, now: u64) needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Clock, std.os.Libc, pty.PtySys, ui.WindowHost } {
@@ -1228,9 +1270,11 @@ fn App.frame(mut app: App, now: u64) needs { std.sys.Env, std.sys.Fs, std.sys.Pr
         if app.model.panes[p].state.has_pending_snapshot() { app.model.panes[p].state.flush_snapshot() }
         if app.model.panes[p].state.has_pending_media_sync() { app.model.panes[p].state.sync_gpu_media(mut app.sh) }
         if app.model.panes[p].state.dirty { changed = true }
+        if app.model.panes[p].settles_at() is .Some(due) && due <= now { changed = true }
     }
     if !changed && !app.sh.has_pending_submit() && !app.scene.wants_frame() { return }
     if !app.dirty && app.presented > 0 && now - app.presented < 8 * MS { return }
+    for i in 0..l.panes.len() { if app.model.pane(l.panes[i].pane) is .Some(p) { app.place_rows(p, l.panes[i].rect, now) } }
     app.dirty = false
     for i in 0..l.panes.len() { if app.model.pane(l.panes[i].pane) is .Some(p) { app.model.panes[p].state.dirty = false } }
     app.scene.invalidate()
@@ -1264,6 +1308,13 @@ fn App.wait_ms(app: App, now: u64) -> u64 needs { ui.WindowHost } {
     if app.scene.wants_frame() || app.sh.has_pending_submit() { wait = 8 }
     for i in 0..app.model.panes.len() {
         if app.model.panes[i].state.next_tick_deadline_ns(now) is .Some(due) {
+            let left = if due > now { (due - now) / MS + 1 } else { 0 }
+            if left < wait { wait = left }
+        }
+    }
+    let l = app.model.layout()
+    for i in 0..l.panes.len() {
+        if app.model.pane(l.panes[i].pane) is .Some(p) && app.model.panes[p].settles_at() is .Some(due) {
             let left = if due > now { (due - now) / MS + 1 } else { 0 }
             if left < wait { wait = left }
         }

@@ -15,6 +15,27 @@ pub struct Pane {
     /// The size last asked for. The pane waits a moment before it takes it, and asking again
     /// would start the wait over.
     pub asked: Option<vt.GridSize>
+    /// How many rows lower the rows are drawn. Nothing until they are placed, and while they start
+    /// at the top.
+    pub drop: Option<u64>
+    /// Since when more rows are free than `drop` says.
+    pub loose: Option<u64>
+    /// Whether the shell said which folder it is in.
+    pub told: bool
+    /// The folder line above the prompt.
+    pub line: Option<FolderLine>
+}
+
+/// Where its rows are drawn, for whoever draws over them or points at them.
+pub fn Pane.rows(p: Pane) -> Rows {
+    let gap: Option<u64> = if p.line is .Some(l) { .Some(l.row) } else { .None }
+    Rows { cell: p.state.metrics.cell_h, drop: p.drop ?? 0, gap }
+}
+
+/// When rows that wait to go lower may do so. Nothing while a program holds the picture back.
+pub fn Pane.settles_at(p: Pane) -> Option<u64> {
+    if p.state.sync_hold_since_ns is .Some(_) { return .None }
+    if p.loose is .Some(since) { .Some(since + SETTLE) } else { .None }
 }
 
 @derive(Copy, Eq, Show) pub enum RenameTarget { Tab(TabId), Group(GroupId) }
@@ -187,16 +208,20 @@ fn draw_panes(m: Model, p: Palette, mut v: ui.View<Command>) {
 /// A line above each command, a red edge beside those that failed and a tint over the selected one.
 fn draw_blocks(pane: Pane, r: Rect, p: Palette, mut v: ui.View<Command>) {
     if !(pane.state.overlay is .None) { return }
-    let (scroll, rows, metrics) = (pane.state.snap.scroll, pane.state.snap.rows.len(), pane.state.metrics)
+    let (scroll, rows, at) = (pane.state.snap.scroll, pane.state.snap.rows.len(), pane.rows())
     let top = if scroll.viewport_offset >= scroll.scrollback_len { 0 } else { scroll.scrollback_len - scroll.viewport_offset }
     let after_run = false
     for b in blocks(pane.state.term, top) {
         if b.top >= top + rows { break }
         let from = std.num.max(b.top, top) - top
-        let y = metrics.pad_y + from.to_f32() * metrics.cell_h
-        let h = (std.num.min(b.bottom, top + rows) - top - from).to_f32() * metrics.cell_h
-        if b.top > top && (b.is_run() || after_run) { fill(mut v, "block_line", b.id, Rect { x: 0.0, y, w: r.w, h: 1.0 }, p.line, 0.0) }
+        let last = std.num.min(b.bottom, top + rows) - top - 1
+        let y = std.f32.max(at.top(from), PAD_Y)
+        let h = at.top(last) + at.cell - y
+        // Above the folder line, which belongs to the prompt below it.
+        let edge = if at.gap == .Some(from) { at.top(from) - at.cell } else { at.top(from) }
+        if b.top > top && edge >= PAD_Y && (b.is_run() || after_run) { fill(mut v, "block_line", b.id, Rect { x: 0.0, y: edge, w: r.w, h: 1.0 }, p.line, 0.0) }
         after_run = b.is_run()
+        if h <= 0.0 { continue }
         let on = pane.selected == .Some(b.id)
         if on { fill(mut v, "block_on", b.id, Rect { x: 0.0, y, w: r.w, h }, ui.Color.with_alpha(p.accent, 0.03), 0.0) }
         if on || b.failed() { fill(mut v, "block_edge", b.id, Rect { x: 0.0, y, w: 2.0, h }, if b.failed() { p.bad } else { p.accent }, 0.0) }
