@@ -43,10 +43,10 @@ pub struct Picker {
     /// The rows of the files found, listed after the places.
     pub files: Vec<PickerItem>
     pub looking: Looking
-    /// The files are those of the text before.
-    pub old: bool
-    /// An id is never used twice in one box, as Blood pairs a press with its release by it. Those of
-    /// tabs and groups count up from 1, so files start far from them.
+    /// The ids of the files that the search before found and this one has not yet.
+    pub old: Vec<u64>
+    /// An id is never used for two files in one box, as Blood pairs a press with its release by it.
+    /// Those of tabs and groups count up from 1, so files start far from them.
     pub next_file: u64
 }
 
@@ -60,7 +60,7 @@ pub fn Picker.places(m: Model, home: str) -> Picker {
 }
 
 priv fn Picker.listing(finds: Finds, move items: Vec<PickerItem>) -> Picker {
-    Picker { finds, items: move items, text: "", at: 0, top: 0, wheel: Wheel.new(), files: [], looking: .No, old: false, next_file: 1u64 << 63 }
+    Picker { finds, items: move items, text: "", at: 0, top: 0, wheel: Wheel.new(), files: [], looking: .No, old: [], next_file: 1u64 << 63 }
 }
 
 /// Shows other shortcuts and leaves the rest as it is. Places have none.
@@ -118,16 +118,17 @@ priv fn picker_pane(m: Model, id: PaneId, home: str) -> PickerPane {
     PickerPane { id, folder: move folder, shown: move shown, shell: m.shell_of(id) }
 }
 
-/// A new search for files has started. Those of the same place stay until the first answer, so the
-/// list does not flash at each letter.
+/// A new search for files has started. Those of the same place stay until it ends, so the list does
+/// not flash at each letter and the chosen file stays chosen when it is found again.
 pub fn Picker.look(mut p: Picker, same_place: bool) {
     if !same_place { p.files = [] }
-    p.old = same_place
+    p.old = []
+    for i in 0..p.files.len() { p.old.push(p.files[i].id) }
     p.looking = .Yes
 }
 
 pub fn Picker.add_file(mut p: Picker, move file: FoundFile) {
-    p.drop_old()
+    if p.found_again(file.path) { return }
     let id = p.next_file
     p.next_file += 1
     // Only `/` separates here: outside Windows a name can hold a `\`.
@@ -144,13 +145,28 @@ pub fn Picker.looked(mut p: Picker, limited: bool) {
 
 pub fn Picker.no_files(mut p: Picker) {
     p.files = []
-    p.old = false
+    p.old = []
     p.looking = .No
 }
 
+/// True when `path` has a row from the search before, which it keeps.
+priv fn Picker.found_again(mut p: Picker, path: str) -> bool {
+    for i in 0..p.files.len() {
+        if !(p.files[i].file is .Some(f) && f.path == path) { continue }
+        let id = p.files[i].id
+        let left: Vec<u64> = []
+        for old in p.old { if old != id { left.push(old) } }
+        p.old = move left
+        return true
+    }
+    false
+}
+
 priv fn Picker.drop_old(mut p: Picker) {
-    if p.old { p.files = [] }
-    p.old = false
+    let left: Vec<PickerItem> = []
+    for i in 0..p.files.len() { if !p.old.contains(p.files[i].id) { left.push(p.files[i].clone()) } }
+    p.files = move left
+    p.old = []
 }
 
 /// The text to write in the pane for the file of row `id`.

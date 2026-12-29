@@ -510,7 +510,7 @@ test "a file is found by its path" {
     assert labels(with_files(m, "slash", ["src/back\\slash.txt"])) == "back\\slash.txt"
 }
 
-test "the files of the text before stay until new ones come" {
+test "the files of the text before stay until the search ends" {
     let m = four_places()
     let p = with_files(m, "api", ["src/api.blood", "api/notes.txt"])
     p.write(".b")
@@ -518,8 +518,10 @@ test "the files of the text before stay until new ones come" {
     p.refresh(m, "/home/ana")
     assert labels(p) == "api.blood"
     add_files(mut p, m, ["src/api.build"])
-    assert labels(p) == "api.build"
+    assert labels(p) == "api.blood, api.build"
     add_files(mut p, m, ["src/api.bin"])
+    p.looked(false)
+    p.refresh(m, "/home/ana")
     assert labels(p) == "api.build, api.bin"
 
     p.look(true)
@@ -553,21 +555,63 @@ test "the chosen row stays while files come" {
     assert p.at == 2 && chosen_id(p) == file && p.found().len() == 4
 }
 
+test "the chosen file stays chosen when a new search finds it too" {
+    let m = four_places()
+    let p = with_files(m, "src/", ["src/one.txt", "src/two.txt", "src/three.txt"])
+    p.looked(false)
+    p.step(false)
+    let three = chosen_id(p)
+    assert p.file(three) == .Some("'src/three.txt'")
+
+    p.look(true)
+    p.refresh(m, "/home/ana")
+    add_files(mut p, m, ["src/one.txt"])
+    assert p.key(ui.engine.HOST_KEY_ENTER) == .Run(.WritePath(three))
+    add_files(mut p, m, ["src/two.txt", "src/three.txt"])
+    p.looked(false)
+    p.refresh(m, "/home/ana")
+    assert labels(p) == "one.txt, two.txt, three.txt" && chosen_id(p) == three
+
+    // A search that starts before the last one ends keeps it too.
+    p.look(true)
+    add_files(mut p, m, ["src/one.txt"])
+    p.look(true)
+    add_files(mut p, m, ["src/three.txt"])
+    p.looked(false)
+    p.refresh(m, "/home/ana")
+    assert labels(p) == "three.txt" && chosen_id(p) == three
+}
+
+test "a row of the list is chosen when a new search does not find the chosen file" {
+    let m = four_places()
+    let p = with_files(m, "src/", ["src/one.txt", "src/two.txt", "src/three.txt"])
+    p.step(false)
+    p.look(true)
+    add_files(mut p, m, ["src/one.txt", "src/two.txt"])
+    p.looked(false)
+    p.refresh(m, "/home/ana")
+    assert labels(p) == "one.txt, two.txt"
+    assert p.file(chosen_id(p)) == .Some("'src/two.txt'")
+}
+
 test "a file's row is never taken for another's" {
     let m = four_places()
     let p = search(m, "")
     let ids = found_ids(p)
-    for _ in 0..2u64 {
+    for paths in [["a", "b"], ["c", "d"], ["a", "b"]] {
         p.look(true)
-        add_files(mut p, m, ["a", "b"])
+        add_files(mut p, m, [paths[0].clone(), paths[1].clone()])
+        p.looked(false)
+        p.refresh(m, "/home/ana")
         let found = p.found()
+        assert found.len() == 7
         for row in found.len() - 2..found.len() {
             let id = p.items[found[row]].id
             assert !ids.contains(id)
             ids.push(id)
         }
     }
-    assert ids.len() == 9
+    assert ids.len() == 11
 }
 
 test "the box says what it knows about files" {
