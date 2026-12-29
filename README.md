@@ -108,7 +108,8 @@ window, is opened again in a new tab. One whose folder is gone, or on Windows is
 not resumed, nor is any when your shell goes to another folder as it starts. A notice says why. In
 WSL, `sh` and shells Trama does not know, a session counts as running until its shell ends. With WSL
 as your usual shell, neither agent finds the sessions kept on Windows. Sessions of Codex's subagents
-and archived ones are not listed.
+and archived ones are not listed. A Claude Code conversation that you brought into Codex shows twice,
+once for each agent, because each can go on with its own copy.
 
 When you open the search, Trama reads the start and the end of the newest Claude Code session files
 in `~/.claude/projects`, or in `projects` in the folder `CLAUDE_CONFIG_DIR` names, for each title and
