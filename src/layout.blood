@@ -115,6 +115,8 @@ pub enum Slot {
     NewGroup
     ToggleStrip
     OpenSettings
+    SearchBox
+    SearchButton
     Group(GroupId)
     Tab(TabId)
 }
@@ -123,12 +125,18 @@ pub enum Slot {
 
 pub const BAR_H: f32 = 38.0
 pub const HEAD_H: f32 = 40.0
+/// The height the search box takes in the sidebar.
+pub const SEARCH_ROW: f32 = 34.0
 pub const BUTTON: f32 = 28.0
 /// How many buttons `strip_slots` puts first, in both layouts.
 pub const TOOLS: u64 = 4
+/// How many slots come before the groups and tabs: the buttons and the search.
+pub const FIXED: u64 = TOOLS + 1
 pub const GROUP_H: f32 = 28.0
 pub const TAB_H: f32 = 44.0
 pub const TAB_W: f32 = 190.0
+/// How wide the search box is in the top bar.
+pub const SEARCH_W: f32 = 180.0
 pub const TAB_MIN_W: f32 = 84.0
 pub const GROUP_W: f32 = 116.0
 pub const SIDE_W: f32 = 230.0
@@ -163,9 +171,19 @@ pub fn strip_slots(ws: Workspace, strip: Strip, side_w: f32, w: f32, h: f32, scr
         let x = right - (i.to_f32() + 1.0) * BUTTON - i.to_f32() * 2.0
         out.push(SlotRect { slot: tools[i], rect: Rect { x, y: top, w: BUTTON, h: BUTTON } })
     }
+    let end = right - TOOLS.to_f32() * (BUTTON + 2.0)
+    // A new group is named in its header, so that has to fit beside its tab.
+    let boxed = end - SEARCH_W - 8.0 - 6.0 >= GROUP_W + 3.0 + TAB_MIN_W
+    let wide = if boxed { SEARCH_W } else { BUTTON }
+    if strip == .Vertical {
+        out.push(SlotRect { slot: .SearchBox, rect: Rect { x: 6.0, y: HEAD_H, w: side_w - 12.0, h: BUTTON } })
+    } else {
+        let slot: Slot = if boxed { .SearchBox } else { .SearchButton }
+        out.push(SlotRect { slot, rect: Rect { x: end - wide, y: top, w: wide, h: BUTTON } })
+    }
     let entries = strip_entries(ws)
     if strip == .Vertical {
-        let y = HEAD_H
+        let y = HEAD_H + SEARCH_ROW
         for i in scroll..entries.len() {
             let tall = if entries[i] is .Group { GROUP_H } else { TAB_H }
             if y + tall > h { break }
@@ -174,7 +192,7 @@ pub fn strip_slots(ws: Workspace, strip: Strip, side_w: f32, w: f32, h: f32, scr
             y += tall
         }
     } else {
-        let limit = w - 8.0 - TOOLS.to_f32() * (BUTTON + 2.0) - 8.0
+        let limit = end - wide - 8.0
         let heads: u64 = 0
         for i in 0..entries.len() { if entries[i] is .Group { heads += 1 } }
         let tabs = entries.len() - heads
@@ -237,7 +255,7 @@ pub fn scroll_by(ws: Workspace, strip: Strip, side_w: f32, w: f32, h: f32, scrol
     let at = scroll
     for _i in notches..0 {
         // Asked again at each step, as headers and tabs differ in size.
-        if at + (strip_slots(ws, strip, side_w, w, h, at).len() - TOOLS) >= last { break }
+        if at + (strip_slots(ws, strip, side_w, w, h, at).len() - FIXED) >= last { break }
         at += 1
     }
     for _i in 0..notches {
@@ -342,7 +360,7 @@ pub fn drop_at(ws: Workspace, slots: Vec<SlotRect>, strip: Strip, x: f32, y: f32
                 let before: Option<TabId> = if !after { .Some(id) } else if at + 1 < ws.tabs.len() { .Some(ws.tabs[at + 1].id) } else { .None }
                 return .Some(Drop { before, group: ws.tabs[at].group, mark: edge(s.rect, strip, after) })
             }
-            .NewTab | .NewGroup | .ToggleStrip | .OpenSettings => {}
+            .NewTab | .NewGroup | .ToggleStrip | .OpenSettings | .SearchBox | .SearchButton => {}
         }
     }
     let .Some(s) = last else { return .None }

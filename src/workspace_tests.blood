@@ -148,8 +148,8 @@ test "the strip lists headers and hides folded tabs in both orientations" {
     assert strip_entries(ws) == [.Tab(ids[0]), .Group(g), .Tab(ids[1]), .Tab(ids[2]), .Tab(ids[3])]
     ws.toggle_group(g)
     assert strip_entries(ws) == [.Tab(ids[0]), .Group(g), .Tab(ids[3])]
-    assert strip_slots(ws, .Vertical, 230.0, 1000.0, 700.0, 0).len() == 7
-    assert strip_slots(ws, .Horizontal, 230.0, 1000.0, 700.0, 0).len() == 7
+    assert strip_slots(ws, .Vertical, 230.0, 1000.0, 700.0, 0).len() == 8
+    assert strip_slots(ws, .Horizontal, 230.0, 1000.0, 700.0, 0).len() == 8
 }
 
 test "strip pieces never overlap or leave the strip, even when crowded" {
@@ -187,13 +187,84 @@ test "every button is in both layouts" {
             }
             let buttons: u64 = 0
             for i in 0..slots.len() { if !(slots[i].slot is (.Tab | .Group)) { buttons += 1 } }
-            assert buttons == TOOLS
+            assert buttons == FIXED
+            let search: u64 = 0
+            for i in 0..slots.len() { if slots[i].slot is (.SearchBox | .SearchButton) { search += 1 } }
+            assert search == 1
             let gear = Rect { x: 0.0, y: 0.0, w: 0.0, h: 0.0 }
             for i in 0..slots.len() { if slots[i].slot == .OpenSettings { gear = slots[i].rect } }
             let .Some(hit) = slot_at(slots, gear.x + gear.w / 2.0, gear.y + gear.h / 2.0) else { fail NotFound {} }
             assert hit.slot == .OpenSettings
         }
     }
+}
+
+test "the search box has a row of its own in the sidebar" {
+    let ws = Workspace.new()
+    for _i in 0..29u64 { let _ = ws.add_tab(.None) }
+    for side_w in [160.0f32, 230.0, 420.0] {
+        for scroll in [0u64, 3] {
+            let slots = strip_slots(ws, .Vertical, side_w, 1000.0, 700.0, scroll)
+            assert slots[TOOLS].slot == .SearchBox
+            assert slots[TOOLS].rect == Rect { x: 6.0, y: 40.0, w: side_w - 12.0, h: 28.0 }
+            for i in 0..TOOLS { assert slots[i].rect.y + slots[i].rect.h <= slots[TOOLS].rect.y }
+            assert slots[FIXED].rect.y == 74.0
+        }
+    }
+}
+
+test "the search box turns into a button in a narrow top bar" {
+    let ws = Workspace.new()
+    for _i in 0..9u64 { let _ = ws.add_tab(.None) }
+    let sixth = ws.tabs[5].id
+    let .Some(g) = ws.group_tab(sixth) else { fail NotFound {} }
+    let _ = ws.group_tab(ws.tabs[8].id)
+
+    for w in [525.0f32, 1180.0] {
+        let slots = strip_slots(ws, .Horizontal, 230.0, w, 700.0, 0)
+        let at = slots[TOOLS].rect
+        assert slots[TOOLS].slot == .SearchBox
+        assert at.w == 180.0 && at.x + at.w == w - 128.0
+    }
+    for w in [480.0f32, 524.0] {
+        let slots = strip_slots(ws, .Horizontal, 230.0, w, 700.0, 0)
+        let at = slots[TOOLS].rect
+        assert slots[TOOLS].slot == .SearchButton
+        assert at.w == 28.0 && at.h == 28.0 && at.x + at.w == w - 128.0
+    }
+
+    for px in 480..701u64 {
+        let slots = strip_slots(ws, .Horizontal, 230.0, px.to_f32(), 700.0, 0)
+        for i in 0..slots.len() {
+            let a = slots[i].rect
+            for k in (i + 1)..slots.len() {
+                let b = slots[k].rect
+                assert a.x + a.w <= b.x || b.x + b.w <= a.x || a.y + a.h <= b.y || b.y + b.h <= a.y
+            }
+        }
+    }
+
+    let head: u64 = 0
+    let entries = strip_entries(ws)
+    for i in 0..entries.len() { if entries[i] == .Group(g) { head = i } }
+    for w in [480.0f32, 524.0, 525.0, 1180.0] {
+        let slots = strip_slots(ws, .Horizontal, 230.0, w, 700.0, head)
+        let seen: u64 = 0
+        for i in 0..slots.len() { if slots[i].slot == .Group(g) || slots[i].slot == .Tab(sixth) { seen += 1 } }
+        assert seen == 2
+    }
+}
+
+test "a tab dropped on the search box" {
+    let ws = Workspace.new()
+    let side = strip_slots(ws, .Vertical, 230.0, 1000.0, 700.0, 0)
+    let row = side[TOOLS].rect
+    assert drop_at(ws, side, .Vertical, row.x + row.w / 2.0, row.y + row.h / 2.0) is .None
+
+    let bar = strip_slots(ws, .Horizontal, 230.0, 1000.0, 700.0, 0)
+    let at = bar[TOOLS].rect
+    let .Some(d) = drop_at(ws, bar, .Horizontal, at.x + at.w / 2.0, at.y + at.h / 2.0) else { fail NotFound {} }
+    assert d.before is .None && d.group is .None
 }
 
 test "the name gives way to the buttons in a narrow sidebar" {
@@ -204,6 +275,7 @@ test "the name gives way to the buttons in a narrow sidebar" {
         let .Some(name) = name_rect(side_w) else { fail NotFound {} }
         let slots = strip_slots(ws, .Vertical, side_w, 1000.0, 700.0, 0)
         for i in 0..slots.len() {
+            if slots[i].rect.y >= name.y + name.h { continue }
             if !(slots[i].slot is (.Tab | .Group)) { assert name.x + name.w <= slots[i].rect.x }
         }
     }
@@ -272,7 +344,7 @@ test "the strip moves an entry for each notch and stops at both ends" {
     let ws = Workspace.new()
     for _i in 0..29u64 { let _ = ws.add_tab(.None) }
     let thirtieth = ws.tabs[29].id
-    for (strip, end) in [(Strip.Vertical, 15u64), (Strip.Horizontal, 19u64)] {
+    for (strip, end) in [(Strip.Vertical, 15u64), (Strip.Horizontal, 21u64)] {
         assert scroll_by(ws, strip, 230.0, 1180.0, 740.0, 0, -1) == 1
         assert scroll_by(ws, strip, 230.0, 1180.0, 740.0, 0, -4) == 4
         assert scroll_by(ws, strip, 230.0, 1180.0, 740.0, 0, 0) == 0
@@ -292,6 +364,10 @@ test "the strip moves an entry for each notch and stops at both ends" {
             for _i in 0..turns { at = scroll_by(ws, strip, 230.0, 1180.0, 740.0, at, wheel.turn(-48)) }
             assert at == want
         }
+    }
+
+    for (strip, end) in [(Strip.Vertical, 25u64), (Strip.Horizontal, 27u64)] {
+        assert scroll_by(ws, strip, SIDE_MIN_W, WINDOW_MIN_W, WINDOW_MIN_H, 0, -100) == end
     }
 
     let _ = ws.group_tab(ws.tabs[0].id)

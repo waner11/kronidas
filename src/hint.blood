@@ -10,7 +10,9 @@ pub fn hint_text(slot: Slot) -> Option<str> {
         .NewGroup => .Some("New group")
         .ToggleStrip => .Some("Sidebar or top bar")
         .OpenSettings => .Some("Open the settings")
-        .Tab(_) | .Group(_) => .None
+        .SearchButton => .Some("Search tabs and groups")
+        // The box says its name.
+        .SearchBox | .Tab(_) | .Group(_) => .None
     }
 }
 

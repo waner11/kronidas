@@ -285,6 +285,7 @@ fn draw_strip(m: Model, p: Palette, mut v: ui.View<Command>) {
             .NewGroup => tool(mut v, 1, r, p, .NewGroup)
             .ToggleStrip => tool(mut v, 2, r, p, .ToggleStrip)
             .OpenSettings => tool(mut v, 3, r, p, .OpenSettings)
+            .SearchBox | .SearchButton => {}
             .Group(id) => { if m.ws.group_index(id) is .Some(g) { draw_group(m, g, r, p, mut v) } }
             .Tab(id) => { if m.ws.tab_index(id) is .Some(t) { draw_tab(m, t, r, p, mut v) } }
         }
