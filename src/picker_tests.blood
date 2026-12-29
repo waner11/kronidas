@@ -152,36 +152,36 @@ test "a typed character says which key it comes from" {
 
 test "a key moves, runs or closes the palette" {
     let p = typed("split")
-    assert p.key(ui.engine.HOST_KEY_ENTER) == .Run(.Split(.Row))
-    assert p.key(ui.engine.HOST_KEY_DOWN) == .Stay
-    assert p.key(ui.engine.HOST_KEY_ENTER) == .Run(.Split(.Column))
-    assert p.key(ui.engine.HOST_KEY_DOWN) == .Stay && p.at == 0
-    assert p.key(ui.engine.HOST_KEY_UP) == .Stay && p.at == 1
-    assert p.key(ui.engine.HOST_KEY_ESCAPE) == .Close
+    assert p.key(ui.engine.HOST_KEY_ENTER, vt.KeyMods {}, false) == .Run(.Split(.Row))
+    assert p.key(ui.engine.HOST_KEY_DOWN, vt.KeyMods {}, false) == .Stay
+    assert p.key(ui.engine.HOST_KEY_ENTER, vt.KeyMods {}, false) == .Run(.Split(.Column))
+    assert p.key(ui.engine.HOST_KEY_DOWN, vt.KeyMods {}, false) == .Stay && p.at == 0
+    assert p.key(ui.engine.HOST_KEY_UP, vt.KeyMods {}, false) == .Stay && p.at == 1
+    assert p.key(ui.engine.HOST_KEY_ESCAPE, vt.KeyMods {}, false) == .Close
 
     for other in [ui.engine.HOST_KEY_TAB, ui.engine.HOST_KEY_HOME, ui.engine.HOST_KEY_F1 + 4] {
-        assert p.key(other) == .Stay && p.text == "split" && p.at == 1
+        assert p.key(other, vt.KeyMods {}, false) == .Stay && p.text == "split" && p.at == 1
     }
 
-    assert p.key(ui.engine.HOST_KEY_SPACE) == .Stay && p.text == "split " && p.at == 0
+    assert p.key(ui.engine.HOST_KEY_SPACE, vt.KeyMods {}, false) == .Stay && p.text == "split " && p.at == 0
     p.step(true)
-    assert p.key(ui.engine.HOST_KEY_BACKSPACE) == .Stay && p.text == "split" && p.at == 0
+    assert p.key(ui.engine.HOST_KEY_BACKSPACE, vt.KeyMods {}, false) == .Stay && p.text == "split" && p.at == 0
     p.write("ñ")
-    assert p.key(8) == .Stay && p.text == "split"
+    assert p.key(8, vt.KeyMods {}, false) == .Stay && p.text == "split"
 
     // With only two actions, up and down would land on the same one.
     let all = usual_picker()
-    assert all.key(ui.engine.HOST_KEY_DOWN) == .Stay && all.at == 1
-    assert all.key(ui.engine.HOST_KEY_UP) == .Stay && all.at == 0
-    assert all.key(ui.engine.HOST_KEY_UP) == .Stay && all.at == all.items.len() - 1
+    assert all.key(ui.engine.HOST_KEY_DOWN, vt.KeyMods {}, false) == .Stay && all.at == 1
+    assert all.key(ui.engine.HOST_KEY_UP, vt.KeyMods {}, false) == .Stay && all.at == 0
+    assert all.key(ui.engine.HOST_KEY_UP, vt.KeyMods {}, false) == .Stay && all.at == all.items.len() - 1
 
     let empty = usual_picker()
-    assert empty.key(ui.engine.HOST_KEY_BACKSPACE) == .Stay && empty.text == "" && empty.at == 0
+    assert empty.key(ui.engine.HOST_KEY_BACKSPACE, vt.KeyMods {}, false) == .Stay && empty.text == "" && empty.at == 0
 
     let none = typed("zz")
-    assert none.key(ui.engine.HOST_KEY_ENTER) == .Stay
-    assert none.key(ui.engine.HOST_KEY_UP) == .Stay && none.key(ui.engine.HOST_KEY_DOWN) == .Stay && none.at == 0
-    assert none.key(ui.engine.HOST_KEY_ESCAPE) == .Close
+    assert none.key(ui.engine.HOST_KEY_ENTER, vt.KeyMods {}, false) == .Stay
+    assert none.key(ui.engine.HOST_KEY_UP, vt.KeyMods {}, false) == .Stay && none.key(ui.engine.HOST_KEY_DOWN, vt.KeyMods {}, false) == .Stay && none.at == 0
+    assert none.key(ui.engine.HOST_KEY_ESCAPE, vt.KeyMods {}, false) == .Close
 }
 
 test "the chosen action stays in view" {
@@ -229,18 +229,35 @@ test "the chosen action stays in view" {
 }
 
 test "the palette stays inside the window" {
-    assert picker_rows(740.0) == 10 && picker_rows(300.0) == 6 && picker_rows(50.0) == 1
     let sizes = [(1180.0f32, 740.0f32), (WINDOW_MIN_W, WINDOW_MIN_H)]
-    for k in 0..2u64 {
-        let (w, h) = sizes[k]
-        for (found, rows) in [(0u64, 1u64), (3, 3), (32, picker_rows(h))] {
-            let r = picker_rect(w, h, found)
-            assert r.x >= 8.0 && r.x + r.w <= w - 8.0 && r.y + r.h <= h - 8.0
-            assert r.x + r.w / 2.0 == w / 2.0 && r.y == PICKER_Y
-            assert r.h == PICKER_HEAD + rows.to_f32() * PICKER_ROW + 6.0
+    for (head, tall, small) in [(PICKER_HEAD, 10u64, 6u64), (picker_head(.Places), 10, 5)] {
+        assert picker_rows(740.0, head) == tall && picker_rows(300.0, head) == small && picker_rows(50.0, head) == 1
+        for k in 0..2u64 {
+            let (w, h) = sizes[k]
+            for (found, rows) in [(0u64, 1u64), (3, 3), (32, picker_rows(h, head))] {
+                let r = picker_rect(w, h, head, found)
+                assert r.x >= 8.0 && r.x + r.w <= w - 8.0 && r.y + r.h <= h - 8.0
+                assert r.x + r.w / 2.0 == w / 2.0 && r.y == PICKER_Y
+                assert r.h == head + rows.to_f32() * PICKER_ROW + 6.0
+            }
+        }
+        assert picker_rect(300.0, 740.0, head, 3).w == 276.0
+    }
+}
+
+test "the kinds fit under the text of the search" {
+    assert picker_head(.Actions) == PICKER_HEAD
+    assert picker_head(.Places) == PICKER_HEAD + PICKER_KINDS
+    for (w, h) in [(1180.0f32, 740.0f32), (WINDOW_MIN_W, WINDOW_MIN_H)] {
+        let box = picker_rect(w, h, picker_head(.Places), 0)
+        let left: f32 = 0.0
+        for i in 0..SEARCH_KINDS.len() {
+            let r = kind_rect(i, box.w)
+            assert r.x > left && r.x + r.w < box.w && r.w == kind_rect(0, box.w).w
+            assert r.y >= PICKER_HEAD && r.y + r.h < picker_head(.Places)
+            left = r.x + r.w
         }
     }
-    assert picker_rect(300.0, 740.0, 3).w == 276.0
 }
 
 test "the palette has a shortcut of its own and is not in its own list" {
@@ -343,13 +360,13 @@ test "the search goes to the pane that has the typed words" {
     assert search(m, "").folder_text(4, 40) == "C:\\Srv\\left" && search(m, "right").folder_text(4, 40) == "C:\\Srv\\right"
 
     let p = search(m, "right")
-    assert p.key(ui.engine.HOST_KEY_ENTER) == .Run(.GoTo(.Pane(right)))
-    assert p.key(ui.engine.HOST_KEY_BACKSPACE) == .Stay && p.text == "righ"
-    assert p.key(ui.engine.HOST_KEY_ENTER) == .Run(.GoTo(.Pane(right)))
+    assert p.key(ui.engine.HOST_KEY_ENTER, vt.KeyMods {}, false) == .Run(.GoTo(.Pane(right)))
+    assert p.key(ui.engine.HOST_KEY_BACKSPACE, vt.KeyMods {}, false) == .Stay && p.text == "righ"
+    assert p.key(ui.engine.HOST_KEY_ENTER, vt.KeyMods {}, false) == .Run(.GoTo(.Pane(right)))
     let group = search(m, "work")
-    assert group.key(ui.engine.HOST_KEY_ENTER) == .Run(.GoTo(.Group(m.ws.groups[0].id)))
-    assert group.key(ui.engine.HOST_KEY_DOWN) == .Stay
-    assert group.key(ui.engine.HOST_KEY_ENTER) == .Run(.GoTo(.Tab(m.ws.tabs[1].id)))
+    assert group.key(ui.engine.HOST_KEY_ENTER, vt.KeyMods {}, false) == .Run(.GoTo(.Group(m.ws.groups[0].id)))
+    assert group.key(ui.engine.HOST_KEY_DOWN, vt.KeyMods {}, false) == .Stay
+    assert group.key(ui.engine.HOST_KEY_ENTER, vt.KeyMods {}, false) == .Run(.GoTo(.Tab(m.ws.tabs[1].id)))
 
     m.ws.tabs[3].focused = right
     assert search(m, "srv").command_of(4) == .GoTo(.Pane(right))
@@ -566,7 +583,7 @@ test "the chosen file stays chosen when a new search finds it too" {
     p.look(true)
     p.refresh(m, "/home/ana")
     add_files(mut p, m, ["src/one.txt"])
-    assert p.key(ui.engine.HOST_KEY_ENTER) == .Run(.WritePath(three))
+    assert p.key(ui.engine.HOST_KEY_ENTER, vt.KeyMods {}, false) == .Run(.WritePath(three))
     add_files(mut p, m, ["src/two.txt", "src/three.txt"])
     p.looked(false)
     p.refresh(m, "/home/ana")
@@ -766,4 +783,173 @@ test "sessions with one title show where their folders differ" {
     add_sessions(mut p, named, fix_twice())?
     assert p.folder_text(1, 8) == "…one/app" && p.folder_text(2, 8) == "…two/app"
     assert p.folder_text(0, 8) == before
+}
+
+test "the search lists one kind of result at a time" {
+    let m = four_places()
+    let p = with_files(m, "api", ["src/api.blood"])
+    add_sessions(mut p, m, [(1u64, "Fix the api", "/w/one")])?
+    add_codex_session(mut p, m, 2, "Old api", "/w/two")?
+    for (kind, rows) in [(SearchKind.All, "api, api, Fix the api, Old api, api.blood"), (.Tabs, "api, api"), (.Files, "api.blood"), (.Sessions, "Fix the api, Old api")] {
+        p.choose_kind(kind)
+        assert labels(p) == rows
+    }
+
+    let all = with_files(m, "", ["src/api.blood"])
+    add_sessions(mut all, m, [(1u64, "Fix the api", "/w/one")])?
+    all.choose_kind(.Tabs)
+    assert labels(all) == "notes, work, api, api, web"
+}
+
+test "Tab and Shift+Tab go through the kinds and keep the text" {
+    let p = search(four_places(), "api")
+    for (mods, kinds) in [(vt.KeyMods {}, [SearchKind.Tabs, .Files, .Sessions, .All]), (vt.KeyMods { shift: true }, [SearchKind.Sessions, .Files, .Tabs, .All])] {
+        for kind in kinds {
+            assert p.key(ui.engine.HOST_KEY_TAB, mods, false) == .Stay && p.kind == kind && p.text == "api"
+            p.write("x")
+            assert p.text == "apix"
+            assert p.key(ui.engine.HOST_KEY_BACKSPACE, vt.KeyMods {}, false) == .Stay && p.text == "api"
+        }
+    }
+
+    p.step(true)
+    for mods in [vt.KeyMods { ctrl: true }, vt.KeyMods { alt: true }, vt.KeyMods { super_key: true }, vt.KeyMods { ctrl: true, shift: true }, vt.KeyMods { alt: true, shift: true }, vt.KeyMods { super_key: true, shift: true }] {
+        assert p.key(ui.engine.HOST_KEY_TAB, mods, false) == .Stay && p.kind == .All && p.at == 1
+    }
+}
+
+test "holding Tab changes the kind once" {
+    for (mods, kind) in [(vt.KeyMods {}, SearchKind.Tabs), (vt.KeyMods { shift: true }, .Sessions)] {
+        let p = search(four_places(), "api")
+        assert p.key(ui.engine.HOST_KEY_TAB, mods, false) == .Stay && p.kind == kind
+        for _ in 0..5 {
+            assert p.key(ui.engine.HOST_KEY_TAB, mods, true) == .Stay && p.kind == kind && p.text == "api"
+        }
+        assert p.key(ui.engine.HOST_KEY_TAB, mods, false) == .Stay && p.kind == .Files
+    }
+
+    // The other keys repeat.
+    let p = search(four_places(), "api")
+    assert p.key(ui.engine.HOST_KEY_DOWN, vt.KeyMods {}, true) == .Stay && p.at == 1
+    assert p.key(ui.engine.HOST_KEY_BACKSPACE, vt.KeyMods {}, true) == .Stay && p.text == "ap"
+}
+
+test "another kind starts at its first result" {
+    let m = four_places()
+    let p = with_files(m, "api", ["src/api.blood", "src/api.build", "src/api.bin"])
+    add_sessions(mut p, m, [(1u64, "Fix the api", "/w/one"), (2u64, "Old api", "/w/two")])?
+    p.choose_kind(.Files)
+    p.step(true)
+    p.step(true)
+    p.show_chosen(1)
+    assert p.at == 2 && p.top == 2
+    assert p.key(ui.engine.HOST_KEY_TAB, vt.KeyMods {}, false) == .Stay && p.at == 0 && p.top == 0
+    let first = chosen_id(p)
+    assert p.session(first) is .Some(s) && s.title == "Fix the api"
+    assert p.key(ui.engine.HOST_KEY_ENTER, vt.KeyMods {}, false) == .Run(.ResumeSession(first))
+
+    p.step(true)
+    p.show_chosen(1)
+    p.choose_kind(.Sessions)
+    assert p.at == 1 && p.top == 1
+
+    let late = search(m, "api")
+    late.step(true)
+    late.choose_kind(.Files)
+    late.look(false)
+    add_files(mut late, m, ["src/api.blood"])
+    add_files(mut late, m, ["src/api.build"])
+    assert late.at == 0 && labels(late) == "api.blood, api.build"
+}
+
+test "files and sessions are only asked for while their kind shows" {
+    let p = search(four_places(), "api")
+    for (kind, files, sessions) in [(SearchKind.All, true, true), (.Tabs, false, false), (.Files, true, false), (.Sessions, false, true)] {
+        p.choose_kind(kind)
+        assert p.shows(.Files) == files && p.shows(.Sessions) == sessions
+    }
+    let actions_box = usual_picker()
+    assert !actions_box.shows(.Files) && !actions_box.shows(.Sessions)
+}
+
+test "sessions still being read go with their kind and those read stay" {
+    let m = four_places()
+    let p = search(m, "api")
+    p.choose_kind(.Sessions)
+    p.reading = .Yes
+    add_sessions(mut p, m, [(1u64, "Fix the api", "/w/one"), (2u64, "Old api", "/w/two")])?
+    let before = found_ids(p)
+    p.forget_sessions()
+    p.refresh(m, "/home/ana")
+    assert p.reading == .No && labels(p) == ""
+
+    p.reading = .Yes
+    add_sessions(mut p, m, [(1u64, "Fix the api", "/w/one"), (2u64, "Old api", "/w/two")])?
+    assert labels(p) == "Fix the api, Old api"
+    for id in found_ids(p) { assert !before.contains(id) }
+
+    p.reading = .Done
+    p.forget_sessions()
+    p.refresh(m, "/home/ana")
+    assert p.reading == .Done && labels(p) == "Fix the api, Old api"
+}
+
+test "the box says what it knows about the kind it lists" {
+    let m = four_places()
+    let actions_box = usual_picker()
+    assert actions_box.nothing() == "No action matches"
+
+    let p = search(m, "")
+    assert p.nothing() == "No tab or group matches"
+    add_sessions(mut p, m, [(1u64, "Fix the api", "/w/one")])?
+    p.look(false)
+    p.choose_kind(.Tabs)
+    assert p.nothing() == "No tab or group matches"
+
+    p.choose_kind(.Files)
+    assert p.nothing() == "Type part of a file's name or folder"
+    p.write("  ")
+    assert p.nothing() == "Type part of a file's name or folder"
+    p.write("zz")
+    p.no_files()
+    assert p.nothing() == "Files cannot be listed here"
+    p.look(false)
+    assert p.nothing() == "Looking for files…"
+    p.looked(false)
+    assert p.nothing() == "No file matches"
+    p.looked(true)
+    assert p.nothing() == "No file matches"
+
+    p.choose_kind(.Sessions)
+    assert p.nothing() == "Looking for sessions…"
+    p.reading = .Yes
+    assert p.nothing() == "Looking for sessions…"
+    p.reading = .Done
+    assert p.nothing() == "No session matches"
+}
+
+test "the palette has no kinds" {
+    assert search(four_places(), "").kind == .All
+    let p = typed("focus")
+    assert p.kind == .All
+    p.step(true)
+    let before = labels(p)
+    for mods in [vt.KeyMods {}, vt.KeyMods { shift: true }] {
+        assert p.key(ui.engine.HOST_KEY_TAB, mods, false) == .Stay
+        assert p.kind == .All && p.text == "focus" && p.at == 1 && labels(p) == before
+    }
+    p.choose_kind(.Files)
+    assert p.kind == .All && p.at == 1 && labels(p) == before
+}
+
+test "an empty box says what it searches" {
+    assert usual_picker().asks() == "Search actions"
+    let p = search(four_places(), "")
+    for (kind, asks) in [(SearchKind.All, "Search tabs, groups and files"), (.Tabs, "Search tabs and groups"), (.Files, "Search files"), (.Sessions, "Search sessions")] {
+        p.choose_kind(kind)
+        assert p.asks() == asks
+    }
+    let titles: Vec<str> = []
+    for i in 0..SEARCH_KINDS.len() { titles.push(SEARCH_KINDS[i].title()) }
+    assert std.text.join(titles, ", ") == "All, Tabs, Files, Sessions"
 }

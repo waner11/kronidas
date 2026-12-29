@@ -639,6 +639,15 @@ fn App.run_queued(mut app: App) needs { std.sys.Env, std.sys.Fs, std.sys.Process
 fn App.command(mut app: App, c: Command) needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Clock, std.os.Libc, pty.PtySys, ui.WindowHost } {
     app.dirty = true
     app.model.menu = .None
+    // Returns before the box is closed below.
+    if c is .SearchOnly(kind) {
+        let open = std.mem.replace(mut app.model.picker, .None)
+        if open is .Some(p) {
+            p.choose_kind(kind)
+            app.model.picker = .Some(move p)
+        }
+        return
+    }
     // Taken while the box is open. A path starts at the folder it was found in, with quotes for its shell.
     let path: Option<str> = if c is .WritePath(id) && same_place(app.asked, app.files_wanted()) && app.model.picker is .Some(p) { p.file(id) } else { .None }
     let session: Option<AgentSession> = if c is .ResumeSession(id) && app.model.picker is .Some(p) { p.session(id) } else { .None }
@@ -740,7 +749,7 @@ fn App.command(mut app: App, c: Command) needs { std.sys.Env, std.sys.Fs, std.sy
         // The release belongs to what is dragged, so nothing opens over it.
         .OpenPicker => { if app.drag is .None { app.model.picker = .Some(Picker.new(app.mac, app.settings.keys)) } }
         .OpenSearch => { if app.drag is .None { app.model.picker = .Some(Picker.places(app.model, app.home)) } }
-        .CloseMenu => {}
+        .CloseMenu | .SearchOnly(_) => {}
     }
 }
 
@@ -760,7 +769,7 @@ fn App.files_wanted(app: App) -> Option<FileAsk> {
     let .Some(open) = app.model.picker else { return .None }
     let .Some(id) = app.model.ws.focused_pane() else { return .None }
     let .Some(p) = app.model.pane(id) else { return .None }
-    file_ask(open.finds == .Places, open.words(), id, app.model.panes[p].ended, app.told_folder(p), app.model.panes[p].kind, std.os.target() is .Windows)
+    file_ask(open.shows(.Files), open.words(), id, app.model.panes[p].ended, app.told_folder(p), app.model.panes[p].kind, std.os.target() is .Windows)
 }
 
 /// Asks for the files of the text in the search when it or the place changes, and lists what has come.
@@ -821,15 +830,22 @@ fn App.join_finished(mut app: App) {
 
 // Agents' sessions.
 
-/// Reads the sessions once for each time the search opens, and lists what has come.
+/// Reads the sessions while the search shows them, and lists what has come. A reading left before it
+/// ended starts again from none; one that ended is not repeated until the box opens again.
 fn App.list_sessions(mut app: App) needs { std.sys.Env, std.sys.Fs, std.sys.Threads } {
-    if !(app.model.picker is .Some(open) && open.finds == .Places) {
+    let open = std.mem.replace(mut app.model.picker, .None)
+    let .Some(p) = move open else {
         app.stop_sessions()
         return
     }
-    let .Some(p) = std.mem.replace(mut app.model.picker, .None) else { return }
-    if !p.asked_sessions {
-        p.asked_sessions = true
+    if !p.shows(.Sessions) {
+        p.forget_sessions()
+        app.model.picker = .Some(move p)
+        app.stop_sessions()
+        return
+    }
+    if p.reading == .No {
+        p.reading = .Yes
         let claude = claude_folder(std.sys.Env.var("CLAUDE_CONFIG_DIR") ?? "", app.home)
         let codex = codex_folder(codex_home_here() ?? std.sys.Env.var("CODEX_HOME") ?? "", app.home)
         let older = std.mem.replace(mut app.sessions, AgentFinder.start(claude, codex, std.os.target() is .Windows))
@@ -840,6 +856,12 @@ fn App.list_sessions(mut app: App) needs { std.sys.Env, std.sys.Fs, std.sys.Thre
     let came: Vec<AgentSession> = if app.sessions is .Some(f) { f.take() } else { [] }
     if !came.is_empty() { app.dirty = true }
     for session in move came { p.add_session(move session, app.home) }
+    // Without a thread the system gave none, and nothing will come.
+    if p.reading == .Yes && (ended || app.sessions is .None) {
+        p.reading = .Done
+        // The text of an empty list changes.
+        app.dirty = true
+    }
     app.model.picker = .Some(move p)
     if ended { app.stop_sessions() }
 }
@@ -1189,7 +1211,8 @@ fn App.key(mut app: App, ev: ui.engine.HostEvent) needs { std.sys.Env, std.sys.F
     let open = std.mem.replace(mut app.model.picker, .None)
     if open is .Some(p) {
         app.dirty = true
-        let answer = p.key(ev.a)
+        let held = (ev.mods & ui.engine.MOD_REPEAT) != 0
+        let answer = p.key(ev.a, ui.terminal.mods_from_host_for(ev.mods, ui.terminal.HostPlatform.current()), held)
         // A command can need what the box holds, and closes it itself.
         if !(answer is .Close) { app.model.picker = .Some(move p) }
         if answer is .Run(c) { app.command(c) }
@@ -1255,7 +1278,7 @@ fn App.pointer_down(mut app: App, ev: ui.engine.HostEvent) needs { std.sys.Env, 
     app.finish_rename()
     let button = ui.engine.button_from_mods(ev.mods)
     if app.model.picker is .Some(p) {
-        let inside = picker_rect(app.model.w, app.model.h, p.found().len()).contains(app.x, app.y)
+        let inside = picker_rect(app.model.w, app.model.h, picker_head(p.finds), p.found().len()).contains(app.x, app.y)
         if !inside { app.command(.CloseMenu) } else if button == .Left { app.scene_input(ev) }
         return
     }
@@ -1504,7 +1527,7 @@ fn App.frame(mut app: App, now: u64) needs { std.sys.Env, std.sys.Fs, std.sys.Pr
         let open = std.mem.replace(mut app.model.picker, .None)
         if open is .Some(p) {
             p.refresh(app.model, app.home)
-            p.show_chosen(picker_rows(app.model.h))
+            p.show_chosen(picker_rows(app.model.h, picker_head(p.finds)))
             app.model.picker = .Some(move p)
         }
         app.fit_panes(now)

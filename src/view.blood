@@ -514,7 +514,8 @@ fn draw_menu(menu: Menu, w: f32, h: f32, p: Palette, mut v: ui.View<Command>) {
 
 fn draw_picker(p: Picker, w: f32, h: f32, look: Palette, mut v: ui.View<Command>) {
     let found = p.found()
-    let r = picker_rect(w, h, found.len())
+    let head = picker_head(p.finds)
+    let r = picker_rect(w, h, head, found.len())
     let shade = v.style(ui.Style { overlay: true })
     place(mut v, "picker_away", 0, Rect { x: 0.0, y: 0.0, w, h }, shade) { mut _v => {} }
     let card = v.style(card_style(look))
@@ -525,10 +526,11 @@ fn draw_picker(p: Picker, w: f32, h: f32, look: Palette, mut v: ui.View<Command>
     let faint = v.style(ui.Style { overlay: true, blocks_input: false, color: .Some(look.muted), font: ui.Font.sized(12.5, ui.FACE_REGULAR) })
     place(mut v, "picker", 0, r, card) { mut v =>
         draw_picker_head(p, found.len(), r.w, look, mut v)
-        fill(mut v, "picker_line", 0, Rect { x: 0.0, y: PICKER_HEAD, w: r.w, h: 1.0 }, look.line, 0.0)
+        if p.finds == .Places { draw_kinds(p.kind, r.w, row, chosen, look, mut v) }
+        fill(mut v, "picker_line", 0, Rect { x: 0.0, y: head, w: r.w, h: 1.0 }, look.line, 0.0)
         let wide = r.w - 10.0
         // The line under the typed text takes the first of the 6 points around the rows.
-        let top = PICKER_HEAD + 1.0
+        let top = head + 1.0
         if found.is_empty() {
             place(mut v, "picker_none", 0, Rect { x: 5.0, y: top, w: wide, h: PICKER_ROW }, ui.StyleId.none()) { mut v =>
                 v.row("text", ui.Box { h: .Fill, align: .Center, pad: ui.Insets.xy(10.0, 0.0) }) { mut v =>
@@ -536,7 +538,7 @@ fn draw_picker(p: Picker, w: f32, h: f32, look: Palette, mut v: ui.View<Command>
                 }
             }
         }
-        let end = std.num.min(found.len(), p.top + picker_rows(h))
+        let end = std.num.min(found.len(), p.top + picker_rows(h, head))
         for i in p.top..end {
             let at = found[i]
             let y = top + (i - p.top).to_f32() * PICKER_ROW
@@ -596,6 +598,25 @@ fn draw_picker(p: Picker, w: f32, h: f32, look: Palette, mut v: ui.View<Command>
     }
 }
 
+/// The row under the typed text that says what the search looks for, in the styles of the rows of the list.
+fn draw_kinds(kind: SearchKind, width: f32, other: ui.StyleId, chosen: ui.StyleId, look: Palette, mut v: ui.View<Command>) {
+    let font = ui.Font.sized(12.0, ui.FACE_REGULAR)
+    let ink = v.style(ui.Style { overlay: true, blocks_input: false, color: .Some(look.text), font })
+    let faint = v.style(ui.Style { overlay: true, blocks_input: false, color: .Some(look.muted), font })
+    for i in 0..SEARCH_KINDS.len() {
+        let one = SEARCH_KINDS[i]
+        let r = kind_rect(i, width)
+        place(mut v, "picker_kind", i, r, if one == kind { chosen } else { other }) { mut v =>
+            v.on_click(.SearchOnly(one))
+            let title = one.title()
+            let taken = v.measure_text(title, font)
+            place(mut v, "title", 0, Rect { x: (r.w - taken) / 2.0, y: 0.0, w: taken, h: r.h }, ui.StyleId.none()) { mut v =>
+                v.row("text", ui.Box { h: .Fill, align: .Center }) { mut v => v.text("t", title, if one == kind { ink } else { faint }) }
+            }
+        }
+    }
+}
+
 /// The width of a text that is still being cut. Blood measures what it has not seen between a few
 /// passes of the drawing, too few to ask for every cut, but the letters are the same in all of them.
 fn letters_width(text: str, font: ui.Font, mut v: ui.View<Command>) -> f32 {
@@ -622,7 +643,7 @@ fn draw_picker_head(p: Picker, found: u64, width: f32, look: Palette, mut v: ui.
         v.row("text", ui.Box { h: .Fill, align: .Center }) { mut v =>
             if p.text.is_empty() {
                 v.text("caret", "▏", ink)
-                v.text("t", if p.finds == .Actions { "Search actions" } else { "Search tabs, groups and files" }, faint)
+                v.text("t", p.asks(), faint)
             } else {
                 v.text("t", ui.tokens.fit("${p.text}▏", std.f32.max(1.0, room / (13.0 * 0.54)).to_u64(), .Left), ink)
             }

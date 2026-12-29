@@ -25,7 +25,7 @@ A light terminal with vertical and horizontal tabs, tab groups and split panes, 
 - A command palette: type part of an action's name and run it.
 - A search box for your tabs and groups: type part of a name, a folder or a shell and go there.
   It also finds files under the folder of the pane. It finds your Claude Code and Codex sessions too,
-  and resumes one in a new tab. It is always in view at the top.
+  and resumes one in a new tab. It is always in view at the top, and you can narrow it to one kind.
 - New tabs and panes open in the folder you are in. WSL, and plain sh outside Linux, do not report it.
 - Your tabs, groups, panes, folders, text size and layout come back when you reopen it. Each shell
   starts when you first look at its tab, so remembered tabs cost next to nothing.
@@ -100,6 +100,10 @@ pane was opened with, and does not press Enter, which is handy for giving a file
 at 200 files; type more to narrow it. It finds no files in WSL, in a shell Trama does not know, or in a
 network folder without a drive letter, such as `\\server\share`.
 
+Under the text of the search, *All*, *Tabs*, *Files* and *Sessions* choose what it looks for. Click
+one, or go through them with Tab and Shift+Tab while you type. What you typed stays, and *Tabs* lists
+groups too. The search opens with *All* every time.
+
 The search also lists your Claude Code and Codex sessions together, newest first, up to 1,000, by
 title and folder, and each row says which agent it is from. Choosing one opens a new tab in its
 folder with your usual shell and runs `claude --resume` or `codex resume` there. If Trama already
@@ -116,10 +120,12 @@ in `~/.claude/projects`, or in `projects` in the folder `CLAUDE_CONFIG_DIR` name
 folder and, without a title, the last message. Of Codex, it reads its list of names,
 `session_index.jsonl`, and the start of the newest session files in `~/.codex/sessions`, packed ones
 too, for each title and folder and, without a name, the first message. When `CODEX_HOME` names a
-folder, Trama looks there instead of in `~/.codex`. All of it stays on this computer: Trama sends none
-of it and writes no title or id to any file. Your shell can keep the command, with the id, in its own
-history, and the new tab's folder is remembered like that of any tab. Neither agent's session files
-are a public format, so a new version of one can leave its sessions out of the list.
+folder, Trama looks there instead of in `~/.codex`. It stops reading sessions while only tabs or
+files are searched, and files are looked for only with *All* or *Files*. All of it stays on this
+computer: Trama sends none of it and writes no title or id to any file. Your shell can keep the
+command, with the id, in its own history, and the new tab's folder is remembered like that of any
+tab. Neither agent's session files are a public format, so a new version of one can leave its sessions
+out of the list.
 
 The button beside **+** makes a new group with a new tab in it; type its name and press Enter. Rest
 the pointer on a button to see what it does. The gear beside the buttons at the top opens the
