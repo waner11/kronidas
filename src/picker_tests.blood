@@ -1143,6 +1143,19 @@ test "leaving the sessions stops looking in conversations and a finished one sta
         assert !p.talk_ready(later * 3) && p.talking == .Done && labels(p) == "New talk"
     }
 
+    // Leaving during the wait does not make it shorter, and two letters start nothing on the way back.
+    for (text, starts) in [("wombat", true), ("wo", false)] {
+        let p = search(m, text)
+        add_sessions(mut p, m, three_talks())?
+        p.reading = .Done
+        assert !p.talk_ready(0)
+        p.choose_kind(.Tabs)
+        assert !p.talk_ready(TALK_AFTER / 3)
+        p.choose_kind(.All)
+        assert !p.talk_ready(TALK_AFTER / 2) && !p.talk_ready(TALK_AFTER - 1)
+        assert p.talk_ready(TALK_AFTER) == starts
+    }
+
     let actions_box = typed("focus")
     add_sessions(mut actions_box, m, three_talks())?
     actions_box.reading = .Done

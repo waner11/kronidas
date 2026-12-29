@@ -174,6 +174,15 @@ test "the line starts near the word and is plain" {
     }
 }
 
+/// Packed without a checksum, so the last bytes are those of the closing block.
+priv fn packed_bare(text: str) -> Vec<u8> fails { std.compress.zstd.EncodeError } {
+    let packed: Vec<u8> = []
+    let encoder = std.compress.zstd.Encoder.with_options(std.compress.zstd.EncodeOptions { window_log: 21, checksum: false })
+    encoder.push(std.bytes.of_str(text), mut packed)
+    encoder.finish(mut packed)?
+    packed
+}
+
 test "a file is read to its end, packed or not" {
     provide { std.sys.MemFs } {
         std.sys.Fs.make_dir_all("/s/folder.jsonl")?
@@ -198,6 +207,13 @@ test "a file is read to its end, packed or not" {
             assert small.len() < 262144
             std.sys.Fs.write("/s/dense.jsonl.zst", small)?
             assert heard_in_file("/s/dense.jsonl.zst", agent, "wombat") == "the last wombat"
+
+            // Cut before its last three bytes, so the file is over while the end of a block has not been given.
+            let last = person_line(agent, "the last wombat")
+            let cut = packed_bare("short\n")?
+            cut.append_copy(packed_bare("${std.text.repeat("y", 1048576 - last.len() - 1)}\n$last")?)
+            std.sys.Fs.write("/s/cut.jsonl.zst", cut[0..cut.len() - 3].to_vec())?
+            assert heard_in_file("/s/cut.jsonl.zst", agent, "wombat") == "the last wombat"
 
             // What was found before an error counts.
             let spoiled = packed_in_parts("${person_line(agent, "an early wombat")}\n")?

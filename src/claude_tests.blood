@@ -232,6 +232,7 @@ test "what the person and Claude Code wrote counts and nothing else" {
         (r#"{"type":"user","message":{"role":"user"}}"#, ""),
         (r#"{"type":"user","message":{"role":"user","content":7}}"#, ""),
         (r#"{"type":"user","message":{"role":"user","content":"hello"},"cwd":"/w""#, ""),
+        (r#"{"type":"user","isMeta":false,"isCompactSummary":false,"isSidechain":false,"message":{"content":"hello"},"cwd":"/w""#, ""),
         (r#"{"type":"user","message":{"role":"user","content":"hel"#, ""),
         (r#"no JSON "user""#, ""),
         ("", ""),
