@@ -128,6 +128,19 @@ test "a shortcut given to an action is taken from the others" {
     assert s.problems.len() == 1
 }
 
+test "the shortcuts in use are those of the settings" {
+    for (mac, usual) in [(false, "Ctrl+Shift+S"), (true, "Cmd+S")] {
+        let s = Settings.parse("", mac)?
+        assert shortcuts_of(.OpenSearch, s.keys, mac) == [usual.clone()]
+    }
+    let two = Settings.parse("[keys]\nsearch = [\"f2\", \"ctrl+alt+s\"]", false)?
+    assert shortcuts_of(.OpenSearch, two.keys, false) == ["F2", "Ctrl+Alt+S"]
+    let none = Settings.parse("[keys]\nsearch = []", false)?
+    assert shortcuts_of(.OpenSearch, none.keys, false).is_empty()
+    let taken = Settings.parse("[keys]\nfind = \"ctrl+shift+s\"", false)?
+    assert shortcuts_of(.OpenSearch, taken.keys, false).is_empty() && shortcuts_of(.Find, taken.keys, false) == ["Ctrl+Shift+S"]
+}
+
 test "the file made for a new person says what the usual settings are" {
     for mac in [false, true] {
         let text = settings_template(mac, !mac)

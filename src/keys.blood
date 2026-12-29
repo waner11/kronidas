@@ -69,6 +69,13 @@ pub fn usual_keys(mac: bool) -> Vec<Binding> {
     out
 }
 
+/// The shortcuts in use for an action, as a person reads them.
+pub fn shortcuts_of(command: Command, keys: Vec<Binding>, mac: bool) -> Vec<str> {
+    let out: Vec<str> = []
+    for b in keys { if b.command == command { out.push(b.chord.text(mac)) } }
+    move out
+}
+
 /// Reads a shortcut such as `ctrl+shift+t`. `.None` when it cannot be read, or when it is a key
 /// that types something, which would make that character impossible to type.
 pub fn Chord.parse(text: str) -> Option<Chord> {
