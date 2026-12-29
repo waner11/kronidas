@@ -56,3 +56,44 @@ test "the pointer finds the row a person sees" {
     assert plain.point(2.0, false) == .Some(2.0)
     assert plain.point(400.0, true) == .Some(400.0)
 }
+
+test "small turns of the wheel add up to notches and a change of direction starts over" {
+    let down = Wheel.new()
+    for _ in 0..7u64 { assert down.turn(-48) == 0 }
+    assert down.turn(-48) == -1
+    let up = Wheel.new()
+    for _ in 0..7u64 { assert up.turn(48) == 0 }
+    assert up.turn(48) == 1
+
+    let one_down = Wheel.new()
+    assert one_down.turn(-384) == -1
+    let one_up = Wheel.new()
+    assert one_up.turn(384) == 1
+
+    // What is left over counts towards the next notch.
+    let far_down = Wheel.new()
+    assert far_down.turn(-900) == -2
+    assert far_down.turn(-251) == 0
+    assert far_down.turn(-1) == -1
+    let far_up = Wheel.new()
+    assert far_up.turn(900) == 2
+    assert far_up.turn(252) == 1
+
+    // It does not count against a turn the other way.
+    let back_down = Wheel.new()
+    assert back_down.turn(300) == 0
+    assert back_down.turn(-384) == -1
+    let back_up = Wheel.new()
+    assert back_up.turn(-300) == 0
+    assert back_up.turn(384) == 1
+
+    // No distance is no change of direction.
+    let still_down = Wheel.new()
+    assert still_down.turn(-300) == 0
+    assert still_down.turn(0) == 0
+    assert still_down.turn(-84) == -1
+    let still_up = Wheel.new()
+    assert still_up.turn(300) == 0
+    assert still_up.turn(0) == 0
+    assert still_up.turn(84) == 1
+}

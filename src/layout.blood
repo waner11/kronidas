@@ -226,6 +226,28 @@ pub fn scroll_to_show(ws: Workspace, strip: Strip, side_w: f32, w: f32, h: f32, 
     at
 }
 
+/// One notch of a usual wheel on Windows and X11, 24 points, in the sixteenths the window counts in.
+priv const NOTCH: i32 = 384
+
+/// Adds up the turns of the wheel, as a touchpad sends a single swipe as many small events.
+@derive(Copy)
+pub struct Wheel {
+    /// How far it has turned since the last whole notch.
+    turned: i32
+}
+
+pub fn Wheel.new() -> Wheel { Wheel { turned: 0 } }
+
+/// The whole notches that `by` completes, below zero for down.
+pub fn Wheel.turn(mut w: Wheel, by: i32) -> i32 {
+    // Turning back starts over, so that the first notch the other way counts.
+    if (by < 0 && w.turned > 0) || (by > 0 && w.turned < 0) { w.turned = 0 }
+    w.turned += by
+    let notches = w.turned / NOTCH
+    w.turned -= notches * NOTCH
+    notches
+}
+
 fn in_group(ws: Workspace, id: TabId) -> bool {
     if ws.tab_index(id) is .Some(i) { ws.tabs[i].group is .Some } else { false }
 }
