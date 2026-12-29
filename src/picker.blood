@@ -101,7 +101,7 @@ priv fn picker_pane(m: Model, id: PaneId, home: str) -> PickerPane {
     PickerPane { id, folder: move folder, shown: move shown, shell: m.shell_of(id) }
 }
 
-/// The places in `items` of those that hold every word typed.
+/// The indices in `items` of those that hold every word typed.
 pub fn Picker.found(p: Picker) -> Vec<u64> {
     let words = p.words()
     let out: Vec<u64> = []

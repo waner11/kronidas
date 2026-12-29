@@ -353,6 +353,11 @@ test "the search goes to the pane that has the typed words" {
 
     m.ws.tabs[3].focused = right
     assert search(m, "srv").command_of(4) == .GoTo(.Pane(right))
+
+    let .Some(last) = m.ws.split(right, .Row) else { fail NotFound {} }
+    m.waiting.push(Waiting { id: last, folder: "C:\\Srv\\right", shell: "bash" })
+    m.ws.tabs[3].focused = left
+    assert search(m, "right").command_of(4) == .GoTo(.Pane(right))
 }
 
 test "the search shows where the folders of two tabs with the same name differ" {
@@ -361,8 +366,11 @@ test "the search shows where the folders of two tabs with the same name differ" 
     assert p.folder_text(2, 12).starts_with("…one/") && p.folder_text(3, 12).starts_with("…two/")
     assert p.folder_text(2, 40) == "/w/one/backend/api" && p.folder_text(3, 40) == "/w/two/backend/api"
 
-    let alone = Picker.places(tabs_in([("far", "/a/very/long/way/to/here", "bash")]), "/home/ana").folder_text(0, 10)
-    assert alone.starts_with("…") && alone.ends_with("here")
+    // Neither another name nor the same folder is a reason to show another part.
+    for (name, folder) in [("other", "/b/here"), ("far", "/a/very/long/way/to/here")] {
+        let p = Picker.places(tabs_in([("far", "/a/very/long/way/to/here", "bash"), (name.clone(), folder.clone(), "bash")]), "/home/ana")
+        assert p.folder_text(0, 10) == "…y/to/here"
+    }
 
     let inside = Picker.places(tabs_in([("p", "/p", "bash"), ("p", "/p/sub", "bash")]), "/home/ana")
     assert inside.folder_text(0, 5) != inside.folder_text(1, 5)
@@ -395,11 +403,11 @@ test "the search keeps its place while tabs close" {
     api.step(true)
     let _ = some.ws.close_tab(some.ws.tabs[0].id)
     api.refresh(some, "/home/ana")
-    assert api.text == "api" && api.at == 1 && found_ids(api)[1] == some.ws.tabs[1].id.raw
+    assert api.items.len() == 4 && api.text == "api" && api.at == 1 && found_ids(api)[1] == some.ws.tabs[1].id.raw
     let _ = some.ws.close_tab(some.ws.tabs[1].id)
     let _ = some.ws.close_tab(some.ws.tabs[0].id)
     api.refresh(some, "/home/ana")
-    assert api.text == "api" && api.at == 0 && api.found().is_empty()
+    assert api.items.len() == 1 && api.text == "api" && api.at == 0 && api.found().is_empty()
 
     let slow = Picker.places(four_places(), "/home/ana")
     for _ in 0..7u64 { slow.scroll(-48) }
@@ -421,6 +429,8 @@ test "a key held in the palette does not act in the search it opened" {
     let held = Held.new()
     held.press(ui.engine.HOST_KEY_ENTER, .Some(.Actions))
     assert held.repeats(.Some(.Actions)) && !held.repeats(.Some(.Places)) && !held.repeats(.None)
+    held.press(ui.engine.HOST_KEY_DOWN, .Some(.Places))
+    assert held.repeats(.Some(.Places)) && !held.repeats(.None)
 }
 
 test "the search has a shortcut of its own and the palette lists it" {

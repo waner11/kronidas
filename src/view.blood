@@ -499,37 +499,63 @@ fn draw_picker(p: Picker, w: f32, h: f32, look: Palette, mut v: ui.View<Command>
                 v.on_click(p.command_of(at))
                 let font = ui.Font.sized(12.5, ui.FACE_REGULAR)
                 let cells = std.f32.max(1.0, wide / 2.0 / (12.5 * 0.54)).to_u64()
-                let keys = ui.tokens.fit(p.items[at].note, cells, .Right)
-                let taken = if keys.is_empty() { 0.0 } else { v.measure_text(keys, font) }
+                let note = ui.tokens.fit(p.items[at].note, cells, .Right)
+                let taken = if note.is_empty() { 0.0 } else { v.measure_text(note, font) }
                 // The muted color cannot be read over the accent.
                 let soft = if i == p.at { ink } else { faint }
-                if !keys.is_empty() {
-                    place(mut v, "keys", 0, Rect { x: wide - 10.0 - taken, y: 0.0, w: taken, h: PICKER_ROW }, ui.StyleId.none()) { mut v =>
-                        v.row("text", ui.Box { h: .Fill, align: .Center }) { mut v => v.text("t", keys, soft) }
+                if !note.is_empty() {
+                    place(mut v, "note", 0, Rect { x: wide - 10.0 - taken, y: 0.0, w: taken, h: PICKER_ROW }, ui.StyleId.none()) { mut v =>
+                        v.row("text", ui.Box { h: .Fill, align: .Center }) { mut v => v.text("t", note, soft) }
                     }
                 }
                 // From the left margin to 12 points short of the note.
                 let room = wide - 32.0 - taken
                 let has_folder = !p.folder_text(at, wide.to_u64()).is_empty()
                 let most = if has_folder { room / 2.0 } else { room }
-                let label = if v.measure_text(p.items[at].label, font) <= most {
-                    p.items[at].label.clone()
-                } else {
-                    ui.tokens.fit(p.items[at].label, std.f32.max(1.0, most / (12.5 * 0.54)).to_u64(), .Right)
-                }
+                let label = p.items[at].label.clone()
                 let used = v.measure_text(label, font)
+                if used > most {
+                    let n = std.f32.max(1.0, most / (12.5 * 0.54)).to_u64()
+                    label = ui.tokens.fit(p.items[at].label, n, .Right)
+                    used = letters_width(label, font, mut v)
+                    // Capitals are wider than the usual letter.
+                    while n > 1 && used > most {
+                        n -= 1
+                        label = ui.tokens.fit(p.items[at].label, n, .Right)
+                        used = letters_width(label, font, mut v)
+                    }
+                }
                 v.row("text", ui.Box { h: .Fill, align: .Center, pad: ui.Insets.xy(10.0, 0.0) }) { mut v =>
                     v.text("t", label, ink)
                 }
                 let left = room - used - 10.0
                 if has_folder && left >= 12.5 * 0.54 {
+                    let n = (left / (12.5 * 0.54)).to_u64()
+                    let folder = p.folder_text(at, n)
+                    while n > 1 && letters_width(folder, font, mut v) > left {
+                        n -= 1
+                        folder = p.folder_text(at, n)
+                    }
                     place(mut v, "path", 0, Rect { x: 20.0 + used, y: 0.0, w: left, h: PICKER_ROW }, ui.StyleId.none()) { mut v =>
-                        v.row("text", ui.Box { h: .Fill, align: .Center }) { mut v => v.text("t", p.folder_text(at, (left / (12.5 * 0.54)).to_u64()), soft) }
+                        v.row("text", ui.Box { h: .Fill, align: .Center }) { mut v => v.text("t", folder, soft) }
                     }
                 }
             }
         }
     }
+}
+
+/// The width of a text that is still being cut. Blood measures what it has not seen between a few
+/// passes of the drawing, too few to ask for every cut, but the letters are the same in all of them.
+fn letters_width(text: str, font: ui.Font, mut v: ui.View<Command>) -> f32 {
+    let width: f32 = 0.0
+    let from: u64 = 0
+    for i in 1..text.len() + 1 {
+        if i < text.len() && !text.is_char_boundary(i) { continue }
+        width += v.measure_text(text[from..i], font)
+        from = i
+    }
+    width
 }
 
 /// What has been typed and, at the right, which of the rows found is chosen.
