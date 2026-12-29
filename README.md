@@ -25,7 +25,8 @@ A light terminal with vertical and horizontal tabs, tab groups and split panes, 
 - A command palette: type part of an action's name and run it.
 - A search box for your tabs and groups: type part of a name, a folder or a shell and go there.
   It also finds files under the folder of the pane. It finds your Claude Code and Codex sessions too,
-  and resumes one in a new tab. It is always in view at the top, and you can narrow it to one kind.
+  by title, folder or anything said in them, and resumes one in a new tab. It is always in view at the
+  top, and you can narrow it to one kind.
 - New tabs and panes open in the folder you are in. WSL, and plain sh outside Linux, do not report it.
 - Your tabs, groups, panes, folders, text size and layout come back when you reopen it. Each shell
   starts when you first look at its tab, so remembered tabs cost next to nothing.
@@ -116,17 +117,28 @@ as your usual shell, neither agent finds the sessions kept on Windows. Sessions 
 and archived ones are not listed. A Claude Code conversation that you brought into Codex shows twice,
 once for each agent, because each can go on with its own copy.
 
+With three letters or more, a moment after you stop typing, the search also looks in the
+conversations of the sessions it lists, newest first. Every word has to be in the conversation, in any
+message. Sessions found this way come after everything else, with the line that matched in place of
+the folder. While it looks, the count says `searching…`, and a box with no row yet says what it is
+looking for. Only what you and the agent wrote counts, not the output of tools or what is attached.
+Claude Code keeps what you type while it is still working as an attachment, so that is not found
+either. Only *All* and *Sessions* do this. It starts over when you change the text, and stops when you
+close the box or choose something.
+
 When you open the search, Trama reads the start and the end of the newest Claude Code session files
 in `~/.claude/projects`, or in `projects` in the folder `CLAUDE_CONFIG_DIR` names, for each title and
 folder and, without a title, the last message. Of Codex, it reads its list of names,
 `session_index.jsonl`, and the start of the newest session files in `~/.codex/sessions`, packed ones
 too, for each title and folder and, without a name, the first message. When `CODEX_HOME` names a
-folder, Trama looks there instead of in `~/.codex`. It stops reading sessions while only tabs or
-files are searched, and files are looked for only with *All* or *Files*. All of it stays on this
-computer: Trama sends none of it and writes no title or id to any file. Your shell can keep the
-command, with the id, in its own history, and the new tab's folder is remembered like that of any
-tab. Neither agent's session files are a public format, so a new version of one can leave its sessions
-out of the list.
+folder, Trama looks there instead of in `~/.codex`. Looking for words in conversations reads more:
+the files of the listed sessions that the title and folder leave out, in pieces and, if need be, to
+the end, again each time it looks. Trama keeps no index of them and writes nothing of what was said to
+disk. It stops reading sessions while only tabs or files are searched, and files are looked for only
+with *All* or *Files*. All of it stays on this computer: Trama sends none of it and writes no title or
+id to any file. Your shell can keep the command, with the id, in its own history, and the new tab's
+folder is remembered like that of any tab. Neither agent's session files are a public format, so a new
+version of one can leave its sessions out of the list.
 
 The button beside **+** makes a new group with a new tab in it; type its name and press Enter. Rest
 the pointer on a button to see what it does. The gear beside the buttons at the top opens the
@@ -248,7 +260,9 @@ Blood is pre-alpha and changes without notice, so `package.blood` pins the exact
 | `src/agent.blood` | What the sessions of any agent need: finding the newest, the folder and the command that resumes one |
 | `src/claude.blood` | Reading a Claude Code session |
 | `src/codex.blood` | Reading a Codex session, packed or not |
+| `src/talk.blood` | Looking for words in the conversation of a session |
 | `src/agent_finder.blood` | The thread that reads the sessions |
+| `src/talk_finder.blood` | The thread that looks in the conversations |
 | `src/resume.blood` | When a session is resumed, and when it is over |
 | `src/command.blood` | What a person can ask for |
 | `src/keys.blood` | The shortcut of each action, and reading and matching them |

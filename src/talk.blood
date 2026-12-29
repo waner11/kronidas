@@ -1,0 +1,211 @@
+/// Finds words in the conversation of a session. Its file can have gigabytes that are no conversation,
+/// so it is read in pieces and only the line being read is kept.
+namespace trama
+
+/// The longest line that is kept, without what its pictures hold. Longer ones hold what tools gave, and
+/// are passed over.
+priv const TALK_LINE: u64 = 4194304
+
+/// What comes before a picture in a line of Claude Code. Quotes inside a text are escaped, so no text
+/// has it.
+priv const PICTURE_MARK: str = "\"data\":\""
+
+/// How much of a file is read at a time.
+priv const TALK_PIECE: u64 = 262144
+
+/// How much one step unpacks.
+priv const TALK_STEP: u64 = 1048576
+
+/// The largest window of a packed file.
+priv const TALK_WINDOW: u64 = 8388608
+
+/// The most letters shown before the word.
+priv const LETTERS_BEFORE: u64 = 12
+
+/// A search for words in one conversation, which comes in pieces cut anywhere.
+struct TalkHunt {
+    priv agent: Agent
+    /// In lower case.
+    priv words: Vec<str>
+    /// Which of `words` have been said.
+    priv seen: Vec<bool>
+    /// The line to show and how many of the words are in it.
+    priv best: str
+    priv held: u64
+    /// The start of a line whose end has not come.
+    priv start: Vec<u8>
+    /// Whether the rest of the current line is passed over, because it is too long.
+    priv passing: bool
+}
+
+fn TalkHunt.new(agent: Agent, words: Vec<str>) -> TalkHunt {
+    TalkHunt { agent, words: words.clone(), seen: words.map { _ => false }, best: "", held: 0, start: [], passing: false }
+}
+
+/// Goes through the next piece. It stops at the message that completes the words, so that where the
+/// pieces are cut never changes the line that is found.
+fn TalkHunt.take(mut h: TalkHunt, piece: [u8]) {
+    let at: u64 = 0
+    while at < piece.len() && !h.has_all() {
+        let to = std.bytes.find_byte(piece, at, piece.len(), '\n')
+        let part = piece[at..to]
+        let ends = to < piece.len()
+        at = if ends { to + 1 } else { to }
+        if h.passing {
+            h.passing = !ends
+        } else if ends && h.start.is_empty() && part.len() <= TALK_LINE {
+            h.look_at(part)
+        } else {
+            h.start.push_bytes(part)
+            // Codex keeps no pictures in its messages, and has many long lines of tools.
+            if h.start.len() > TALK_LINE && h.agent is .Claude { h.start = without_data(h.start) }
+            if h.start.len() > TALK_LINE {
+                h.start = []
+                h.passing = !ends
+            } else if ends {
+                h.end()
+            }
+        }
+    }
+}
+
+/// The start of a line without what its pictures hold. More of the last one can still come, and it goes
+/// the next time.
+priv fn without_data(line: [u8]) -> Vec<u8> {
+    let kept: Vec<u8> = []
+    let at: u64 = 0
+    while at < line.len() {
+        let mark = std.bytes.find(line, at, line.len(), PICTURE_MARK)
+        let from = std.num.min(mark + PICTURE_MARK.len(), line.len())
+        kept.push_bytes(line[at..from])
+        let quote = std.bytes.find_byte(line, from, line.len(), '"')
+        // A picture has no escapes. Cutting one in two would break the line.
+        at = std.bytes.find_byte(line, from, quote, '\\')
+    }
+    kept
+}
+
+/// Looks at the line that was kept, whose end has come. The last one of a file can have no newline.
+fn TalkHunt.end(mut h: TalkHunt) {
+    let line = std.mem.take(mut h.start)
+    if !h.has_all() { h.look_at(line) }
+}
+
+fn TalkHunt.has_all(h: TalkHunt) -> bool {
+    for seen in h.seen { if !seen { return false } }
+    true
+}
+
+/// The line to show, once every word has been said.
+fn TalkHunt.found(h: TalkHunt) -> Option<str> {
+    if h.has_all() && h.held > 0 { .Some(h.best.clone()) } else { .None }
+}
+
+priv fn TalkHunt.look_at(mut h: TalkHunt, line: [u8]) {
+    let message = match h.agent {
+        .Claude => claude_message(line),
+        .Codex => codex_message(line),
+    }
+    let lower = std.text.lower(message)
+    let any = false
+    for i in 0..h.words.len() {
+        if lower.contains(h.words[i]) {
+            h.seen[i] = true
+            any = true
+        }
+    }
+    if !any { return }
+    for text in message.split("\n") {
+        let held = words_in(std.text.lower(text), h.words)
+        if held > h.held {
+            h.held = held
+            h.best = line_near(text, h.words)
+        }
+    }
+}
+
+priv fn words_in(lower: str, words: Vec<str>) -> u64 {
+    let n: u64 = 0
+    for word in words { if lower.contains(word) { n += 1 } }
+    n
+}
+
+/// `line` as plain text that starts a little before the first of `words` in it, with `…` when that
+/// leaves something out.
+priv fn line_near(line: str, words: Vec<str>) -> str {
+    let plain = plain_text(line, std.u64.MAX)
+    let lower = std.text.lower(plain)
+    let first = lower.len()
+    for word in words { first = std.num.min(first, lower.find(word) ?? lower.len()) }
+    // A letter can have another length in lower case, so the place is carried over in letters.
+    let before = if first < lower.len() { std.text.char_count(lower[0..first]) } else { 0 }
+    if before <= LETTERS_BEFORE { return plain_text(plain, TITLE_MOST) }
+    let earliest = before - LETTERS_BEFORE
+    let from: u64 = 0
+    let letters: u64 = 0
+    let after_space = false
+    for (at, c) in plain.char_indices() {
+        if letters == before { break }
+        if letters == earliest { from = at }
+        if letters >= earliest && after_space {
+            from = at
+            break
+        }
+        after_space = c == ' '
+        letters += 1
+    }
+    "…${plain_text(plain[from..plain.len()], TITLE_MOST)}"
+}
+
+priv fn talk_unpacker() -> std.compress.zstd.Decoder {
+    std.compress.zstd.Decoder.with_options(std.compress.zstd.DecodeOptions {
+        max_out: std.u64.MAX, max_window: TALK_WINDOW, reject_large_window: false,
+    })
+}
+
+/// The line of a session's file that holds the most of `words`, when its conversation holds them all.
+/// `words` are in lower case. `going` is asked often, and nothing is found once it says no.
+priv fn talk_line(path: str, agent: Agent, words: Vec<str>, going: () -> bool) -> Option<str> needs { std.sys.Fs } {
+    let fd = std.sys.Fs.open(path, .ReadNonBlockNoFollow) catch { std.sys.IoError { .. } => { return .None } }
+    defer std.sys.Fs.close_quiet(move fd)
+    let file = std.sys.Fs.stat_fd(fd) catch { std.sys.IoError { .. } => { return .None } }
+    if !(file.kind is .File) { return .None }
+    let packed = path.ends_with(".zst")
+    let decoder = talk_unpacker()
+    let hunt = TalkHunt.new(agent, words)
+    let read: u64 = 0
+    let piece: Vec<u8> = []
+    let used: u64 = 0
+    // Whether the last step gave something, since the decoder can then hold more.
+    let gave = false
+    let out: Vec<u8> = []
+    while !hunt.has_all() {
+        if !going() { return .None }
+        if used == piece.len() && !gave {
+            if read == file.len { break }
+            let size = std.num.min(TALK_PIECE, file.len - read)
+            piece = std.sys.Fs.read_exact_at(fd, read, size) catch { std.sys.IoError { .. } => { break } }
+            read += size
+            used = 0
+        }
+        if !packed {
+            hunt.take(piece)
+            used = piece.len()
+            continue
+        }
+        let step: Option<(u64, u64)> = try { .Some(decoder.push_bounded(piece[used..piece.len()], TALK_STEP, mut out)?) } catch {
+            std.compress.zstd.Error.BadMagic | std.compress.zstd.Error.Corrupt | std.compress.zstd.Error.OutputTooLarge
+            | std.compress.zstd.Error.UnsupportedDict | std.compress.zstd.Error.DictMismatch | std.compress.zstd.Error.WindowTooLarge
+            | std.compress.zstd.Error.ChecksumMismatch | std.compress.zstd.Error.Truncated => .None
+        }
+        // What came out before an error counts.
+        hunt.take(out)
+        out.clear()
+        let .Some((taken, given)) = step else { break }
+        if taken == 0 && given == 0 && used < piece.len() { break }
+        used += taken
+        gave = given > 0
+    }
+    hunt.end()
+    hunt.found()
+}

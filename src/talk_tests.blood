@@ -1,0 +1,319 @@
+namespace trama
+
+/// A message of the person as each agent writes it. `text` is the inside of a text in JSON.
+priv fn person_line(agent: Agent, text: str) -> str {
+    match agent {
+        .Claude => claude_line("user", "{\"role\":\"user\",\"content\":\"$text\"}", ""),
+        .Codex => codex_said(text),
+    }
+}
+
+/// A message of the agent.
+priv fn agent_line(agent: Agent, text: str) -> str {
+    match agent {
+        .Claude => claude_line("assistant", "{\"role\":\"assistant\",\"content\":[{\"type\":\"text\",\"text\":\"$text\"}]}", ""),
+        .Codex => codex_answered(text),
+    }
+}
+
+/// The result of a tool, with `text` in it.
+priv fn tool_line(agent: Agent, text: str) -> str {
+    match agent {
+        .Claude => claude_line("user", "{\"role\":\"user\",\"content\":[{\"tool_use_id\":\"t\",\"type\":\"tool_result\",\"content\":\"$text\"}]}", ""),
+        .Codex => codex_line("response_item", "{\"type\":\"function_call_output\",\"output\":\"$text\"}"),
+    }
+}
+
+/// What a search for `words` finds in `text`, given in pieces of `size`, or `—`.
+priv fn heard(agent: Agent, words: str, text: [u8], size: u64) -> str {
+    let hunt = TalkHunt.new(agent, words.split(" "))
+    let at: u64 = 0
+    while at < text.len() {
+        let to = std.num.min(at + size, text.len())
+        hunt.take(text[at..to])
+        at = to
+    }
+    hunt.end()
+    hunt.found() ?? "—"
+}
+
+/// What a search finds in the file at `path`, or `—`.
+priv fn heard_in_file(path: str, agent: Agent, words: str) -> str needs { std.sys.Fs } {
+    talk_line(path, agent, words.split(" "), || -> bool { true }) ?? "—"
+}
+
+test "words split between two pieces are found" {
+    for agent in [Agent.Claude, Agent.Codex] {
+        let lines = "${person_line(agent, "hello")}\n${agent_line(agent, "one Ñandú here")}\n${person_line(agent, "bye")}"
+        let text = std.bytes.of_str(lines)
+        for cut in 0..text.len() + 1 {
+            let hunt = TalkHunt.new(agent, ["ñandú"])
+            hunt.take(text[0..cut])
+            hunt.take(text[cut..text.len()])
+            hunt.end()
+            assert (hunt.found() ?? "—") == "one Ñandú here"
+        }
+        // Every way of ending a line, a byte at a time.
+        assert heard(agent, "bye", std.bytes.of_str("$lines\n"), 1) == "bye"
+        assert heard(agent, "ñandú bye", std.bytes.of_str(lines.replace("\n", "\r\n")), 1) == "one Ñandú here"
+    }
+}
+
+test "a line that is too long is passed over and the next ones count" {
+    let piece: u64 = 262144
+    for agent in [Agent.Claude, Agent.Codex] {
+        let long = person_line(agent, "wombat ${std.text.repeat("x", 5242880)}")
+        let next = agent_line(agent, "a wombat after")
+        for size in [piece, 8388608] {
+            assert heard(agent, "wombat", std.bytes.of_str("$long\n"), size) == "—"
+            assert heard(agent, "wombat", std.bytes.of_str(long), size) == "—"
+            assert heard(agent, "wombat", std.bytes.of_str("$long\n$next\n"), size) == "a wombat after"
+        }
+        // The newline that ends the long line is the first byte of a piece.
+        let hunt = TalkHunt.new(agent, ["wombat"])
+        let bytes = std.bytes.of_str(long)
+        let at: u64 = 0
+        while at < bytes.len() {
+            let to = std.num.min(at + piece, bytes.len())
+            hunt.take(bytes[at..to])
+            assert hunt.start.len() <= 4194304
+            at = to
+        }
+        assert hunt.start.len() <= piece
+        hunt.take(std.bytes.of_str("\n$next"))
+        hunt.end()
+        assert (hunt.found() ?? "—") == "a wombat after"
+
+        // The longest line that counts, and one byte more.
+        let room = 4194304 - person_line(agent, "wombat ").len()
+        for (more, found) in [(0u64, true), (1u64, false)] {
+            let line = person_line(agent, "wombat ${std.text.repeat("x", room + more)}")
+            assert line.len() == 4194304 + more
+            for size in [piece, 8388608] {
+                assert (heard(agent, "wombat", std.bytes.of_str("$line\n"), size) != "—") == found
+                assert (heard(agent, "wombat", std.bytes.of_str(line), size) != "—") == found
+            }
+        }
+    }
+}
+
+/// A message of the person to Claude Code with `before`, `images` pictures and `after`.
+priv fn pictures_line(before: str, images: u64, after: str) -> str {
+    let data = std.text.repeat("iVBORw0K", 87500)
+    let image = "{\"type\":\"image\",\"source\":{\"type\":\"base64\",\"media_type\":\"image/png\",\"data\":\"$data\"}},"
+    let (first, last) = ("{\"type\":\"text\",\"text\":\"$before\"},", "{\"type\":\"text\",\"text\":\"$after\"}")
+    claude_line("user", "{\"role\":\"user\",\"content\":[$first${std.text.repeat(image, images)}$last]}", "")
+}
+
+test "the text beside big pictures counts" {
+    let line = pictures_line("a wombat before", 8, "a bilby after")
+    let text = std.bytes.of_str(line)
+    assert text.len() > 4194304
+    for size in [100003u64, 262144, 8388608] {
+        for (words, found) in [("wombat", "a wombat before"), ("bilby", "a bilby after"), ("ivborw0k", "—")] {
+            assert heard(.Claude, words, text, size) == found
+            assert heard(.Claude, words, std.bytes.of_str("$line\n${agent_line(.Claude, "next")}\n"), size) == found
+        }
+        let hunt = TalkHunt.new(.Claude, ["bilby"])
+        let at: u64 = 0
+        while at < text.len() {
+            let to = std.num.min(at + size, text.len())
+            hunt.take(text[at..to])
+            assert hunt.start.len() <= 4194304
+            at = to
+        }
+    }
+
+    // Cut at every byte around the start and the end of the last picture.
+    let last = std.bytes.rfind(text, "\"data\":\"") ?? 0
+    assert last > 4194304
+    let end = std.bytes.find(text, last, text.len(), "a bilby")
+    for (from, to) in [(last - 2, last + 12), (end - 40, end + 8)] {
+        for cut in from..to {
+            let hunt = TalkHunt.new(.Claude, ["bilby"])
+            hunt.take(text[0..cut])
+            hunt.take(text[cut..text.len()])
+            hunt.end()
+            assert (hunt.found() ?? "—") == "a bilby after"
+        }
+    }
+
+    // A text that is too long is still passed over, and one that quotes the name of the field stays whole.
+    let long = pictures_line("a wombat ${std.text.repeat("x", 4194304)}", 2, "after")
+    let quoted = pictures_line("the \\\"data\\\":\\\"numbat\\\" field", 8, "after")
+    for size in [262144u64, 8388608] {
+        assert heard(.Claude, "wombat", std.bytes.of_str(long), size) == "—"
+        assert heard(.Claude, "numbat", std.bytes.of_str(quoted), size) == "the \"data\":\"numbat\" field"
+    }
+}
+
+test "only what a picture holds is left out" {
+    for (line, left) in [
+        ("", ""),
+        ("{\"text\":\"data\"}", "{\"text\":\"data\"}"),
+        ("{\"data\":\"iVBO\",\"a\":1,\"data\":\"Rw0K\"}", "{\"data\":\"\",\"a\":1,\"data\":\"\"}"),
+        // The rest of it has not come yet.
+        ("{\"data\":\"iVBO", "{\"data\":\""),
+        ("{\"data\":\"", "{\"data\":\""),
+        ("{\"dat", "{\"dat"),
+        // An escaped quote is not the end.
+        ("{\"data\":\"a\\\"b\"}", "{\"data\":\"\\\"b\"}"),
+    ] { assert without_data(std.bytes.of_str(line)) == std.bytes.of_str(left) }
+}
+
+test "broken lines are passed over" {
+    for agent in [Agent.Claude, Agent.Codex] {
+        let cut_person = person_line(agent, "wombat cut")
+        let cut_agent = agent_line(agent, "wombat cut")
+        let text = std.bytes.of_str("${cut_person[0..cut_person.len() / 2]}\nwombat \"user\" \"user_message\"\n")
+        text.append_copy(b"\xff\xfe\"user\" \"agent_message\" wombat\xff\n\n\r\n")
+        text.append_copy(std.bytes.of_str("${cut_person[0..cut_person.len() - 1]}\n${cut_agent[0..cut_agent.len() - 1]}\n"))
+        for size in [1u64, 64, 1048576] { assert heard(agent, "wombat", text, size) == "—" }
+        text.append_copy(std.bytes.of_str(agent_line(agent, "a good wombat")))
+        for size in [1u64, 64, 1048576] { assert heard(agent, "wombat", text, size) == "a good wombat" }
+    }
+}
+
+test "every word has to be said, in any message" {
+    for agent in [Agent.Claude, Agent.Codex] {
+        let talk = "${person_line(agent, "The WOMBAT digs")}\n${tool_line(agent, "quokka")}\n${agent_line(agent, "Hello\\nand a bilby")}\n"
+        let text = std.bytes.of_str(talk)
+        for (words, found) in [
+            ("wombat", "The WOMBAT digs"), ("bilby", "and a bilby"), ("wombat bilby", "The WOMBAT digs"), ("bilby wombat", "The WOMBAT digs"),
+            ("wombat quokka", "—"), ("quokka", "—"), ("numbat", "—"), ("wom wombat", "The WOMBAT digs"), ("ombat bilby quokka", "—"),
+        ] { assert heard(agent, words, text, 1048576) == found }
+    }
+}
+
+test "the line with the most words shows, and the first of two alike" {
+    for agent in [Agent.Claude, Agent.Codex] {
+        for (said, words, found) in [
+            ("a wombat\\nwombat and bilby\\na bilby", "wombat bilby", "wombat and bilby"),
+            ("one wombat\\ntwo wombat", "wombat", "one wombat"),
+            ("one bilby\\ntwo wombat", "wombat bilby", "one bilby"),
+            ("wombat bilby one\\nbilby wombat two", "wombat bilby", "wombat bilby one"),
+            // A word inside another counts by itself.
+            ("the api\\nthe apis", "api apis", "the apis"),
+        ] { assert heard(agent, words, std.bytes.of_str(agent_line(agent, said)), 1048576) == found }
+
+        let (one, both, last) = (person_line(agent, "a wombat"), agent_line(agent, "a wombat, a bilby"), person_line(agent, "a numbat"))
+        let text = std.bytes.of_str("$one\n$both\n$both\n$last\n${agent_line(agent, "wombat bilby numbat")}\n")
+        for size in [1u64, 100, 1048576] {
+            assert heard(agent, "wombat bilby numbat", text, size) == "a wombat, a bilby"
+            // What comes after every word was seen does not count, even in the same piece.
+            assert heard(agent, "wombat", text, size) == "a wombat"
+        }
+    }
+}
+
+test "the line starts near the word and is plain" {
+    let many = std.text.repeat("xyz ", 75)
+    let near = line_near("${many}wombat ${std.text.repeat("ñ", 300)}", ["wombat"])
+    assert near == "…xyz xyz xyz wombat ${std.text.repeat("ñ", 181)}"
+    assert std.text.char_count(near) == 201
+    assert near[0..24].contains("wombat")
+
+    for (line, words, shown) in [
+        ("a wombat", "wombat", "a wombat"),
+        ("123456789 a wombat", "wombat", "123456789 a wombat"),
+        ("1234567890 a wombat", "wombat", "…a wombat"),
+        ("one two three a wombat", "wombat", "…two three a wombat"),
+        (std.text.repeat("x", 300), "x", std.text.repeat("x", 200)),
+        ("12345678901234567890wombat", "wombat", "…901234567890wombat"),
+        // The first of the words, not the first that was typed.
+        ("a bilby, then many letters and a wombat", "wombat bilby", "a bilby, then many letters and a wombat"),
+        ("a\tb\u{1b}[31m wombat\u{202E} c", "wombat", "a b [31m wombat c"),
+        // In lower case these letters have other lengths in bytes.
+        ("İİİİ wombat", "wombat", "İİİİ wombat"),
+        ("İİİİİİİİİİİİİİİİİİİİ wombat", "wombat", "…İİİİİİİİİİİ wombat"),
+        ("ȺȺȺȺȺȺȺȺȺȺȺȺȺȺȺȺȺȺȺȺ wombat", "wombat", "…ȺȺȺȺȺȺȺȺȺȺȺ wombat"),
+        ("日本語日本語日本語日本語日本語 wombat", "wombat", "…本語日本語日本語日本語 wombat"),
+        ("nothing", "wombat", "nothing"),
+        ("", "wombat", ""),
+    ] { assert line_near(line, words.split(" ")) == shown }
+
+    for agent in [Agent.Claude, Agent.Codex] {
+        let text = std.bytes.of_str(agent_line(agent, "one\\ttwo \\u001b[31mwombat\\u202e three"))
+        assert heard(agent, "wombat", text, 1048576) == "one two [31mwombat three"
+    }
+}
+
+/// Packed without a checksum, so the last bytes are those of the closing block.
+priv fn packed_bare(text: str) -> Vec<u8> fails { std.compress.zstd.EncodeError } {
+    let packed: Vec<u8> = []
+    let encoder = std.compress.zstd.Encoder.with_options(std.compress.zstd.EncodeOptions { window_log: 21, checksum: false })
+    encoder.push(std.bytes.of_str(text), mut packed)
+    encoder.finish(mut packed)?
+    packed
+}
+
+test "a file is read to its end, packed or not" {
+    provide { std.sys.MemFs } {
+        std.sys.Fs.make_dir_all("/s/folder.jsonl")?
+        for agent in [Agent.Claude, Agent.Codex] {
+            let filler = std.text.repeat("${tool_line(agent, std.text.repeat("wombat ", 500))}\n", 170)
+            let text = "$filler${digit_lines(100)}${person_line(agent, "the last wombat")}"
+            assert text.len() > 600 * 1024
+            put_text("/s/a.jsonl", text)?
+            assert heard_in_file("/s/a.jsonl", agent, "wombat") == "the last wombat"
+            assert heard_in_file("/s/a.jsonl", agent, "wombat bilby") == "—"
+
+            let packed = packed_in_parts(text)?
+            std.sys.Fs.write("/s/a.jsonl.zst", packed)?
+            assert heard_in_file("/s/a.jsonl.zst", agent, "wombat") == "the last wombat"
+            std.sys.Fs.write("/s/half.jsonl.zst", packed[0..packed.len() / 2].to_vec())?
+            assert heard_in_file("/s/half.jsonl.zst", agent, "wombat") == "—"
+
+            // Three times what one step unpacks, from less than one piece.
+            let dense = "${std.text.repeat(filler, 6)}${person_line(agent, "the last wombat")}\n"
+            assert dense.len() > 3 * 1048576
+            let small = packed_in_parts(dense)?
+            assert small.len() < 262144
+            std.sys.Fs.write("/s/dense.jsonl.zst", small)?
+            assert heard_in_file("/s/dense.jsonl.zst", agent, "wombat") == "the last wombat"
+
+            // Cut before its last three bytes, so the file is over while the end of a block has not been given.
+            let last = person_line(agent, "the last wombat")
+            let cut = packed_bare("short\n")?
+            cut.append_copy(packed_bare("${std.text.repeat("y", 1048576 - last.len() - 1)}\n$last")?)
+            std.sys.Fs.write("/s/cut.jsonl.zst", cut[0..cut.len() - 3].to_vec())?
+            assert heard_in_file("/s/cut.jsonl.zst", agent, "wombat") == "the last wombat"
+
+            // What was found before an error counts.
+            let spoiled = packed_in_parts("${person_line(agent, "an early wombat")}\n")?
+            spoiled.append_copy(std.bytes.of_str("no packed text"))
+            std.sys.Fs.write("/s/spoiled.jsonl.zst", spoiled)?
+            assert heard_in_file("/s/spoiled.jsonl.zst", agent, "wombat") == "an early wombat"
+
+            std.sys.Fs.write("/s/empty.jsonl", [])?
+            for path in ["/s/none.jsonl", "/s/none.jsonl.zst", "/s/folder.jsonl", "/s/empty.jsonl"] {
+                assert heard_in_file(path, agent, "wombat") == "—"
+            }
+        }
+        std.sys.Fs.symlink("/s/a.jsonl", "/s/link.jsonl")?
+        assert heard_in_file("/s/link.jsonl", .Codex, "wombat") == "—"
+    }
+}
+
+test "reading stops when it is told to" {
+    provide { std.sys.MemFs } {
+        std.sys.Fs.make_dir_all("/s")?
+        for agent in [Agent.Claude, Agent.Codex] {
+            // Four pieces, and four steps when it is packed.
+            let filler = std.text.repeat("${tool_line(agent, std.text.repeat("x", 1000))}\n", 950)
+            let plain = "$filler${person_line(agent, "wombat")}\n"
+            let dense = "${std.text.repeat(filler, 4)}${person_line(agent, "wombat")}\n"
+            put_text("/s/a.jsonl", plain)?
+            std.sys.Fs.write("/s/a.jsonl.zst", packed_in_parts(dense)?)?
+            for path in ["/s/a.jsonl", "/s/a.jsonl.zst"] {
+                let asked: u64 = 0
+                assert talk_line(path, agent, ["wombat"], || -> bool {
+                    asked += 1
+                    asked < 3
+                }) is .None
+                assert asked == 3
+                assert heard_in_file(path, agent, "wombat") == "wombat"
+            }
+        }
+    }
+}

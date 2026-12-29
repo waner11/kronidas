@@ -371,3 +371,62 @@ test "a broken Codex session gives nothing" {
     let between = "no JSON \"user_message\"\n$deep\"user_message\"\n\n${codex_said("message")}\n"
     assert codex_title(between, "")? == "message"
 }
+
+/// The two forms of a message of the agent. `content` is the inside of a list in JSON.
+priv fn codex_answered(text: str) -> str { codex_line("event_msg", "{\"type\":\"agent_message\",\"message\":\"$text\"}") }
+
+priv fn codex_answer_item(content: str) -> str {
+    codex_line("event_msg", "{\"type\":\"item_completed\",\"item\":{\"type\":\"AgentMessage\",\"id\":\"i\",\"content\":[$content]}}")
+}
+
+test "what the person and Codex wrote counts and nothing else" {
+    let text_part = r#"{"type":"text","text":"small"}"#
+    let (one, two) = (r#"{"type":"Text","text":"one"}"#, r#"{"type":"Text","text":"two"}"#)
+    let asked = "# Context from my IDE setup:\\n- a.txt\\n## My request for Codex:\\nfix it"
+    let answer = codex_answered("answer")
+    let by_user = r#"{"type":"message","role":"user","content":[{"type":"input_text","text":"user_message"}]}"#
+    let by_codex = r#"{"type":"message","role":"assistant","content":[{"type":"output_text","text":"agent_message"}]}"#
+    for (line, text) in [
+        (codex_said("asked\\nmore"), "asked\nmore"),
+        (codex_item(text_part), "small"),
+        (codex_said(asked), "\nfix it"),
+        (codex_item("{\"type\":\"text\",\"text\":\"$asked\"}"), "\nfix it"),
+        (codex_said("<command-name>/clear</command-name><command-args>now</command-args>"), "/clear now"),
+        (codex_said("<bash-input>git status</bash-input>"), "git status"),
+        (codex_item("$text_part,{\"type\":\"text\",\"text\":\"<bash-input>git status</bash-input>\"}"), "small git status"),
+        (answer.clone(), "answer"),
+        (codex_answer_item("$one,$two"), "one\ntwo"),
+        (codex_answer_item("$text_part,$two"), "two"),
+        // One side can quote the names of the other.
+        (codex_answered("a \\\"user_message\\\" or \\\"UserMessage\\\""), "a \"user_message\" or \"UserMessage\""),
+        (codex_said("an \\\"agent_message\\\""), "an \"agent_message\""),
+        (codex_answered("<task-notification> is a tag"), "<task-notification> is a tag"),
+        (codex_line("event_msg", r#"{"type":"agent_reasoning","text":"agent_message"}"#), ""),
+        (codex_line("event_msg", r#"{"type":"exec_command_end","about":{"type":"agent_message","message":"inside"}}"#), ""),
+        (codex_line("event_msg", r#"{"type":"item_completed","item":{"type":"Reasoning","about":"AgentMessage","content":[{"type":"Text","text":"x"}]}}"#), ""),
+        (codex_line("response_item", by_user), ""),
+        (codex_line("response_item", by_codex), ""),
+        (codex_line("response_item", r#"{"type":"agent_message","message":"answer"}"#), ""),
+        (codex_line("response_item", r#"{"type":"user_message","message":"asked"}"#), ""),
+        (codex_line("response_item", r#"{"type":"function_call_output","output":"{\"type\":\"agent_message\"}"}"#), ""),
+        (codex_line("event_msg", "null"), ""),
+        (codex_line("event_msg", r#""agent_message""#), ""),
+        (answer[0..answer.len() - 1].clone(), ""),
+        (answer[0..answer.len() / 2].clone(), ""),
+        (codex_said("asked")[0..codex_said("asked").len() - 1].clone(), ""),
+        (codex_item(text_part)[0..codex_item(text_part).len() - 1].clone(), ""),
+        (r#"no JSON "user_message" "agent_message""#, ""),
+        ("", ""),
+    ] { assert codex_message(std.bytes.of_str(line)) == text }
+
+    for start in ["<task-notification>", "<system-reminder>", "<local-command-stdout>", "<bash-stdout>", "<bash-stderr>", "<ide_selection>", "[Request interrupted by user]"] {
+        assert codex_message(std.bytes.of_str(codex_said("$start done"))) == ""
+        assert codex_message(std.bytes.of_str(codex_item("{\"type\":\"text\",\"text\":\"$start done\"}"))) == ""
+        assert codex_message(std.bytes.of_str(codex_said("see $start"))) == "see $start"
+        // Each part counts by itself, wherever the notice is.
+        let notice = "{\"type\":\"text\",\"text\":\"$start done\"}"
+        let request = "{\"type\":\"text\",\"text\":\"$asked\"}"
+        for parts in ["$notice,$text_part", "$text_part,$notice"] { assert codex_message(std.bytes.of_str(codex_item(parts))) == "small" }
+        assert codex_message(std.bytes.of_str(codex_item("$notice,$request"))) == "\nfix it"
+    }
+}

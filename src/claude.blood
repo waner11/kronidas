@@ -44,9 +44,9 @@ priv fn claude_session_in(id: std.Uuid, start: [u8], end: [u8], windows: bool) -
         }
     }
     for title in titles {
-        if !title.is_empty() { return .Some(AgentSession { agent: .Claude, id, title: title.clone(), folder: move folder }) }
+        if !title.is_empty() { return .Some(AgentSession { agent: .Claude, id, title: title.clone(), folder: move folder, path: "" }) }
     }
-    .Some(AgentSession { agent: .Claude, id, title: NO_TITLE, folder: move folder })
+    .Some(AgentSession { agent: .Claude, id, title: NO_TITLE, folder: move folder, path: "" })
 }
 
 priv fn first_folder(lines: [u8]) -> Option<str> {
@@ -69,4 +69,35 @@ priv fn keep_title(line: [u8], mut titles: Vec<str>) {
             if !title.is_empty() { titles[i] = move title }
         }
     }
+}
+
+/// What the person or Claude Code wrote, if `line` is a message of theirs.
+priv fn claude_message(line: [u8]) -> str {
+    if !holds_word(line, "user") && !holds_word(line, "assistant") { return "" }
+    let found: Option<str> = try { .Some(claude_said(line)?) } catch { std.json.Bad { .. } => .None }
+    found ?? ""
+}
+
+priv fn claude_said(line: [u8]) -> str fails { std.json.Bad } {
+    let whole = std.json.Cursor.new(line)
+    // A field can be read from a line whose end is missing.
+    let _ = whole.raw()?
+    let kind = text_field(line, "type") ?? ""
+    let by_person = kind == "user"
+    if !by_person && kind != "assistant" { return "" }
+    for mark in ["isMeta", "isCompactSummary", "isSidechain"] { if whole.opt_bool(mark)? ?? false { return "" } }
+    let .Some(message) = whole.opt_field("message")? else { return "" }
+    // Claude Code writes some answers itself, such as the one for a lost connection.
+    if !by_person && (message.opt_str("model")? ?? "") == "<synthetic>" { return "" }
+    let .Some(content) = message.opt_field("content")? else { return "" }
+    let texts: Vec<str> = []
+    if content.kind()? is .Str {
+        texts.push(content.as_str()?)
+    } else {
+        while content.next_elem()? is .Some(part) {
+            if (part.opt_str("type")? ?? "") == "text" { texts.push(part.opt_str("text")? ?? "") }
+        }
+    }
+    if by_person { texts = texts.filter({ t => !is_from_program(t) }).map({ t => typed_command(t) }) }
+    std.text.join(texts, "\n")
 }

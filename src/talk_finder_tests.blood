@@ -1,0 +1,49 @@
+namespace trama
+
+/// Whether the thread ends by itself within 10 s.
+priv fn talks_ended_soon(f: TalkFinder) -> bool needs { std.sys.Clock } {
+    let end = std.sys.Clock.now() + 10_000_000_000
+    while !f.has_ended() && std.sys.Clock.now() < end { std.sys.Clock.sleep(std.time.millis(1)) }
+    f.has_ended()
+}
+
+/// Writes three conversations under `folder`, with `wombat` in the first and the last, as rows 7 to 9.
+priv fn three_files(folder: str) -> Vec<TalkFile> needs { std.sys.Fs } fails { std.sys.IoError } {
+    let files: Vec<TalkFile> = []
+    files.push(TalkFile { row: 7, agent: .Codex, path: "$folder/one.jsonl" })
+    files.push(TalkFile { row: 8, agent: .Claude, path: "$folder/two.jsonl" })
+    files.push(TalkFile { row: 9, agent: .Claude, path: "$folder/three.jsonl" })
+    put_text("$folder/one.jsonl", "${person_line(.Codex, "a wombat")}\n")?
+    put_text("$folder/two.jsonl", "${person_line(.Claude, "a bilby")}\n")?
+    put_text("$folder/three.jsonl", "${agent_line(.Claude, "the wombat again")}\n")?
+    move files
+}
+
+test "a thread gives the lines of the conversations in order and ends" {
+    provide { std.sys.Host, std.sys.Threads.Live } {
+        let dir = std.r#test.TempDir.new()?
+        defer dir.close_quiet()
+        let files = three_files(dir.path())?
+        let .Some(finder) = TalkFinder.start(["wombat"], move files) else { assert false; return }
+
+        assert talks_ended_soon(finder)
+        let came: Vec<str> = []
+        for answer in move finder.take() { came.push("${answer.row} ${answer.line}") }
+        assert came == ["7 a wombat", "9 the wombat again"]
+        assert finder.take().is_empty()
+        join_soon(finder.stop())
+    }
+}
+
+test "no conversation is read once the search has closed" {
+    provide { std.sys.Host } {
+        let dir = std.r#test.TempDir.new()?
+        defer dir.close_quiet()
+        let files = three_files(dir.path())?
+        let stopped = std.sync.Channel.unbounded<()>()
+        std.sync.Sink.release(stopped.sink())
+        let answers = std.sync.Channel.unbounded<TalkAnswer>()
+        read_talk(move stopped, answers.sink(), ["wombat"], files)
+        assert answers.into_vec().is_empty()
+    }
+}

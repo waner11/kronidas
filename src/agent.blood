@@ -18,6 +18,8 @@ pub struct AgentSession {
     pub id: std.Uuid
     pub title: str
     pub folder: str
+    /// The file it was read from, only to read it again.
+    pub path: str
 }
 
 /// Command Prompt runs a program of the folder it is in before an installed one, and that folder can
@@ -126,6 +128,7 @@ pub fn AgentSearch.next(mut s: AgentSearch) -> AgentStep needs { std.sys.Fs } {
             s.done += 1
             if move session is .Some(found) {
                 s.left -= 1
+                found.path = file.path.clone()
                 return .Session(move found)
             }
         }
@@ -179,6 +182,16 @@ priv fn text_field(line: [u8], name: str) -> Option<str> {
     try { std.json.Cursor.new(line).opt_str(name)? } catch { std.json.Bad { .. } => .None }
 }
 
+/// How the texts start that a program puts in a conversation in the person's place.
+priv const PROGRAM_STARTS: [str; 7] = [
+    "<task-notification>", "<system-reminder>", "<local-command-", "<bash-stdout>", "<bash-stderr>", "<ide_", "[Request interrupted by user",
+]
+
+priv fn is_from_program(text: str) -> bool {
+    for start in PROGRAM_STARTS { if text.starts_with(start) { return true } }
+    false
+}
+
 /// A path on the network counts, so that the session is listed and choosing it can say why it is
 /// not resumed.
 priv fn is_whole_path(path: str, windows: bool) -> bool {
@@ -190,8 +203,10 @@ priv const TITLE_MOST: u64 = 200
 
 priv const NO_TITLE: str = "Untitled session"
 
-/// `text` as one line that shows what it says.
-priv fn plain_title(text: str) -> str {
+priv fn plain_title(text: str) -> str { plain_text(text, TITLE_MOST) }
+
+/// `text` as one line that shows what it says, with at most `most` letters.
+priv fn plain_text(text: str, most: u64) -> str {
     let title = ""
     let letters: u64 = 0
     let space = false
@@ -200,7 +215,7 @@ priv fn plain_title(text: str) -> str {
             space = letters > 0
         } else if !is_hidden(c) {
             letters += if space { 2 } else { 1 }
-            if letters > TITLE_MOST { break }
+            if letters > most { break }
             if space { title.push(" ") }
             title.push(std.text.from_scalar(c))
             space = false
