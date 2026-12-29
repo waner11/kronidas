@@ -105,8 +105,12 @@ pub fn Shell.start(shell: Shell, cwd: str, size: vt.GridSize, hooks: str, more: 
 
 /// Blood's hook asks for the Enter key in a way the PSReadLine that comes with Windows lacks, which
 /// prints an error in every new pane. This asks in a way every version knows.
+///
+/// PowerShell and Command Prompt never ask for marked pastes and would run each line of one, so their
+/// prompts take back the request that a killed program left.
 pub fn power_shell_hook() -> str {
-    ui.terminal.shell_integration_script(.PowerShell).replace("Get-PSReadLineKeyHandler -Key Enter -ErrorAction SilentlyContinue |", "Get-PSReadLineKeyHandler | Where-Object { $$_.Key -eq 'Enter' } |")
+    let script = ui.terminal.shell_integration_script(.PowerShell).replace("$${esc}]133;A", "$${esc}[?2004l$${esc}]133;A")
+    script.replace("Get-PSReadLineKeyHandler -Key Enter -ErrorAction SilentlyContinue |", "Get-PSReadLineKeyHandler | Where-Object { $$_.Key -eq 'Enter' } |")
 }
 
 /// Hands input to a pane. The Windows console takes the Shift off Enter, so a program that asked for
@@ -145,17 +149,14 @@ fn takes_alt_v(state: ui.terminal.PaneState) -> bool {
 
 /// Hands a pane what its shell printed. A program that is killed cannot take back its request for
 /// the kitty keyboard protocol, and Shift+Enter would then type `;2u` in a shell that reads the
-/// console's own keys. So a new prompt there takes the request back. The same goes for marked pastes
-/// in PowerShell and Command Prompt, which never ask for them and would run each line.
-pub fn hand_output(mut state: ui.terminal.PaneState, data: [u8], shell: ShellKind, now: u64, mut actions: Vec<ui.terminal.PaneAction>) {
+/// console's own keys. So a new prompt there takes the request back.
+pub fn hand_output(mut state: ui.terminal.PaneState, data: [u8], now: u64, mut actions: Vec<ui.terminal.PaneAction>) {
     let (main, other) = (newest_prompt(state.term.primary.marks), newest_prompt(state.term.alt.marks))
     state.feed_deferred(data, now, mut actions)
-    if newest_prompt(state.term.primary.marks) <= main && newest_prompt(state.term.alt.marks) <= other { return }
-    if state.term.modes.win32_input {
+    if state.term.modes.win32_input && (newest_prompt(state.term.primary.marks) > main || newest_prompt(state.term.alt.marks) > other) {
         state.term.primary.kitty.reset()
         state.term.alt.kitty.reset()
     }
-    if shell is (.PowerShell | .CommandPrompt) { state.term.modes.bracketed_paste = false }
 }
 
 /// When the last prompt was marked, counted in marks. Zero without one.
@@ -169,9 +170,10 @@ fn newest_prompt(marks: vt.PromptMarks) -> u64 {
 
 /// Command Prompt has no hooks, so its prompt carries the marks and the folder.
 pub fn marked_prompt(own: str) -> str {
-    if own.contains("]133;") { return own.clone() }
+    if own.contains("[?2004l") { return own.clone() }
+    if own.contains("]133;") { return "$$E[?2004l$own" }
     let shown = if own.is_empty() { "$$P$$G" } else { own.clone() }
-    "$$E]133;D$$E\\$$E]9;9;$$P$$E\\$$E]133;A$$E\\$shown$$E]133;B$$E\\$$E]133;C$$E\\"
+    "$$E[?2004l$$E]133;D$$E\\$$E]9;9;$$P$$E\\$$E]133;A$$E\\$shown$$E]133;B$$E\\$$E]133;C$$E\\"
 }
 
 /// Bash only takes a start-up file, so this one reads the user's own files first.

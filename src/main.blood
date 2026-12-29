@@ -521,10 +521,7 @@ fn App.pump(mut app: App, now: u64) needs { std.sys.Env, std.sys.Fs, std.sys.Pro
         if buffer.len() > 0 {
             app.busy_at = now
             let actions: Vec<ui.terminal.PaneAction> = []
-            if app.model.pane(id) is .Some(p) {
-                let kind = app.model.panes[p].kind
-                hand_output(mut app.model.panes[p].state, buffer.view_of(), kind, now, mut actions)
-            }
+            if app.model.pane(id) is .Some(p) { hand_output(mut app.model.panes[p].state, buffer.view_of(), now, mut actions) }
             app.perform(id, move actions, false)
             app.look_up_folder(i, id)
         }
