@@ -10,6 +10,7 @@ pub enum Command {
     ShellMenu
     ToggleStrip
     SelectTab(TabId)
+    GoTo(Place)
     SelectIndex(u64)
     CycleTab(bool)
     CloseTab(TabId)

@@ -635,6 +635,14 @@ fn App.command(mut app: App, c: Command) needs { std.sys.Env, std.sys.Fs, std.sy
             app.model.scroll = 0
         }
         .SelectTab(id) => app.model.ws.select(id)
+        .GoTo(place) => {
+            app.model.ws.go_to(place)
+            if place is .Group(g) {
+                app.model.scroll = scroll_to_show(app.model.ws, app.model.strip, app.model.side_w, app.model.w, app.model.h, app.model.scroll, .Group(g))
+            }
+            // A frame scrolls only to a newly selected tab, and this one may be selected yet out of view.
+            app.shown = .None
+        }
         .SelectIndex(i) => { if i < app.model.ws.tabs.len() { app.model.ws.select(app.model.ws.tabs[i].id) } }
         .CycleTab(forward) => app.model.ws.cycle(forward)
         .CloseTab(id) => { for pane in app.model.ws.close_tab(id) { app.drop_pane(pane) } }
