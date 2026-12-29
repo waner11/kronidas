@@ -123,7 +123,7 @@ pub fn hand_input(mut state: ui.terminal.PaneState, input: ui.terminal.PaneInput
 /// where the program marks pastes, so Blood's question is opened and answered at once.
 pub fn hand_paste(mut state: ui.terminal.PaneState, text: str, shell: ShellKind, now: u64, mut actions: Vec<ui.terminal.PaneAction>) {
     if text.is_empty() {
-        // Blood answers an empty paste by asking for the clipboard again, without end.
+        // Blood answers an empty paste by asking for the clipboard again.
         if takes_alt_v(state, shell) { hand_input(mut state, .Key(vt.KeyEvent { key: .Char(118), mods: vt.KeyMods { alt: true }, action: .Press }), now, mut actions) }
         return
     }

@@ -96,6 +96,17 @@ test "control characters raise a question everywhere" {
     let on = "\x1b[?2004h"
     assert pasted(on, .Bash, "a\nb\x1b[201~") == "?"
     assert pasted(on, .Bash, "a\x03") == "?" && pasted(on, .Bash, "a\nb\x03") == "?"
+    assert pasted("", .Bash, "a\x03") == "?"
+}
+
+test "a second paste does not answer the question about the first" {
+    let state = ui.terminal.PaneState.new(24, 80, .Dark)
+    let actions: Vec<ui.terminal.PaneAction> = []
+    hand_output(mut state, std.bytes.of_str("\x1b[?2004h"), 0, mut actions)
+    actions = []
+    hand_paste(mut state, "a\x03", .Bash, 1, mut actions)
+    hand_paste(mut state, "a\nb", .Bash, 2, mut actions)
+    assert actions.is_empty() && state.overlay is .SafePaste(asked) && asked.text == "a\nb"
 }
 
 test "a request left by a killed program does not let lines run in PowerShell" {
@@ -130,7 +141,7 @@ test "with the find box open a paste goes to the box" {
     state.handle_input(.OpenFind, 1, mut actions)
     actions = []
     hand_paste(mut state, "a\nb", .PowerShell, 2, mut actions)
-    assert actions.is_empty() && state.overlay is .Find(_)
+    assert actions.is_empty() && state.overlay is .Find(bar) && !bar.query.is_empty()
     hand_paste(mut state, "", .PowerShell, 3, mut actions)
     assert actions.is_empty() && state.overlay is .Find(_)
 }
