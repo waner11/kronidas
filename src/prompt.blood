@@ -1,0 +1,179 @@
+/// Where the prompt is, what it says and how much room the screen leaves, so it can be drawn low.
+namespace trama
+
+/// How many rows the screen can be drawn lower. Nothing when rows start at the top.
+pub fn free_rows(t: vt.Terminal, s: vt.Snapshot, low: bool, pictures: u64, fits: u64) -> Option<u64> {
+    if !low || t.is_alt_screen() { return .None }
+    let used = std.num.max(t.cursor().row + s.scroll.viewport_offset + 1, pictures)
+    for i in 0..s.rows.len() {
+        let row = s.rows.len() - 1 - i
+        if row < used { break }
+        if shows_something(s.rows[row]) {
+            used = row + 1
+            break
+        }
+    }
+    .Some(if fits > used { fits - used } else { 0 })
+}
+
+priv fn shows_something(row: vt.RowSnapshot) -> bool {
+    if !row.bg_spans.is_empty() { return true }
+    for i in 0..row.runs.len() {
+        if !row.runs[i].text.trim().is_empty() || row.runs[i].style.has_attr(vt.ATTR_REVERSE) || !(row.runs[i].style.underline is .None) { return true }
+    }
+    false
+}
+
+/// In nanoseconds.
+pub const SETTLE: u64 = 100000000
+
+/// How low the rows go now, and since when they have been waiting to go lower.
+priv fn next_drop(shown: Option<u64>, free: Option<u64>, at_once: bool, held: bool, since: Option<u64>, now: u64) -> (Option<u64>, Option<u64>) {
+    let .Some(target) = free else { return (.None, .None) }
+    let .Some(current) = shown else { return (free, .None) }
+    if target <= current { return (free, .None) }
+    if held { return (shown, .None) }
+    if at_once { return (free, .None) }
+    if since is .Some(start) && now >= start && now - start >= SETTLE { return (free, .None) }
+    (shown, .Some(since ?? now))
+}
+
+/// A prompt's first row and where its command starts, counted as `Block` counts.
+@derive(Copy, Eq, Show)
+pub struct Prompt {
+    pub top: u64
+    pub typed: vt.AbsPoint
+}
+
+/// The prompt that waits for a command.
+pub fn open_prompt(t: vt.Terminal) -> Option<Prompt> {
+    if t.is_alt_screen() || t.viewport_offset() > 0 { return .None }
+    let above = t.scrollback_len()
+    let all = blocks(t, above)
+    if all.is_empty() { return .None }
+    let last = all[all.len() - 1]
+    let .Some(typed) = last.typed else { return .None }
+    let cursor = t.cursor().row
+    if last.ended is .Some(_) || typed.abs_row < above || above + cursor < typed.abs_row { return .None }
+    if last.ran is .Some(ran) {
+        if ran != typed { return .None }
+        // Command Prompt marks both at once, so only a cursor on a line of its own tells that it runs.
+        for row in typed.abs_row - above..cursor { if !t.row_wrapped(row) { return .None } }
+    }
+    let top = last.top
+    if top < above { return .Some(Prompt { top, typed }) }
+    if !marked_at(t, top) {
+        // Drawn again without being announced, so its first lines are above the mark.
+        for _ in 0..3u64 {
+            if top <= above || blank_row(t, top - 1 - above) { break }
+            top -= 1
+        }
+    }
+    while top < typed.abs_row && blank_row(t, top - above) { top += 1 }
+    .Some(Prompt { top, typed })
+}
+
+priv fn marked_at(t: vt.Terminal, row: u64) -> bool {
+    let marks = t.prompt_marks()
+    for i in 0..marks.len() {
+        if marks.get(i) is .Some(m) && m.abs_row == row && m.phase is .Prompt { return true }
+    }
+    false
+}
+
+priv fn blank_row(t: vt.Terminal, row: u64) -> bool { t.row_text(row).trim().is_empty() }
+
+/// What the prompt says, with what it draws at the right on a line of its own.
+pub fn Prompt.text(p: Prompt, mut t: vt.Terminal) -> str {
+    let left = between(mut t, vt.AbsPoint.new(p.top, 0), p.typed)
+    let cols = t.cols()
+    if cols < 2 { return left }
+    let cursor = t.cursor()
+    let row = t.scrollback_len() + cursor.row
+    let end = vt.AbsPoint.new(row + 1, 0)
+    if between(mut t, vt.AbsPoint.new(row, cols - 2), end).is_empty() { return left }
+    let after = between(mut t, vt.AbsPoint.new(row, cursor.col), end)
+    let from: u64 = 0
+    for i in 1..after.len() { if after.byte(i - 1) == ' ' && after.byte(i) == ' ' { from = i + 1 } }
+    if from == 0 || from >= after.len() { return left }
+    "$left\n${after[from..after.len()]}"
+}
+
+/// Whether a prompt says which folder it is in: whole, by its last part or as `~`.
+pub fn shows_folder(text: str, folder: str, home: str) -> bool {
+    let said = forward(text)
+    let path = trimmed_path(folder)
+    let drive = on_drive(path)
+    if has_word(said, path, drive) || has_word(said, file_name(path), drive) { return true }
+    if drive {
+        // Git Bash writes C:\Users as /c/Users.
+        let rest = if path.len() > 3 { path[2..path.len()].clone() } else { "" }
+        if has_word(said, "/${path[0..1]}$rest", drive) { return true }
+    }
+    same_path(path, trimmed_path(home), drive) && has_word(said, "~", false)
+}
+
+priv fn forward(text: str) -> str { text.replace("\\", "/") }
+
+priv fn on_drive(path: str) -> bool {
+    if path.len() < 2 || path.byte(1) != ':' { return false }
+    let letter = path.byte(0) | 32
+    letter >= 'a' && letter <= 'z'
+}
+
+priv fn trimmed_path(path: str) -> str {
+    let out = forward(path)
+    if out.len() > 1 && out.ends_with("/") && !(out.len() == 3 && on_drive(out)) { return out[0..out.len() - 1].clone() }
+    out
+}
+
+priv fn same_path(a: str, b: str, any_case: bool) -> bool {
+    if any_case { std.text.eq_ignore_ascii_case(a, b) } else { a == b }
+}
+
+priv fn has_word(text: str, word: str, any_case: bool) -> bool {
+    let n = word.len()
+    if n == 0 { return false }
+    for i in 0..text.len() {
+        let end = i + n
+        if end > text.len() { break }
+        if std.text.floor_char_boundary(text, i) != i || std.text.floor_char_boundary(text, end) != end { continue }
+        if (i > 0 && in_word(text.byte(i - 1))) || (end < text.len() && in_word(text.byte(end))) { continue }
+        if same_path(text[i..end].clone(), word, any_case) { return true }
+    }
+    false
+}
+
+priv fn in_word(b: u8) -> bool {
+    (b >= 'a' && b <= 'z') || (b >= 'A' && b <= 'Z') || (b >= '0' && b <= '9') || b == '_' || b == '-' || b == '.' || b >= 128
+}
+
+/// The folder with the home folder at its start written as `~`.
+pub fn short_folder(folder: str, home: str) -> str {
+    let base = trimmed_path(home)
+    if base.len() < 2 { return folder.clone() }
+    let n = if base.ends_with("/") { base.len() - 1 } else { base.len() }
+    if folder.len() < n || std.text.floor_char_boundary(folder, n) != n { return folder.clone() }
+    let path = forward(folder)
+    if !same_path(path[0..n].clone(), base[0..n].clone(), on_drive(base)) || (n < path.len() && path.byte(n) != '/') { return folder.clone() }
+    "~${folder[n..folder.len()]}"
+}
+
+/// The line that names the folder, on the row of the screen where the prompt starts.
+@derive(Eq, Show)
+pub struct FolderLine {
+    pub row: u64
+    pub text: str
+}
+
+/// Nothing when the prompt already shows the folder or there is no room above it.
+pub fn folder_line(mut t: vt.Terminal, p: Option<Prompt>, folder: str, home: str, drop: u64) -> Option<FolderLine> {
+    let .Some(prompt) = p else { return .None }
+    let above = t.scrollback_len()
+    if prompt.top < above || folder.is_empty() { return .None }
+    let row = prompt.top - above
+    // Without history, no scrolling would bring back the row the line hides.
+    if drop == 0 && (row == 0 || above == 0) { return .None }
+    if shows_folder(prompt.text(mut t), folder, home) { return .None }
+    .Some(FolderLine { row, text: short_folder(folder, home) })
+}
