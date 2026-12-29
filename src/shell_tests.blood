@@ -39,8 +39,9 @@ test "Command Prompt keeps its own prompt between the marks" {
 /// What a program gets for a key, after the pane read `asked`. A `|` parts what comes at different times.
 fn sent(asked: str, key: vt.Key, mods: vt.KeyMods, action: vt.KeyAction) -> str {
     let state = ui.terminal.PaneState.new(24, 80, .Dark)
+    let reports = Reports.new()
     let actions: Vec<ui.terminal.PaneAction> = []
-    for part in asked.split("|") { hand_output(mut state, std.bytes.of_str(part), 0, mut actions) }
+    for part in asked.split("|") { hand_output(mut state, mut reports, std.bytes.of_str(part), 0, mut actions) }
     actions = []
     let before = state.term.modes().win32_input
     hand_input(mut state, .Key(vt.KeyEvent { key, mods, action }), 1, mut actions)
@@ -53,8 +54,9 @@ fn sent(asked: str, key: vt.Key, mods: vt.KeyMods, action: vt.KeyAction) -> str 
 /// The same for a paste. A `?` follows when the pane asks first.
 fn pasted(asked: str, text: str) -> str {
     let state = ui.terminal.PaneState.new(24, 80, .Dark)
+    let reports = Reports.new()
     let actions: Vec<ui.terminal.PaneAction> = []
-    for part in asked.split("|") { hand_output(mut state, std.bytes.of_str(part), 0, mut actions) }
+    for part in asked.split("|") { hand_output(mut state, mut reports, std.bytes.of_str(part), 0, mut actions) }
     actions = []
     hand_paste(mut state, text, 1, mut actions)
     let out = ""
@@ -102,8 +104,9 @@ test "control characters raise a question everywhere" {
 
 test "a second paste does not answer the question about the first" {
     let state = ui.terminal.PaneState.new(24, 80, .Dark)
+    let reports = Reports.new()
     let actions: Vec<ui.terminal.PaneAction> = []
-    hand_output(mut state, std.bytes.of_str("\x1b[?2004h"), 0, mut actions)
+    hand_output(mut state, mut reports, std.bytes.of_str("\x1b[?2004h"), 0, mut actions)
     actions = []
     hand_paste(mut state, "a\x03", 1, mut actions)
     hand_paste(mut state, "a\nb", 2, mut actions)
@@ -142,8 +145,9 @@ test "a picture is Alt+V in Claude Code on Windows and nothing elsewhere" {
 test "with the find box open a paste goes to the box" {
     let claude = "\x1b[?9001h\x1b[?2004h\x1b]0;✳ Claude Code\x07"
     let state = ui.terminal.PaneState.new(24, 80, .Dark)
+    let reports = Reports.new()
     let actions: Vec<ui.terminal.PaneAction> = []
-    hand_output(mut state, std.bytes.of_str(claude), 0, mut actions)
+    hand_output(mut state, mut reports, std.bytes.of_str(claude), 0, mut actions)
     state.handle_input(.OpenFind, 1, mut actions)
     actions = []
     hand_paste(mut state, "a\nb", 2, mut actions)
@@ -156,4 +160,92 @@ test "Ctrl+V reaches a program as it is" {
     let ctrl = vt.KeyMods { ctrl: true }
     assert sent("", .Char(118), ctrl, .Press) == "\x16"
     assert sent("\x1b[?9001h", .Char(118), ctrl, .Press) == "\x1b[86;47;22;1;8;1_"
+}
+
+/// A pane whose program printed `said`, parted by `|` as in `sent`.
+fn pane_of(id: PaneId, said: str) -> Pane {
+    let state = ui.terminal.PaneState.new(24, 80, .Dark)
+    let reports = Reports.new()
+    let actions: Vec<ui.terminal.PaneAction> = []
+    for part in said.split("|") { hand_output(mut state, mut reports, std.bytes.of_str(part), 0, mut actions) }
+    Pane { id, state: move state, title: "bash", cwd: "/work", shell: "bash", kind: .Bash, ended: false, selected: .None, asked: .None, drop: .None, loose: .None, told: .None, line: .None, reports: move reports }
+}
+
+fn told(said: str) -> Option<Status> { pane_of(PaneId { raw: 1 }, said).reports.shown() }
+
+fn report(fields: str) -> str { "\x1b]7501;$fields\x1b\\" }
+
+priv const NEW_PROMPT: str = "\x1b]133;A\x07"
+
+test "a state is taken out of what a shell prints" {
+    let state = ui.terminal.PaneState.new(24, 80, .Dark)
+    let reports = Reports.new()
+    let actions: Vec<ui.terminal.PaneAction> = []
+    hand_output(mut state, mut reports, std.bytes.of_str("\x1b]0;hi\x07${report("state=blocked:kind=question")}\x07"), 0, mut actions)
+    assert reports.shown() == .Some(.Waiting(.Question))
+    assert actions.len() == 2 && actions[0] is .TitleChanged(title) && title == "hi" && actions[1] is .Bell
+    actions = []
+    hand_output(mut state, mut reports, std.bytes.of_str(report("?")), 0, mut actions)
+    assert reports.shown() == .Some(.Waiting(.Question))
+    assert actions.len() == 1 && actions[0] is .SendBytes(_)
+    assert told(report("?")) is .None && told("text") is .None
+}
+
+test "a program that dies while working leaves nothing at the next prompt" {
+    for fields in ["state=working", "state=blocked:kind=permission"] {
+        let said = report(fields)
+        assert told(said) is .Some(_)
+        assert told("$said$NEW_PROMPT") is .None && told("$said|$NEW_PROMPT") is .None
+        assert told("$NEW_PROMPT$said$NEW_PROMPT") is .None && told("$NEW_PROMPT|$said|$NEW_PROMPT") is .None
+        assert told("$said$NEW_PROMPT${std.text.repeat("a\r\n", 12_000)}") is .None
+        // The next escape ends a report that was left without its end.
+        let open = "\x1b]7501;$fields"
+        assert told("$open$NEW_PROMPT") is .None && told("$open|$NEW_PROMPT") is .None
+    }
+    for said in ["\x1b]7501;state=wor|king\x1b\\", "\x1b]75|01;state=working\x1b\\", "\x1b]7501;state=working|\x1b\\"] {
+        assert told(said) == .Some(.Working) && told("$said$NEW_PROMPT") is .None
+    }
+    for (fields, left) in [("state=done", Status.Done), ("state=error", Status.Failed)] {
+        let said = report(fields)
+        assert told("$said$NEW_PROMPT") == .Some(left) && told("$said|$NEW_PROMPT") == .Some(left)
+        assert told("${report("state=working:id=a")}$said$NEW_PROMPT") == .Some(left)
+    }
+}
+
+test "what comes after the prompt stays" {
+    let working = report("state=working")
+    assert told("$NEW_PROMPT$working") == .Some(.Working) && told("$NEW_PROMPT|$working") == .Some(.Working)
+    assert told("\x1b]133;|A\x07$working") == .Some(.Working) && told("\x1b]133;A|\x07$working") == .Some(.Working)
+    assert told("$working$NEW_PROMPT${report("state=blocked")}") == .Some(.Waiting(.Unsaid))
+    // Once seen, a failure goes only if a prompt came after it.
+    let failed = report("state=error")
+    let (before, after) = (pane_of(PaneId { raw: 1 }, "$failed$NEW_PROMPT"), pane_of(PaneId { raw: 1 }, "$NEW_PROMPT$failed"))
+    before.reports.seen()
+    after.reports.seen()
+    assert before.reports.shown() is .None && after.reports.shown() == .Some(.Failed)
+}
+
+test "a full reset takes the reports away" {
+    let (reset, working) = ("\x1bc", report("state=working"))
+    for fields in ["state=working", "state=blocked:kind=auth", "state=done", "state=error"] {
+        let (said, open) = (report(fields), "\x1b]7501;$fields")
+        assert told("$said$reset") is .None && told("$said|$reset") is .None
+        assert told("$open$reset") is .None && told("$open|$reset") is .None
+        assert told("$said$reset$NEW_PROMPT") is .None && told("$said$NEW_PROMPT$reset") is .None
+        assert told("$said$reset$working") == .Some(.Working) && told("$said|$reset$working") == .Some(.Working)
+    }
+    assert told("$reset$working") == .Some(.Working) && told("$reset|$working") == .Some(.Working)
+    // The marks are counted from the start again after a reset.
+    assert told("$NEW_PROMPT$reset$working$NEW_PROMPT") is .None
+    assert told("$NEW_PROMPT$reset${report("state=done")}$NEW_PROMPT") == .Some(.Done)
+}
+
+test "the last of a flood of reports counts" {
+    let round = ""
+    for i in 0..100u64 { round = "$round${report("state=blocked:id=a$i")}" }
+    let last = "${report("state=clear")}${report("state=done")}"
+    assert told("${std.text.repeat(round, 200)}$last") == .Some(.Done)
+    let noisy = round.replace("\x1b]7501", "\x1b]0;hi\x07\x07\x1b]7501")
+    assert told("${std.text.repeat(noisy, 200)}$last") == .Some(.Done)
+    assert told("${std.text.repeat(report("state=working"), 20_000)}$NEW_PROMPT") is .None
 }

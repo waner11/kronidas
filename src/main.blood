@@ -451,7 +451,7 @@ fn App.start_pane(mut app: App, id: PaneId, shell: u64, folder: str, more: [(str
             state.feed(std.bytes.of_str("Could not start ${app.shells[which].program}.\r\nPress Enter to close this pane."), now, mut ignored)
         }
     }
-    app.model.panes.push(Pane { id, state: move state, title: app.shells[which].name.clone(), cwd, shell: app.shells[which].name.clone(), kind: app.shells[which].kind, ended, selected: .None, asked: .None, drop: .None, loose: .None, told: .None, line: .None })
+    app.model.panes.push(Pane { id, state: move state, title: app.shells[which].name.clone(), cwd, shell: app.shells[which].name.clone(), kind: app.shells[which].kind, ended, selected: .None, asked: .None, drop: .None, loose: .None, told: .None, line: .None, reports: Reports.new() })
     app.dirty = true
     app.busy_at = now
 }
@@ -526,7 +526,7 @@ fn App.pump(mut app: App, now: u64) needs { std.sys.Env, std.sys.Fs, std.sys.Pro
         if buffer.len() > 0 {
             app.busy_at = now
             let actions: Vec<ui.terminal.PaneAction> = []
-            if app.model.pane(id) is .Some(p) { hand_output(mut app.model.panes[p].state, buffer.view_of(), now, mut actions) }
+            if app.model.pane(id) is .Some(p) { hand_output(mut app.model.panes[p].state, mut app.model.panes[p].reports, buffer.view_of(), now, mut actions) }
             app.perform(id, move actions, false)
             app.look_up_folder(i, id)
         }
@@ -560,6 +560,7 @@ fn App.shell_ended(mut app: App, id: PaneId, status: pty.ExitStatus, now: u64) n
     if early && !status.is_success() && app.model.pane(id) is .Some(p) {
         let ignored: Vec<ui.terminal.PaneAction> = []
         app.model.panes[p].ended = true
+        app.model.panes[p].reports.clear()
         app.model.panes[p].state.feed(std.bytes.of_str("\r\n[The shell ended with code ${status.code() ?? 1}. Press Enter to close this pane.]"), now, mut ignored)
         return
     }

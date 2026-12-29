@@ -26,6 +26,8 @@ pub struct Pane {
     pub told: Option<u64>
     /// The folder line above the prompt.
     pub line: Option<FolderLine>
+    /// What its program says about itself. Never saved.
+    pub reports: Reports
 }
 
 /// Where its rows are drawn, for whoever draws over them or points at them.

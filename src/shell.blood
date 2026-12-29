@@ -150,13 +150,73 @@ fn takes_alt_v(state: ui.terminal.PaneState) -> bool {
 /// Hands a pane what its shell printed. A program that is killed cannot take back its request for
 /// the kitty keyboard protocol, and Shift+Enter would then type `;2u` in a shell that reads the
 /// console's own keys. So a new prompt there takes the request back.
-pub fn hand_output(mut state: ui.terminal.PaneState, data: [u8], now: u64, mut actions: Vec<ui.terminal.PaneAction>) {
-    let (main, other) = (newest_prompt(state.term.primary.marks), newest_prompt(state.term.alt.marks))
-    state.feed_deferred(data, now, mut actions)
-    if state.term.modes.win32_input && (newest_prompt(state.term.primary.marks) > main || newest_prompt(state.term.alt.marks) > other) {
-        state.term.primary.kitty.reset()
-        state.term.alt.kitty.reset()
+///
+/// The terminal does not say which came first, a report or a prompt, and says nothing of a full
+/// reset. So the output is fed in pieces that end there, and `reports` follows them in order.
+pub fn hand_output(mut state: ui.terminal.PaneState, mut reports: Reports, data: [u8], now: u64, mut actions: Vec<ui.terminal.PaneAction>) {
+    // An escape also ends a report that a killed program left open, so the cut comes after it: that
+    // report then belongs to the piece before. The terminal remembers the escape between pieces.
+    let always: Vec<u64> = []
+    if std.bytes.rfind(data, b"\x1b]133;A") is .Some(at) {
+        always.push(at + 1)
+        // Many lines after a prompt push its mark out of the history, so it is looked at right away.
+        let end = next_mark(data, at + 1)
+        if end < data.len() { always.push(end + 1) }
     }
+    let reset = std.bytes.rfind(data, b"\x1bc")
+    if reset is .Some(at) { always.push(at + 1) }
+    let full = std.bytes.find(data, 0, data.len(), b"]7501;") < data.len()
+    let (main, other) = (newest_prompt(state.term.primary.marks), newest_prompt(state.term.alt.marks))
+    let from: u64 = 0
+    while from < data.len() {
+        if reset is .Some(at) && from == at + 1 { reports.clear() }
+        let to = next_cut(data, from, always.view_of(), full)
+        let fresh: Vec<ui.terminal.PaneAction> = []
+        state.feed_deferred(data[from..to], now, mut fresh)
+        let (new_main, new_other) = (newest_prompt(state.term.primary.marks), newest_prompt(state.term.alt.marks))
+        if new_main > main || new_other > other {
+            reports.prompt()
+            if state.term.modes.win32_input {
+                state.term.primary.kitty.reset()
+                state.term.alt.kitty.reset()
+            }
+        }
+        main = new_main
+        other = new_other
+        for action in move fresh {
+            match move action {
+                .OscExt(.ProgramStatus { status: .Report { state: said, fields }, .. }) => reports.take(said, fields)
+                rest => actions.push(move rest)
+            }
+        }
+        from = to
+    }
+}
+
+/// The terminal keeps a limited number of events between two pieces and drops the newest, which would
+/// be the state that counts. An escape or a bell gives at most two events.
+priv const PIECE_MARKS: u64 = 256
+
+/// Where the piece that starts at `from` ends: at the nearest place of `always`, at the end of the
+/// data or, when `full`, after `PIECE_MARKS` escapes and bells.
+priv fn next_cut(data: [u8], from: u64, always: [u64], full: bool) -> u64 {
+    let to = data.len()
+    for place in always { if place > from { to = std.num.min(to, place) } }
+    if !full { return to }
+    let at = from
+    for _ in 0..PIECE_MARKS {
+        at = next_mark(data, at)
+        if at >= to { return to }
+        at += 1
+    }
+    at
+}
+
+/// The first escape or bell from `from` on, or the end of the data.
+priv fn next_mark(data: [u8], from: u64) -> u64 {
+    let at = from
+    while at < data.len() && data[at] != 0x1b && data[at] != 0x07 { at += 1 }
+    at
 }
 
 /// When the last prompt was marked, counted in marks. Zero without one.
