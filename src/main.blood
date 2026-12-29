@@ -716,6 +716,7 @@ fn App.command(mut app: App, c: Command) needs { std.sys.Env, std.sys.Fs, std.sy
         .Paste => app.ask_pane(focused, .Paste(""))
         // Without a path nothing is sent: an empty paste reads the clipboard.
         .WritePath(_) => { if path is .Some(text) { app.ask_pane(focused, .Paste(text)) } }
+        .ResumeSession(_) => {}
         .Find => app.ask_pane(focused, .OpenFind)
         .OpenSettings => app.open_settings()
         // The release belongs to what is dragged, so nothing opens over it.

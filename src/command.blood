@@ -38,11 +38,13 @@ pub enum Command {
     Paste
     /// Writes the path of a file of the open search, by the id of its row.
     WritePath(u64)
+    /// Resumes the Claude Code session of a row of the open search, by the id of its row.
+    ResumeSession(u64)
     Find
     OpenSettings
     /// Opens the command palette.
     OpenPicker
-    /// Opens the search of tabs, groups and files.
+    /// Opens the search of tabs, groups, sessions and files.
     OpenSearch
     /// Closes a menu or an open box.
     CloseMenu

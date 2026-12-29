@@ -641,3 +641,121 @@ test "a row gives the text to write" {
     assert p.file(id) == .Some("'src/api.blood'")
     assert p.file(m.ws.tabs[0].id.raw) is .None && p.file(id + 1) is .None
 }
+
+priv fn add_sessions(mut p: Picker, m: Model, list: Vec<(u64, str, str)>) fails { std.Malformed } {
+    for i in 0..list.len() {
+        let (n, title, folder) = list[i]
+        p.add_session(ClaudeSession { id: made_uuid(n)?, title: title.clone(), folder: folder.clone() }, "/home/ana")
+    }
+    p.refresh(m, "/home/ana")
+}
+
+test "sessions come after the tabs and groups and before the files" {
+    let m = four_places()
+    let p = with_files(m, "api", ["src/api.blood"])
+    add_sessions(mut p, m, [(1u64, "Fix the api", "/w/one"), (2u64, "Old api", "/w/two")])?
+    assert labels(p) == "api, api, Fix the api, Old api, api.blood"
+    let found = p.found()
+    for row in 2..4u64 {
+        let at = found[row]
+        assert p.items[at].note == "Claude Code" && p.command_of(at) == .ResumeSession(p.items[at].id)
+    }
+
+    let all = search(m, "")
+    add_sessions(mut all, m, [(1u64, "Fix the api", "/w/one"), (2u64, "Old api", "/w/two")])?
+    assert labels(all) == "notes, work, api, api, web, Fix the api, Old api"
+}
+
+test "a session is found by its title or its folder" {
+    let m = four_places()
+    for text in ["LOGIN", "shop/we", "shop\\we", "~/shop", "/home/ana/shop", "login web"] {
+        let p = search(m, text)
+        add_sessions(mut p, m, [(1u64, "Fix the login", "/home/ana/shop/web")])?
+        assert labels(p) == "Fix the login"
+    }
+    for text in ["login zsh", "claude"] {
+        let p = search(m, text)
+        add_sessions(mut p, m, [(1u64, "Fix the login", "/home/ana/shop/web")])?
+        assert labels(p) == ""
+    }
+}
+
+test "the chosen row stays while sessions come" {
+    let m = four_places()
+    let tab = search(m, "api")
+    tab.step(true)
+    let second = chosen_id(tab)
+    add_sessions(mut tab, m, [(1u64, "Fix the api", "/w/one")])?
+    assert tab.at == 1 && chosen_id(tab) == second
+
+    tab.step(true)
+    let session = chosen_id(tab)
+    tab.look(false)
+    add_sessions(mut tab, m, [(2u64, "Old api", "/w/two")])?
+    add_files(mut tab, m, ["src/api.blood"])
+    assert tab.at == 2 && chosen_id(tab) == session
+
+    let file = with_files(m, "api", ["src/api.blood"])
+    file.step(true)
+    file.step(true)
+    let chosen = chosen_id(file)
+    add_sessions(mut file, m, [(1u64, "Fix the api", "/w/one"), (2u64, "Old api", "/w/two")])?
+    assert file.at == 4 && chosen_id(file) == chosen
+}
+
+test "a row gives the session to resume" {
+    let m = four_places()
+    let p = with_files(m, "", ["src/api.blood", "api/notes.txt"])
+    add_sessions(mut p, m, [(1u64, "Fix the api", "/w/one"), (2u64, "Old api", "/w/two")])?
+    let ids = found_ids(p)
+    assert ids.len() == 9
+    for i in 0..ids.len() { for k in 0..i { assert ids[i] != ids[k] } }
+
+    let .Some(s) = p.session(ids[6]) else { fail NotFound {} }
+    assert s.id.text() == made_id(2) && s.folder == "/w/two"
+    assert p.session(m.ws.tabs[0].id.raw) is .None && p.session(ids[7]) is .None && p.session(ids[6] + 1) is .None
+}
+
+test "the box says what it knows about sessions" {
+    let m = four_places()
+    let actions_box = usual_picker()
+    add_sessions(mut actions_box, m, [(1u64, "Fix the api", "/w/one")])?
+    assert actions_box.nothing() == "No action matches"
+
+    let none = search(m, "")
+    assert none.nothing() == "No tab or group matches"
+    none.look(false)
+    assert none.nothing() == "Looking for files…"
+    none.looked(false)
+    assert none.nothing() == "No tab, group or file matches"
+    none.looked(true)
+    assert none.nothing() == "No tab, group or file matches"
+
+    let some = search(m, "zz")
+    add_sessions(mut some, m, [(1u64, "Fix the api", "/w/one")])?
+    some.step(true)
+    assert some.nothing() == "No tab, group or session matches" && some.count(9) == "1 of 9"
+    some.look(false)
+    assert some.nothing() == "Looking for files…"
+    some.looked(false)
+    assert some.nothing() == "No tab, group, session or file matches"
+    some.looked(true)
+    assert some.nothing() == "No tab, group, session or file matches" && some.count(205) == "1 of 205, first 200 files"
+}
+
+priv fn fix_twice() -> Vec<(u64, str, str)> { [(1u64, "Fix", "/home/ana/one/app"), (2u64, "Fix", "/home/ana/two/app")] }
+
+test "sessions with one title show where their folders differ" {
+    let none = tabs_in([("far", "/x", "bash")])
+    let alone = search(none, "")
+    add_sessions(mut alone, none, fix_twice())?
+    assert alone.folder_text(1, 8) == "…one/app" && alone.folder_text(2, 8) == "…two/app"
+
+    // A tab called the same is another kind of row.
+    let named = tabs_in([("Fix", "/srv/x/one/app", "bash")])
+    let p = search(named, "")
+    let before = p.folder_text(0, 8)
+    add_sessions(mut p, named, fix_twice())?
+    assert p.folder_text(1, 8) == "…one/app" && p.folder_text(2, 8) == "…two/app"
+    assert p.folder_text(0, 8) == before
+}
