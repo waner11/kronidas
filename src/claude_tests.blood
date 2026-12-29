@@ -217,6 +217,7 @@ test "what the person and Claude Code wrote counts and nothing else" {
         (claude_line("user", with_content("user", r#"[{"type":"text","text":"<ide_opened_file>a.txt</ide_opened_file>"},{"type":"text","text":"one"}]"#), ""), "one"),
         (claude_line("user", with_content("user", command), ""), "/review-pr 44"),
         (claude_line("user", with_content("user", "[{\"type\":\"text\",\"text\":$command}]"), ""), "/review-pr 44"),
+        (claude_line("user", with_content("user", r#""<bash-input>git status</bash-input>""#), ""), "git status"),
         (claude_line("assistant", with_content("assistant", "[$thinking,$one,$tool,$two]"), ""), "one\ntwo"),
         (claude_line("assistant", with_content("assistant", "[$thinking,$tool]"), ""), ""),
         // Only the person's place is used by programs.

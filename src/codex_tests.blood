@@ -392,6 +392,8 @@ test "what the person and Codex wrote counts and nothing else" {
         (codex_said(asked), "\nfix it"),
         (codex_item("{\"type\":\"text\",\"text\":\"$asked\"}"), "\nfix it"),
         (codex_said("<command-name>/clear</command-name><command-args>now</command-args>"), "/clear now"),
+        (codex_said("<bash-input>git status</bash-input>"), "git status"),
+        (codex_item("$text_part,{\"type\":\"text\",\"text\":\"<bash-input>git status</bash-input>\"}"), "small git status"),
         (answer.clone(), "answer"),
         (codex_answer_item("$one,$two"), "one\ntwo"),
         (codex_answer_item("$text_part,$two"), "two"),
@@ -421,5 +423,10 @@ test "what the person and Codex wrote counts and nothing else" {
         assert codex_message(std.bytes.of_str(codex_said("$start done"))) == ""
         assert codex_message(std.bytes.of_str(codex_item("{\"type\":\"text\",\"text\":\"$start done\"}"))) == ""
         assert codex_message(std.bytes.of_str(codex_said("see $start"))) == "see $start"
+        // Each part counts by itself, wherever the notice is.
+        let notice = "{\"type\":\"text\",\"text\":\"$start done\"}"
+        let request = "{\"type\":\"text\",\"text\":\"$asked\"}"
+        for parts in ["$notice,$text_part", "$text_part,$notice"] { assert codex_message(std.bytes.of_str(codex_item(parts))) == "small" }
+        assert codex_message(std.bytes.of_str(codex_item("$notice,$request"))) == "\nfix it"
     }
 }

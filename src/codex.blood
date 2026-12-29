@@ -139,22 +139,29 @@ priv fn is_for_a_person(payload: std.json.Cursor) -> bool fails { std.json.Bad }
 /// Codex can put context before a request, such as the files open in an editor, and then this mark.
 priv const REQUEST_MARK: str = "## My request for Codex:"
 
-/// What the person wrote, if `line` is a message of theirs. Lines of type `response_item` are not: Codex
-/// puts its own instructions there as if the person had written them.
-priv fn person_message(line: [u8]) -> str {
-    if !holds_word(line, "user_message") && !holds_word(line, "UserMessage") { return "" }
-    if !(text_field(line, "type") is .Some(kind) && kind == "event_msg") { return "" }
-    let found: Option<str> = try { event_text(line, BY_PERSON)? } catch { std.json.Bad { .. } => .None }
-    let message = found ?? ""
+/// What the person wrote, if `line` is a message of theirs.
+priv fn person_message(line: [u8]) -> str { person_request(std.text.join(person_texts(line), BY_PERSON.between)) }
+
+/// The texts of a message of the person. Lines of type `response_item` are not: Codex puts its own
+/// instructions there as if the person had written them.
+priv fn person_texts(line: [u8]) -> Vec<str> {
+    if !holds_word(line, "user_message") && !holds_word(line, "UserMessage") { return [] }
+    if !(text_field(line, "type") is .Some(kind) && kind == "event_msg") { return [] }
+    try { event_texts(line, BY_PERSON)? } catch { std.json.Bad { .. } => [] }
+}
+
+/// `message` without what Codex put before it.
+priv fn person_request(message: str) -> str {
     // A person can quote the mark. What Codex adds starts with a heading and has the mark on a line of its own.
     if !message.starts_with("#") { return typed_command(message) }
-    let mark = "\n$message".find("\n$REQUEST_MARK") catch { NotFound { .. } => { return message } }
+    let mark = "\n$message".find("\n$REQUEST_MARK") catch { NotFound { .. } => { return message.clone() } }
     message[mark + REQUEST_MARK.len()..message.len()].clone()
 }
 
-/// A command of Claude Code as the person typed it. Codex keeps the tags around its parts when it brings
-/// a conversation over.
+/// A command of Claude Code as the person typed it, with `/` or `!`. Codex keeps the tags around its
+/// parts when it brings a conversation over.
 priv fn typed_command(message: str) -> str {
+    if message.starts_with("<bash-input>") { return in_tag(message, "bash-input") }
     if !message.starts_with("<command-message>") && !message.starts_with("<command-name>") { return message.clone() }
     let name = in_tag(message, "command-name")
     if name.is_empty() { message.clone() } else { "$name ${in_tag(message, "command-args")}" }
@@ -176,20 +183,20 @@ priv const BY_PERSON: MessageForm = MessageForm { event: "user_message", item: "
 /// Codex writes the type of its own parts with a capital.
 priv const BY_CODEX: MessageForm = MessageForm { event: "agent_message", item: "AgentMessage", part: "Text", between: "\n" }
 
-/// The text of a message in either form.
-priv fn event_text(line: [u8], form: MessageForm) -> Option<str> fails { std.json.Bad } {
-    let .Some(payload) = std.json.Cursor.new(line).opt_field("payload")? else { return .None }
+/// The texts of a message in either form.
+priv fn event_texts(line: [u8], form: MessageForm) -> Vec<str> fails { std.json.Bad } {
+    let .Some(payload) = std.json.Cursor.new(line).opt_field("payload")? else { return [] }
     let kind = payload.opt_str("type")? ?? ""
-    if kind == form.event { return payload.opt_str("message")? }
-    if kind != "item_completed" { return .None }
-    let .Some(item) = payload.opt_field("item")? else { return .None }
-    if (item.opt_str("type")? ?? "") != form.item { return .None }
-    let .Some(content) = item.opt_field("content")? else { return .None }
+    if kind == form.event { return [payload.opt_str("message")? ?? ""] }
+    if kind != "item_completed" { return [] }
+    let .Some(item) = payload.opt_field("item")? else { return [] }
+    if (item.opt_str("type")? ?? "") != form.item { return [] }
+    let .Some(content) = item.opt_field("content")? else { return [] }
     let texts: Vec<str> = []
     while content.next_elem()? is .Some(part) {
         if (part.opt_str("type")? ?? "") == form.part { texts.push(part.opt_str("text")? ?? "") }
     }
-    .Some(std.text.join(texts, form.between))
+    texts
 }
 
 /// What the person or Codex wrote, if `line` is a message of theirs.
@@ -198,9 +205,12 @@ priv fn codex_message(line: [u8]) -> str {
     if !by_agent && !holds_word(line, "user_message") && !holds_word(line, "UserMessage") { return "" }
     // A field can be read from a line whose end is missing.
     let _ = std.json.Cursor.new(line).raw() catch { std.json.Bad { .. } => { return "" } }
-    let asked = person_message(line)
-    if !asked.is_empty() { return if is_from_program(asked) { "" } else { asked } }
+    let asked = person_texts(line)
+    if !asked.is_empty() {
+        let typed = asked.filter({ t => !is_from_program(t) }).map({ t => typed_command(t) })
+        return person_request(std.text.join(typed, BY_PERSON.between))
+    }
     if !by_agent || !(text_field(line, "type") is .Some(kind) && kind == "event_msg") { return "" }
-    let answer: Option<str> = try { event_text(line, BY_CODEX)? } catch { std.json.Bad { .. } => .None }
-    answer ?? ""
+    let answer: Vec<str> = try { event_texts(line, BY_CODEX)? } catch { std.json.Bad { .. } => [] }
+    std.text.join(answer, BY_CODEX.between)
 }
