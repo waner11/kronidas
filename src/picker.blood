@@ -71,9 +71,7 @@ fn picker_items(mac: bool, keys: Vec<Binding>) -> Vec<PickerItem> {
     let items: Vec<PickerItem> = []
     for a in actions(mac) {
         if a.command == .OpenPicker { continue }
-        let held: Vec<str> = []
-        for b in keys { if b.command == a.command { held.push(b.chord.text(mac)) } }
-        items.push(PickerItem { id: items.len(), label: a.label.clone(), also: a.name.clone(), note: std.text.join(held, ", "), command: a.command, panes: [] })
+        items.push(PickerItem { id: items.len(), label: a.label.clone(), also: a.name.clone(), note: std.text.join(shortcuts_of(a.command, keys, mac), ", "), command: a.command, panes: [] })
     }
     move items
 }

@@ -48,6 +48,14 @@ pub fn RenameTarget.is_open(t: RenameTarget, ws: Workspace) -> bool {
     }
 }
 
+/// The piece of the strip where the name is typed.
+fn RenameTarget.slot(t: RenameTarget) -> Slot {
+    match t {
+        .Tab(id) => .Tab(id)
+        .Group(id) => .Group(id)
+    }
+}
+
 pub struct MenuItem { pub label: str, pub command: Command }
 pub struct Menu { pub x: f32, pub y: f32, pub items: Vec<MenuItem> }
 
@@ -67,6 +75,8 @@ pub struct Model {
     pub hint: Option<Slot>
     pub drop: Option<Drop>
     pub commands: Vec<Command>
+    /// The shortcut that opens the search, or empty when it has none.
+    pub search_key: str
     pub look: Palette
     /// What is wrong with the settings, or other news, until it is clicked away.
     pub notice: Vec<str>
@@ -285,6 +295,8 @@ fn draw_strip(m: Model, p: Palette, mut v: ui.View<Command>) {
             .NewGroup => tool(mut v, 1, r, p, .NewGroup)
             .ToggleStrip => tool(mut v, 2, r, p, .ToggleStrip)
             .OpenSettings => tool(mut v, 3, r, p, .OpenSettings)
+            .SearchBox => draw_search_box(m.search_key, r, p, mut v)
+            .SearchButton => tool(mut v, 4, r, p, .OpenSearch)
             .Group(id) => { if m.ws.group_index(id) is .Some(g) { draw_group(m, g, r, p, mut v) } }
             .Tab(id) => { if m.ws.tab_index(id) is .Some(t) { draw_tab(m, t, r, p, mut v) } }
         }
@@ -319,6 +331,7 @@ fn tool(mut v: ui.View<Command>, ix: u64, r: Rect, p: Palette, command: Command)
                     fill(mut v, "bar", i + 4, Rect { x: c + dx - 1.2, y: c + dy - 1.2, w: 2.4, h: 2.4 }, p.text, 0.5)
                 }
             }
+            .OpenSearch => magnifier(mut v, c - 6.0, c - 6.0, p.text)
             _ => {
                 let edge = v.style(ui.Style { border_w: 1.2, border: .Some(p.text), radius: 2.0 })
                 place(mut v, "frame", 0, Rect { x: c - 6.5, y: c - 5.5, w: 13.0, h: 11.0 }, edge) { mut _v => {} }
@@ -426,6 +439,38 @@ fn draw_notice(m: Model, r: Rect, p: Palette, mut v: ui.View<Command>) {
             }
         }
     }
+}
+
+/// Looks like a place to type, but a click only opens the search list.
+fn draw_search_box(key: str, r: Rect, p: Palette, mut v: ui.View<Command>) {
+    let st = v.style(ui.Style { radius: 7.0, bg: .Some(p.ground), border_w: 1.0, border: .Some(p.line), hover_bg: .Some(p.hover), pressed_bg: .Some(p.raised) })
+    place(mut v, "search", 0, r, st) { mut v =>
+        v.on_click(.OpenSearch)
+        let (margin, left, size) = (10.0f32, 29.0f32, 12.5f32)
+        let room = r.w - left - margin
+        magnifier(mut v, margin, (r.h - 12.0) / 2.0, p.muted)
+        place(mut v, "word", 0, Rect { x: left, y: 0.0, w: room, h: r.h }, ui.StyleId.none()) { mut v =>
+            line(mut v, "text", "Search", size, ui.FACE_REGULAR, p.muted, room, r.h)
+        }
+        if key.is_empty() { return }
+        let font = ui.Font.sized(11.0, ui.FACE_REGULAR)
+        let word = v.measure_text("Search", ui.Font.sized(size, ui.FACE_REGULAR))
+        let taken = v.measure_text(key, font)
+        // Left out whole when it does not fit: a cut shortcut names other keys.
+        if word + 8.0 + taken > room { return }
+        let ink = v.style(ui.Style { color: .Some(p.muted), font })
+        place(mut v, "key", 0, Rect { x: r.w - margin - taken, y: 0.0, w: taken, h: r.h }, ui.StyleId.none()) { mut v =>
+            v.row("text", ui.Box { h: .Fill, align: .Center }) { mut v => v.text("t", key, ink) }
+        }
+    }
+}
+
+/// A ring and a handle in a square of 12 points with its corner at `(x, y)`.
+fn magnifier(mut v: ui.View<Command>, x: f32, y: f32, color: ui.Color) {
+    let ring = v.style(ui.Style { border_w: 1.5, border: .Some(color), radius: 4.5 })
+    place(mut v, "frame", 0, Rect { x, y, w: 9.0, h: 9.0 }, ring) { mut _v => {} }
+    let handle: [f32; 3] = [7.4, 8.6, 9.8]
+    for i in 0..3u64 { fill(mut v, "bar", i, Rect { x: x + handle[i], y: y + handle[i], w: 2.0, h: 2.0 }, color, 0.5) }
 }
 
 fn draw_hint(m: Model, p: Palette, mut v: ui.View<Command>) {

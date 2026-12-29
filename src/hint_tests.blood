@@ -40,6 +40,8 @@ test "a label is only for the buttons" {
     assert hint_text(.NewGroup) == .Some("New group")
     assert hint_text(.ToggleStrip) == .Some("Sidebar or top bar")
     assert hint_text(.OpenSettings) == .Some("Open the settings")
+    assert hint_text(.SearchButton) == .Some("Search tabs and groups")
+    assert hint_text(.SearchBox) is .None
 
     let ws = Workspace.new()
     let tab = Slot.Tab(ws.tabs[0].id)
@@ -76,4 +78,8 @@ test "a label stays inside the window" {
         let (button, r) = (slots[i].rect, hint_rect(slots[i].rect, 100.0, 1180.0))
         assert r.x + r.w / 2.0 == button.x + button.w / 2.0
     }
+    let bar = strip_slots(ws, .Horizontal, 230.0, WINDOW_MIN_W, WINDOW_MIN_H, 0)
+    assert bar[TOOLS].slot == .SearchButton
+    let r = hint_rect(bar[TOOLS].rect, 125.0, WINDOW_MIN_W)
+    assert r.x >= 4.0 && r.x + r.w <= WINDOW_MIN_W - 4.0
 }

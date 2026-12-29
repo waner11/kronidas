@@ -82,6 +82,8 @@ struct App {
     title: str
     /// The tab the strip last scrolled to, so the wheel can still look elsewhere.
     shown: Option<(TabId, Strip)>
+    /// The size the strip was last scrolled for.
+    strip_size: StripSize
     /// The turns of the wheel over the strip.
     strip_wheel: Wheel
     store: Store
@@ -149,7 +151,7 @@ fn run(folder: str) -> u8 needs { DesktopSys, std.sys.Env, std.sys.Fs, std.sys.S
     let fresh = reopened is .None
     let opened = move reopened ?? Opened { ws: Workspace.new(), waiting: [] }
     let strip: Strip = if saved.horizontal { .Horizontal } else { .Vertical }
-    let model = Model { ws: move opened.ws, panes: [], waiting: move opened.waiting, strip, side_w: saved.side_width, scroll: 0, w, h, menu: .None, picker: .None, rename: .None, hint: .None, drop: .None, commands: [], look: palette(settings), notice: [] }
+    let model = Model { ws: move opened.ws, panes: [], waiting: move opened.waiting, strip, side_w: saved.side_width, scroll: 0, w, h, menu: .None, picker: .None, rename: .None, hint: .None, drop: .None, commands: [], search_key: "", look: palette(settings), notice: [] }
     let app = App {
         model: move model
         running: []
@@ -180,6 +182,7 @@ fn run(folder: str) -> u8 needs { DesktopSys, std.sys.Env, std.sys.Fs, std.sys.S
         busy_at: std.sys.Clock.now()
         title: ""
         shown: .None
+        strip_size: StripSize { side_w: saved.side_width, w, h }
         strip_wheel: Wheel.new()
         store: move store
         unsaved: .None
@@ -266,6 +269,8 @@ fn App.use_settings(mut app: App, move next: Settings) needs { std.sys.Env, std.
     // Text that was zoomed stays zoomed by as much.
     app.font_pt = std.f32.min(FONT_MAX, std.f32.max(FONT_MIN, next.font_pt + app.font_pt - app.settings.font_pt))
     app.settings = move next
+    let opens = shortcuts_of(.OpenSearch, app.settings.keys, app.mac)
+    app.model.search_key = if opens.is_empty() { "" } else { opens[0].clone() }
     let (shells, found) = find_shells(app.settings.shell)
     app.shells = move shells
     app.model.menu = .None
@@ -824,7 +829,7 @@ fn menu_for(ws: Workspace, slot: Slot) -> Vec<MenuItem> {
             items.push(MenuItem { label: "Ungroup", command: .DissolveGroup(id) })
             items.push(MenuItem { label: "Close group and its tabs", command: .CloseGroup(id) })
         }
-        .NewTab | .NewGroup | .ToggleStrip | .OpenSettings => {}
+        .NewTab | .NewGroup | .ToggleStrip | .OpenSettings | .SearchBox | .SearchButton => {}
     }
     move items
 }
@@ -1196,7 +1201,7 @@ fn App.pointer_up(mut app: App, ev: ui.engine.HostEvent) needs { std.sys.Env, st
                 match slot {
                     .Tab(id) => app.model.ws.move_tab(id, d.before, d.group)
                     .Group(g) => app.model.ws.move_group(g, d.before)
-                    .NewTab | .NewGroup | .ToggleStrip | .OpenSettings => {}
+                    .NewTab | .NewGroup | .ToggleStrip | .OpenSettings | .SearchBox | .SearchButton => {}
                 }
             }
         }
@@ -1284,7 +1289,15 @@ fn App.frame(mut app: App, now: u64) needs { std.sys.Env, std.sys.Fs, std.sys.Pr
         if app.unsaved is .None { app.unsaved = .Some(now) }
         let most = strip_entries(app.model.ws).len()
         if app.model.scroll >= most { app.model.scroll = if most > 0 { most - 1 } else { 0 } }
-        let now_shown = (app.model.ws.tabs[app.model.ws.active].id, app.model.strip)
+        let active = app.model.ws.tabs[app.model.ws.active].id
+        let size = StripSize { side_w: app.model.side_w, w: app.model.w, h: app.model.h }
+        if app.strip_size != size {
+            // Keys go to the name being typed, so that has to stay in view before the active tab.
+            let want = if app.model.rename is .Some(r) { r.target.slot() } else { Slot.Tab(active) }
+            app.model.scroll = scroll_resized(app.model.ws, app.model.strip, app.strip_size, size, app.model.scroll, want)
+            app.strip_size = size
+        }
+        let now_shown = (active, app.model.strip)
         if app.shown != .Some(now_shown) {
             app.model.scroll = scroll_to_active(app.model.ws, app.model.strip, app.model.side_w, app.model.w, app.model.h, app.model.scroll)
             app.shown = .Some(now_shown)
