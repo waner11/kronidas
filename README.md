@@ -23,6 +23,7 @@ A light terminal with vertical and horizontal tabs, tab groups and split panes, 
 - Command blocks: each command is grouped with its output, and a red edge marks the ones that
   failed. Click one, or jump between them with the keyboard, and copy the command, its output or both.
 - A command palette: type part of an action's name and run it.
+- A search box for your tabs and groups: type part of a name, a folder or a shell and go there.
 - New tabs and panes open in the folder you are in. WSL, and plain sh outside Linux, do not report it.
 - Your tabs, groups, panes, folders, text size and layout come back when you reopen it. Each shell
   starts when you first look at its tab, so remembered tabs cost next to nothing.
@@ -65,6 +66,7 @@ in for that and keeps them for 90 days.
 | Action | Windows and Linux | macOS |
 |---|---|---|
 | Find and run an action | Ctrl+Shift+P | Cmd+P |
+| Find a tab or a group | Ctrl+Shift+S | Cmd+S |
 | New tab / close pane | Ctrl+Shift+T / Ctrl+Shift+W | Cmd+T / Cmd+W |
 | Split right / down | Ctrl+Shift+D / Ctrl+Shift+E | Cmd+D / Cmd+Shift+D |
 | Move between panes | Alt+arrows | Cmd+Option+arrows |
@@ -82,6 +84,10 @@ in for that and keeps them for 90 days.
 The first one opens the command palette, which lists the other actions in this table with the
 shortcuts they have now. Type part of a name, move with the arrows and press Enter, or click one.
 Escape closes it.
+
+The second one searches your tabs and groups. Type parts of a tab's name, its group's name, or the
+folder or shell of any of its panes. Every word must match, in any order. Choosing a tab goes to it,
+and to the pane that has those words. Choosing a group goes to its first tab. A folded group opens.
 
 The button beside **+** makes a new group with a new tab in it; type its name and press Enter. Rest
 the pointer on a button to see what it does. The gear beside the buttons at the top opens the
@@ -188,7 +194,7 @@ Blood is pre-alpha and changes without notice, so `package.blood` pins the exact
 | `src/workspace.blood` | Tabs, groups and split panes as plain data |
 | `src/layout.blood` | Every rectangle: panes, dividers, the tab strip and drop targets |
 | `src/hint.blood` | When the label of a button shows, and what it says |
-| `src/picker.blood` | The command palette: what it lists, how typing narrows it and its keys |
+| `src/picker.blood` | The box of the command palette and the search: what it lists, how typing narrows it and its keys |
 | `src/command.blood` | What a person can ask for |
 | `src/keys.blood` | The shortcut of each action, and reading and matching them |
 | `src/settings.blood` | Reading the settings, and the file made for a new person |
