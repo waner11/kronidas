@@ -1,0 +1,77 @@
+/// Which files can be listed, and how the path of each is written for a shell.
+namespace trama
+
+/// `path` is from the pane's folder, with `/`; `typed` is the text to write in the pane.
+pub struct FoundFile {
+    pub path: str
+    pub typed: str
+}
+
+/// `path` as a shell of this kind reads it, or nothing when it must not be listed. Names come from
+/// anyone, and a wrong quote would run what a name says.
+pub fn typed_path(path: str, kind: ShellKind) -> Option<str> {
+    if kind is .Other || path.is_empty() || !can_be_shown(path) { return .None }
+    let windows_shell = kind is .CommandPrompt | .PowerShell
+    // Between its quotes Command Prompt still swaps `%name%` for a text, which can hold a quote.
+    if kind is .CommandPrompt && (path.contains("%") || path.contains("\"")) { return .None }
+    // Both take `\` for a separator, so they would read another path.
+    if windows_shell && path.contains("\\") { return .None }
+    // A name that starts with `-` would be read as an option.
+    let text = if path.starts_with("-") { "./$path" } else { path.clone() }
+    // Command Prompt takes `/` for the start of an option.
+    if kind is .CommandPrompt { text = text.replace("/", "\\") }
+    if is_plain(text, kind) { return .Some(move text) }
+    let quoted = match kind {
+        .CommandPrompt => "\"$text\"",
+        .PowerShell => {
+            // PowerShell takes the curly and low quotes for `'` too.
+            for quote in ["'", "‘", "’", "‚", "‛"] { text = text.replace(quote, "$quote$quote") }
+            "'$text'"
+        }
+        .Fish => {
+            let escaped = text.replace("\\", "\\\\").replace("'", "\\'")
+            "'$escaped'"
+        }
+        .Bash | .Zsh | .Sh | .Other => {
+            let escaped = text.replace("'", "'\\''")
+            "'$escaped'"
+        }
+    }
+    .Some(move quoted)
+}
+
+/// False for control characters, broken text, and marks that change the direction of text, with
+/// which the row would show another name.
+priv fn can_be_shown(path: str) -> bool {
+    for c in path.chars() {
+        let control = c < 32 || (c >= 127 && c <= 159)
+        let turns = c == 0x61C || c == 0x200E || c == 0x200F || (c >= 0x2028 && c <= 0x202E) || (c >= 0x2066 && c <= 0x2069)
+        if control || turns || c == 0xFFFD { return false }
+    }
+    true
+}
+
+/// Whether the shell reads `text` as it is, without quotes.
+priv fn is_plain(text: str, kind: ShellKind) -> bool {
+    let also = match kind {
+        .CommandPrompt => "_.-\\",
+        .PowerShell => "_.-/+",
+        .Bash | .Zsh | .Fish | .Sh | .Other => "_.-/+,:@",
+    }
+    for c in text.chars() {
+        if !std.text.is_alphanumeric(c) && !also.contains(std.text.from_scalar(c)) { return false }
+    }
+    true
+}
+
+/// Whether files may be listed under `folder`. A program can report any folder, and reading one on
+/// the network would sign in there.
+pub fn can_look_in(folder: str, windows: bool) -> bool {
+    if !windows { return folder.starts_with("/") }
+    on_drive(folder) && folder.len() > 2 && (folder.byte(2) == '/' || folder.byte(2) == '\\')
+}
+
+/// `word` is in small letters already. `\` and `/` count as the same.
+fn path_has(path: str, word: str) -> bool {
+    std.text.lower(forward(path)).contains(forward(word))
+}

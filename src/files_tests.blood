@@ -1,0 +1,63 @@
+namespace trama
+
+/// What is written for `path`, or `—` when it is not listed.
+priv fn written(path: str, kind: ShellKind) -> str { typed_path(path, kind) ?? "—" }
+
+test "a path is written the way each shell reads it" {
+    // The path, then what PowerShell, Command Prompt, the shells like bash and fish get.
+    for (path, power, command, bash, fish) in [
+        ("src/main.blood", "src/main.blood", "src\\main.blood", "src/main.blood", "src/main.blood"),
+        ("año/café.txt", "año/café.txt", "año\\café.txt", "año/café.txt", "año/café.txt"),
+        ("a b.txt", "'a b.txt'", "\"a b.txt\"", "'a b.txt'", "'a b.txt'"),
+        ("it's.txt", "'it''s.txt'", "\"it's.txt\"", "'it'\\''s.txt'", "'it\\'s.txt'"),
+        ("it’s.txt", "'it’’s.txt'", "\"it’s.txt\"", "'it’s.txt'", "'it’s.txt'"),
+        ("say \"hi\".txt", "'say \"hi\".txt'", "—", "'say \"hi\".txt'", "'say \"hi\".txt'"),
+        ("cost $$HOME.txt", "'cost $$HOME.txt'", "\"cost $$HOME.txt\"", "'cost $$HOME.txt'", "'cost $$HOME.txt'"),
+        ("tick `id`.txt", "'tick `id`.txt'", "\"tick `id`.txt\"", "'tick `id`.txt'", "'tick `id`.txt'"),
+        ("you&me.txt", "'you&me.txt'", "\"you&me.txt\"", "'you&me.txt'", "'you&me.txt'"),
+        ("bang!.txt", "'bang!.txt'", "\"bang!.txt\"", "'bang!.txt'", "'bang!.txt'"),
+        ("~tilde", "'~tilde'", "\"~tilde\"", "'~tilde'", "'~tilde'"),
+        ("a+b.txt", "a+b.txt", "\"a+b.txt\"", "a+b.txt", "a+b.txt"),
+        ("a,b@c.txt", "'a,b@c.txt'", "\"a,b@c.txt\"", "a,b@c.txt", "a,b@c.txt"),
+        ("100%.txt", "'100%.txt'", "—", "'100%.txt'", "'100%.txt'"),
+        ("back\\slash", "—", "—", "'back\\slash'", "'back\\\\slash'"),
+        ("\\'; touch x; #", "—", "—", "'\\'\\''; touch x; #'", "'\\\\\\'; touch x; #'"),
+        ("a;b|c.txt", "'a;b|c.txt'", "\"a;b|c.txt\"", "'a;b|c.txt'", "'a;b|c.txt'"),
+        ("a\u{A0}b", "'a\u{A0}b'", "\"a\u{A0}b\"", "'a\u{A0}b'", "'a\u{A0}b'"),
+        ("-name", "./-name", ".\\-name", "./-name", "./-name"),
+        ("-a b/c", "'./-a b/c'", "\".\\-a b\\c\"", "'./-a b/c'", "'./-a b/c'"),
+        ("sub/-name", "sub/-name", "sub\\-name", "sub/-name", "sub/-name"),
+    ] {
+        assert written(path, .PowerShell) == power
+        assert written(path, .CommandPrompt) == command
+        assert written(path, .Bash) == bash && written(path, .Zsh) == bash && written(path, .Sh) == bash
+        assert written(path, .Fish) == fish
+    }
+}
+
+test "each of the quotes PowerShell knows is written twice" {
+    assert written("a'b‘c’d‚e‛f", .PowerShell) == "'a''b‘‘c’’d‚‚e‛‛f'"
+}
+
+test "a name that would show or run as something else is not listed" {
+    let kinds: [ShellKind; 6] = [.PowerShell, .Bash, .Zsh, .Fish, .Sh, .CommandPrompt]
+    for kind in kinds {
+        for name in ["a\nb", "a\tb", "a\x1bb", "a\x7fb", "a\u{85}b", "a\u{61C}b", "a\u{200E}b", "a\u{2028}b", "a\u{202E}b", "a\u{2066}b", "a\u{FFFD}b"] {
+            assert typed_path(name, kind) is .None
+        }
+        assert typed_path("", kind) is .None
+    }
+    assert typed_path("a.txt", .Other) is .None
+}
+
+test "only folders of this computer are read" {
+    for folder in ["C:\\Users", "c:/w", "C:\\"] { assert can_look_in(folder, true) }
+    for folder in ["", "C:", "C:w", "/tmp", "\\\\server\\share", "//server/share", "\\\\?\\C:\\w"] { assert !can_look_in(folder, true) }
+    assert can_look_in("/tmp", false)
+    for folder in ["", "tmp", "C:\\w"] { assert !can_look_in(folder, false) }
+}
+
+test "a word is looked for in the whole path" {
+    for word in ["main", "src/ma", "src\\ma"] { assert path_has("src/Main.blood", word) }
+    assert !path_has("src/Main.blood", "lib")
+}
