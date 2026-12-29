@@ -262,6 +262,22 @@ pub fn scroll_by(ws: Workspace, strip: Strip, side_w: f32, w: f32, h: f32, scrol
     at
 }
 
+/// What decides how much of the strip fits, beside its layout.
+@derive(Copy, Eq, Show)
+pub struct StripSize { pub side_w: f32, pub w: f32, pub h: f32 }
+
+/// The position once the strip has gone from one size to another. `want` stays in view if it was, and
+/// comes into view when the search changes its shape. No room is left empty while entries are hidden.
+pub fn scroll_resized(ws: Workspace, strip: Strip, was: StripSize, now: StripSize, scroll: u64, want: Slot) -> u64 {
+    let before = strip_slots(ws, strip, was.side_w, was.w, was.h, scroll)
+    let after = strip_slots(ws, strip, now.side_w, now.w, now.h, scroll)
+    let follow = before[TOOLS].slot != after[TOOLS].slot
+    for i in 0..before.len() { if before[i].slot == want { follow = true } }
+    let last = scroll_by(ws, strip, now.side_w, now.w, now.h, 0, -strip_entries(ws).len().to_i32())
+    let at = std.num.min(scroll, last)
+    if follow { scroll_to_show(ws, strip, now.side_w, now.w, now.h, at, want) } else { at }
+}
+
 /// One notch of a usual wheel on Windows and X11, 24 points, in the sixteenths the window counts in.
 priv const NOTCH: i32 = 384
 

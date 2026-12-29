@@ -48,6 +48,14 @@ pub fn RenameTarget.is_open(t: RenameTarget, ws: Workspace) -> bool {
     }
 }
 
+/// The piece of the strip where the name is typed.
+fn RenameTarget.slot(t: RenameTarget) -> Slot {
+    match t {
+        .Tab(id) => .Tab(id)
+        .Group(id) => .Group(id)
+    }
+}
+
 pub struct MenuItem { pub label: str, pub command: Command }
 pub struct Menu { pub x: f32, pub y: f32, pub items: Vec<MenuItem> }
 

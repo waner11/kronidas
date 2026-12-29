@@ -384,6 +384,39 @@ test "the strip moves an entry for each notch and stops at both ends" {
     }
 }
 
+fn size(w: f32, h: f32) -> StripSize { StripSize { side_w: 230.0, w, h } }
+
+test "the strip keeps a tab in view when the window changes size" {
+    let ws = Workspace.new()
+    for _i in 0..2u64 { let _ = ws.add_tab(.None) }
+    let third = Slot.Tab(ws.tabs[2].id)
+    assert scroll_resized(ws, .Horizontal, size(600.0, 700.0), size(550.0, 700.0), 0, third) == 1
+
+    let _ = ws.add_tab(.None)
+    let (first, fourth) = (Slot.Tab(ws.tabs[0].id), Slot.Tab(ws.tabs[3].id))
+    // The box takes the place of the button at 525 points.
+    let (button, box) = (size(524.0, 700.0), size(525.0, 700.0))
+    assert scroll_resized(ws, .Horizontal, button, box, 0, fourth) == 2
+    assert scroll_resized(ws, .Horizontal, box, button, 2, fourth) == 0
+    assert scroll_resized(ws, .Horizontal, button, box, 0, first) == 0
+
+    for _i in 0..26u64 { let _ = ws.add_tab(.None) }
+    let last = Slot.Tab(ws.tabs[29].id)
+    for (strip, big, small) in [(Strip.Vertical, size(1180.0, 740.0), size(1180.0, 400.0)), (Strip.Horizontal, size(1180.0, 740.0), size(700.0, 740.0))] {
+        let (end, lower) = (scroll_by(ws, strip, big.side_w, big.w, big.h, 0, -100), scroll_by(ws, strip, small.side_w, small.w, small.h, 0, -100))
+        assert lower > end
+        assert scroll_resized(ws, strip, big, small, end, last) == lower
+        assert scroll_resized(ws, strip, small, big, lower, last) == end
+        // The wheel had left it out of view, so it stays out.
+        assert scroll_resized(ws, strip, big, small, 3, last) == 3
+        assert scroll_resized(ws, strip, small, big, 3, last) == 3
+    }
+    // Out of view too, but here the search changes its shape.
+    for (was, now) in [(button, box), (box, button)] {
+        assert scroll_resized(ws, .Horizontal, was, now, 3, last) == scroll_by(ws, .Horizontal, now.side_w, now.w, now.h, 0, -100)
+    }
+}
+
 test "a new tab can start a group of its own beside the active tab's group" {
     let (ws, ids) = four_tabs()
     let .Some(g) = ws.group_tab(ids[0]) else { fail NotFound {} }
