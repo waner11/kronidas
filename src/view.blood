@@ -198,11 +198,48 @@ fn draw_panes(m: Model, p: Palette, mut v: ui.View<Command>) {
     for i in 0..l.panes.len() {
         let .Some(at) = m.pane(l.panes[i].pane) else { continue }
         place(mut v, "pane", l.panes[i].pane.raw, l.panes[i].rect, clip) { mut v =>
-            ui.terminal.view_pane(m.panes[at].state, mut v)
+            draw_rows(m.panes[at], l.panes[i].rect, p, mut v)
             draw_blocks(m.panes[at], l.panes[i].rect, p, mut v)
         }
     }
     for i in 0..l.dividers.len() { fill(mut v, "divider", i, l.dividers[i].rect, p.line, 0.0) }
+}
+
+/// The terminal's rows, with the folder line between those above the prompt and the prompt.
+fn draw_rows(pane: Pane, r: Rect, p: Palette, mut v: ui.View<Command>) {
+    let .Some(folder) = pane.line else {
+        ui.terminal.view_pane(pane.state, mut v)
+        return
+    }
+    let m = pane.state.metrics
+    let (cell, edge) = (m.cell_h, pane.rows().top(folder.row))
+    let clip = v.style(ui.Style { clip_children: true })
+    // The terminal cannot leave a gap between rows, so it is drawn twice: above the gap one row higher.
+    // The 8 points put the address of a link, drawn at the bottom, over the folder line and not the link.
+    if edge - cell > PAD_Y {
+        place(mut v, "above", 0, Rect { x: 0.0, y: PAD_Y, w: r.w, h: edge - PAD_Y }, clip) { mut v =>
+            v.row("end", ui.Box { h: .Fixed { pt: edge + 8.0 - PAD_Y }, align: .End }) { mut v =>
+                v.stack("rows", ui.Box { h: .Fixed { pt: edge + 8.0 + cell } }) { mut v =>
+                    v.decorative()
+                    ui.terminal.view_pane(pane.state, mut v)
+                }
+            }
+        }
+    }
+    let ground = v.style(ui.Style { bg: .Some(p.ground), clip_children: true })
+    let st = v.style(ui.Style { color: .Some(p.muted), font: ui.Font.sized(pane.state.font_size_pt, pane.state.mono_face) })
+    let cells = std.f32.max(0.0, (r.w - 2.0 * m.pad_x) / m.cell_w).to_u64()
+    place(mut v, "folder", 0, Rect { x: 0.0, y: edge - cell, w: r.w, h: cell }, ground) { mut v =>
+        v.row("text", ui.Box { h: .Fill, align: .Center, pad: ui.Insets { left: m.pad_x, top: 0.0, right: 0.0, bottom: 0.0 } }) { mut v =>
+            v.text("t", ui.tokens.fit(folder.text, cells, .Left), st)
+        }
+    }
+    // The 64 points push this copy's address of a link out of view.
+    place(mut v, "prompt", 0, Rect { x: 0.0, y: edge, w: r.w, h: r.h - edge }, clip) { mut v =>
+        v.row("end", ui.Box { h: .Fixed { pt: r.h - edge + 64.0 }, align: .End }) { mut v =>
+            v.stack("rows", ui.Box { h: .Fixed { pt: r.h + 64.0 } }) { mut v => ui.terminal.view_pane(pane.state, mut v) }
+        }
+    }
 }
 
 /// A line above each command, a red edge beside those that failed and a tint over the selected one.

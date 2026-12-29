@@ -1229,11 +1229,17 @@ fn App.place_rows(mut app: App, p: u64, r: Rect, now: u64) needs { ui.WindowHost
         }
         let pictures = std.f32.ceil(lowest / app.model.panes[p].state.metrics.cell_h).to_u64()
         let free = free_rows(app.model.panes[p].state.term, app.model.panes[p].state.snap, app.settings.prompt_low, pictures, fits)
-        let at_once = open_prompt(app.model.panes[p].state.term) is .Some(_) || app.model.panes[p].state.snap.scroll.viewport_offset > 0
+        let prompt = open_prompt(app.model.panes[p].state.term)
+        let at_once = prompt is .Some(_) || app.model.panes[p].state.snap.scroll.viewport_offset > 0
         let held = !(app.model.panes[p].state.drag is .None)
         let (drop, loose) = next_drop(app.model.panes[p].drop, free, at_once, held, app.model.panes[p].loose, now)
         app.model.panes[p].drop = drop
         app.model.panes[p].loose = loose
+        app.model.panes[p].line = .None
+        if drop is .Some(low) && !app.model.panes[p].ended && app.model.panes[p].state.overlay is .None {
+            let folder = if app.model.panes[p].told { app.model.panes[p].cwd.clone() } else { "" }
+            app.model.panes[p].line = folder_line(mut app.model.panes[p].state.term, prompt, folder, app.home, low)
+        }
     }
     // `set_metrics` would also work out the pane's height from the margin and make it too tall.
     app.model.panes[p].state.metrics.pad_y = app.model.panes[p].rows().pad()
