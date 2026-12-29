@@ -104,7 +104,9 @@ The search also lists your Claude Code sessions, newest first, up to 1,000, by t
 Choosing one opens a new tab in its folder with your usual shell and runs `claude --resume` there. If
 Trama already resumed it and it still runs, it goes to that tab. One you started by hand, or from
 another Trama window, is opened again in a new tab. One whose folder is gone, or on Windows is on the
-network, is not resumed, and a notice says why.
+network, is not resumed, nor is any when your shell goes to another folder as it starts. A notice says
+why. In WSL, `sh` and shells Trama does not know, a session counts as running until its shell ends. With
+WSL as your usual shell, Claude Code does not find the sessions kept on Windows.
 
 When you open the search, Trama reads the start and the end of the newest session files in
 `~/.claude/projects`, or in `projects` in the folder `CLAUDE_CONFIG_DIR` names, for each title and

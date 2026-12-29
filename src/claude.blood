@@ -14,7 +14,12 @@ pub fn claude_folder(config: str, home: str) -> str {
     if config.is_empty() { "$home/.claude" } else { config.clone() }
 }
 
-pub fn resume_command(id: std.Uuid) -> str { "claude --resume ${id.text()}" }
+/// Command Prompt runs a program of the folder it is in before an installed one, and that folder can
+/// hold a `claude` of someone else. Windows has a setting against it, given to this command alone.
+pub fn resume_command(id: std.Uuid, kind: ShellKind) -> str {
+    let command = "claude --resume ${id.text()}"
+    if kind is .CommandPrompt { "\"%ComSpec%\" /d /c \"set NoDefaultCurrentDirectoryInExePath=1&$command\"" } else { command }
+}
 
 /// The id in the name of a session's file. Other files, such as those of agents, have other names.
 priv fn session_id(name: str) -> Option<std.Uuid> {
@@ -136,7 +141,9 @@ priv const TITLE_LINES: [(str, str); 3] = [("custom-title", "customTitle"), ("ai
 
 /// The session in the whole lines of the two ends of a file.
 priv fn session_in(id: std.Uuid, start: [u8], end: [u8], windows: bool) -> Option<ClaudeSession> {
-    let .Some(folder) = first_folder(start) else { return .None }
+    // A first message with a picture in it can be longer than the start that is read.
+    let named: Option<str> = if first_folder(start) is .Some(f) { .Some(f) } else { first_folder(end) }
+    let .Some(folder) = named else { return .None }
     if !is_whole_path(folder, windows) || !can_be_shown(folder) { return .None }
     let titles: Vec<str> = ["", "", ""]
     for part in [start, end] {
@@ -217,22 +224,28 @@ priv fn plain_title(text: str) -> str {
 /// Whether the folder of a session can be opened: `Here` has its full path.
 pub enum ResumeFolder { Here(str), Gone, Network }
 
-/// `remote` says whether the drive of `folder` is on another computer.
-priv fn resume_folder(folder: str, windows: bool, remote: bool) -> ResumeFolder needs { std.sys.Fs } {
-    // Only asking whether it exists would already sign in to that computer.
-    if remote || !can_look_in(folder, windows) { return .Network }
+/// `remote` says whether the drive of a path is on another computer. Only the window can ask that.
+priv fn resume_folder(folder: str, windows: bool, remote: str -> bool) -> ResumeFolder needs { std.sys.Fs } {
+    if !can_look_in(folder, windows) || (windows && leads_away(folder, remote)) { return .Network }
     let full = std.sys.Fs.resolve(folder) catch { std.sys.IoError { .. } => { return .Gone } }
     let at = if full.starts_with("\\\\?\\") { full[4..full.len()].clone() } else { full }
-    // A link can lead to another computer.
-    if !can_look_in(at, windows) { return .Network }
     let found = std.sys.Fs.stat(at) catch { std.sys.IoError { .. } => { return .Gone } }
     if found.kind is .Dir { .Here(move at) } else { .Gone }
 }
 
-/// `remote` says whether the drive of the folder in `Here` is on another computer: a link on this
-/// one can lead there, and only the window can ask.
-priv fn led_to(move found: ResumeFolder, remote: bool) -> ResumeFolder {
-    if remote && found is .Here(_) { .Network } else { found }
+/// Whether a path of Windows is on another computer, itself or through a link. Only asking the disk
+/// about a path there would sign in to that computer, so each part is checked before it is asked about.
+priv fn leads_away(path: str, remote: str -> bool) -> bool needs { std.sys.Fs } {
+    let walk = std.path.resolve_start_in(.Windows, "", path)
+    while std.path.resolve_next(mut walk) is .Some(at) {
+        if !can_look_in(at, true) || remote(at) { return true }
+        let target = std.sys.Fs.read_link(at) catch { std.sys.IoError { .. } => { continue } }
+        // It fails for links that go in a circle, which lead nowhere.
+        std.path.resolve_link(mut walk, target, at) catch { std.sys.IoError { .. } => { return false } }
+    }
+    // A link to the top of a drive or of a share leaves no part to check.
+    let end = std.path.resolve_finish(walk)
+    !can_look_in(end, true) || remote(end)
 }
 
 /// Where the shell of a new pane started.
@@ -243,4 +256,14 @@ pub enum OpenedIn { NoShell, ThatFolder, AnotherFolder }
 /// has just gone, since a shell then starts in the home folder.
 priv fn opened_in(running: bool, cwd: str, at: str) -> OpenedIn {
     if !running { .NoShell } else if cwd == at { .ThatFolder } else { .AnotherFolder }
+}
+
+/// Whether a shell that says it is in `cwd` is still in `at`, where it started. A start-up file can
+/// take it to another folder, and Claude Code finds a session only in its own.
+priv fn still_in(cwd: str, at: str, windows: bool, remote: str -> bool) -> bool needs { std.sys.Fs } {
+    if same_path(trimmed_path(cwd), trimmed_path(at), windows) { return true }
+    // Git Bash has names of its own for some folders, such as `/tmp`, and they tell nothing here.
+    if !is_whole_path(cwd, windows) { return true }
+    // The same folder can have another name through a link.
+    resume_folder(cwd, windows, remote) is .Here(full) && same_path(trimmed_path(full), trimmed_path(at), windows)
 }

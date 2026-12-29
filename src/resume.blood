@@ -8,10 +8,11 @@ pub enum ResumeStep {
     Typed { at: Option<u64> }
 }
 
-@derive(Copy)
 pub struct Resumed {
     pub id: std.Uuid
     pub pane: PaneId
+    /// Where the shell started.
+    pub folder: str
     pub step: ResumeStep
 }
 
@@ -48,5 +49,12 @@ priv fn latest_mark(t: vt.Terminal) -> Option<u64> {
 /// The pane where that session is waiting or running.
 pub fn resumed_in(all: [Resumed], id: std.Uuid) -> Option<PaneId> {
     for i in 0..all.len() { if all[i].id == id { return .Some(all[i].pane) } }
+    .None
+}
+
+/// The place in `all` of the session that waits for the prompt of `pane`. One whose command was typed
+/// waits no more.
+pub fn waiting_in(all: [Resumed], pane: PaneId) -> Option<u64> {
+    for i in 0..all.len() { if all[i].pane == pane && all[i].step is .Waiting { .. } { return .Some(i) } }
     .None
 }

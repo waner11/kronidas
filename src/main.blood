@@ -25,6 +25,7 @@ priv const FLOOD: u64 = 65536
 /// A shell that fails this soon after starting keeps its pane open, so its message can be read.
 priv const EARLY_EXIT: u64 = 3000 * MS
 priv const FOLDER_GONE: str = "The session was not resumed: its folder is no longer there."
+priv const FOLDER_LEFT: str = "The session was not resumed: your shell went to another folder when it started."
 
 struct Running {
     id: PaneId
@@ -852,14 +853,21 @@ fn App.resume_sessions(mut app: App, now: u64) needs { DesktopSys, std.sys.Env, 
     while i < app.resumed.len() {
         let (id, pane) = (app.resumed[i].id, app.resumed[i].pane)
         let due: ResumeDue = .Over
+        let kind: ShellKind = .Other
         if app.running_index(pane) is .Some(_) && app.model.pane(pane) is .Some(p) {
-            due = app.resumed[i].look(app.model.panes[p].state.term, app.model.panes[p].kind, now)
+            kind = app.model.panes[p].kind
+            due = app.resumed[i].look(app.model.panes[p].state.term, kind, now)
+            if due is .Type && !still_in(app.model.panes[p].cwd, app.resumed[i].folder, std.os.target() is .Windows, { path => on_network_drive(path) }) {
+                app.model.notice = [FOLDER_LEFT]
+                app.dirty = true
+                due = .Over
+            }
         }
         if due is .Over {
             let _ = app.resumed.try_remove(i)
             continue
         }
-        if due is .Type { app.send(pane, std.bytes.of_str("${resume_command(id)}\r")) }
+        if due is .Type { app.send(pane, std.bytes.of_str("${resume_command(id, kind)}\r")) }
         i += 1
     }
     let .Some(chosen) = std.mem.replace(mut app.to_resume, .None) else { return }
@@ -868,9 +876,8 @@ fn App.resume_sessions(mut app: App, now: u64) needs { DesktopSys, std.sys.Env, 
         app.command(.GoTo(.Pane(pane)))
         return
     }
-    let found = resume_folder(chosen.folder, std.os.target() is .Windows, on_network_drive(chosen.folder))
-    let remote = found is .Here(at) && on_network_drive(at)
-    match led_to(move found, remote) {
+    let found = resume_folder(chosen.folder, std.os.target() is .Windows, { path => on_network_drive(path) })
+    match move found {
         .Network => app.model.notice = ["The session was not resumed: its folder is on the network."]
         .Gone => app.model.notice = [FOLDER_GONE]
         .Here(at) => {
@@ -878,7 +885,7 @@ fn App.resume_sessions(mut app: App, now: u64) needs { DesktopSys, std.sys.Env, 
             app.start_pane(pane, 0, at)
             let cwd = if app.model.pane(pane) is .Some(p) { app.model.panes[p].cwd.clone() } else { "" }
             match opened_in(app.running_index(pane) is .Some(_), cwd, at) {
-                .ThatFolder => app.resumed.push(Resumed { id: chosen.id, pane, step: .Waiting { since: now } })
+                .ThatFolder => app.resumed.push(Resumed { id: chosen.id, pane, folder: at, step: .Waiting { since: now } })
                 .AnotherFolder => app.model.notice = [FOLDER_GONE]
                 // The pane says so itself.
                 .NoShell => {}
@@ -890,14 +897,10 @@ fn App.resume_sessions(mut app: App, now: u64) needs { DesktopSys, std.sys.Env, 
 /// Forgets the session waiting for the prompt of a pane where a person writes first: its command
 /// would be added to what they are writing.
 fn App.call_off(mut app: App, id: PaneId) {
-    for i in 0..app.resumed.len() {
-        if app.resumed[i].pane == id && app.resumed[i].step is .Waiting { .. } {
-            let _ = app.resumed.try_remove(i)
-            app.model.notice = ["The session was not resumed because you typed first. Choose it again."]
-            app.dirty = true
-            return
-        }
-    }
+    let .Some(i) = waiting_in(app.resumed, id) else { return }
+    let _ = app.resumed.try_remove(i)
+    app.model.notice = ["The session was not resumed because you typed first. Choose it again."]
+    app.dirty = true
 }
 
 // Command blocks.

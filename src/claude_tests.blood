@@ -31,11 +31,11 @@ priv fn talk(kilobytes: u64) -> str {
     std.text.repeat("{\"type\":\"user\",\"text\":\"${std.text.repeat("x", 1000)}\"}\n", kilobytes)
 }
 
-/// The title `read_session` finds in a file with this text, or `—`.
-priv fn title_in_file(text: str) -> str needs { std.sys.Fs } fails { std.sys.IoError, std.Malformed } {
+/// The title and the folder `read_session` finds in a file with this text, or `—`.
+priv fn found_in_file(text: str) -> str needs { std.sys.Fs } fails { std.sys.IoError, std.Malformed } {
     put_text("/s/big.jsonl", text)?
     match read_session("/s/big.jsonl", made_uuid(4)?, false) {
-        .Some(session) => session.title.clone(),
+        .Some(session) => "${session.title} in ${session.folder}",
         .None => "—",
     }
 }
@@ -68,7 +68,11 @@ test "a session's id is its file's name, whole and nothing else" {
 }
 
 test "the command holds nothing but the id" {
-    assert resume_command(made_uuid(4)?) == "claude --resume 0b9c1f52-7a3e-4d18-9c60-5f2e8a1b7d34"
+    let command = "claude --resume 0b9c1f52-7a3e-4d18-9c60-5f2e8a1b7d34"
+    let kinds: [ShellKind] = [.PowerShell, .Bash, .Zsh, .Fish, .Sh, .Other]
+    for kind in kinds { assert resume_command(made_uuid(4)?, kind) == command }
+    // Without the setting, Command Prompt would run a `claude` of the session's folder.
+    assert resume_command(made_uuid(4)?, .CommandPrompt) == "\"%ComSpec%\" /d /c \"set NoDefaultCurrentDirectoryInExePath=1&$command\""
 }
 
 test "the title a person gave goes before the automatic one and the last message" {
@@ -145,20 +149,27 @@ test "only the start and the end of a big file are read" {
     let first = "$IN_W\n$TITLE_MADE\n"
     let named = "$TITLE_BY_HAND\n"
     provide { std.sys.MemFs } {
-        assert title_in_file("$first$named")? == "by hand"
-        assert title_in_file("$first${talk(150)}$named${talk(150)}")? == "made"
-        assert title_in_file("$first${talk(300)}$named")? == "by hand"
+        assert found_in_file("$first$named")? == "by hand in /w"
+        assert found_in_file("$first${talk(150)}$named${talk(150)}")? == "made in /w"
+        assert found_in_file("$first${talk(300)}$named")? == "by hand in /w"
 
         // The last 64 KB start in the middle of a line, at what would be a title by itself.
         let rest = "$TITLE_BY_HAND]\n"
         let fill = "{\"text\":\"\"}\n"
         let filled = "{\"text\":\"${std.text.repeat("x", 65536 - rest.len() - fill.len())}\"}\n"
         assert rest.len() + filled.len() == 65536
-        assert title_in_file("$first${talk(200)}[1,$rest$filled")? == "made"
+        assert found_in_file("$first${talk(200)}[1,$rest$filled")? == "made in /w"
 
         let long = "{\"text\":\"${std.text.repeat("ñ", 100000)}\"}\n"
-        assert title_in_file("$first$long$named")? == "by hand"
-        assert title_in_file("${first}x$long$named")? == "by hand"
+        assert found_in_file("$first$long$named")? == "by hand in /w"
+        assert found_in_file("${first}x$long$named")? == "by hand in /w"
+
+        // A first message with a picture in it does not fit in the start, so only later lines tell the folder.
+        let picture = "{\"type\":\"user\",\"message\":\"${std.text.repeat("x", 90000)}\",\"cwd\":\"/w\"}\n"
+        let later = "{\"type\":\"user\",\"cwd\":\"/later\"}\n"
+        assert picture.len() > 65536
+        assert found_in_file("$picture${talk(100)}$later$named")? == "by hand in /later"
+        assert found_in_file("$first${talk(200)}$later$named")? == "by hand in /w"
     }
     provide { std.sys.Host } {
         let dir = std.r#test.TempDir.new()?
@@ -265,6 +276,32 @@ priv layer DiskNotAsked: std.sys.Fs needs { std.sys.Fs } {
         assert path == "not asked"
         std.sys.Fs.open(path, how)?
     }
+    fn read_link(path: str) -> str fails { std.sys.IoError } {
+        assert path == "not asked"
+        path.clone()
+    }
+    ..
+}
+
+/// Whether a path is on another computer, in the tests where `Z:` is a drive of one.
+priv fn is_away(path: str) -> bool { path.starts_with("\\\\") || path.starts_with("//") || path.starts_with("Z:") }
+
+/// Fails the test when the disk is asked about a path on another computer.
+priv layer NetworkNotAsked: std.sys.Fs needs { std.sys.Fs } {
+    fn resolve(path: str) -> str fails { std.sys.IoError } {
+        assert !is_away(path)
+        let full = std.sys.Fs.resolve(path)?
+        assert !is_away(full)
+        full
+    }
+    fn stat(path: str) -> std.sys.Stat fails { std.sys.IoError } {
+        assert !is_away(path)
+        std.sys.Fs.stat(path)?
+    }
+    fn read_link(path: str) -> str fails { std.sys.IoError } {
+        assert !is_away(path)
+        std.sys.Fs.read_link(path)?
+    }
     ..
 }
 
@@ -280,31 +317,48 @@ priv fn led(found: ResumeFolder) -> str {
 test "a session is resumed only in a folder of this computer" {
     provide { std.sys.MemFs } {
         put(["/w/a", "/f"])?
-        std.sys.Fs.make_dir_all("//server/share/w")?
         std.sys.Fs.symlink("/w", "/l")?
         for (folder, found) in [("/w", "/w"), ("/l", "/w"), ("/f", "gone"), ("/none", "gone")] {
-            assert led(resume_folder(folder, false, false)) == found
+            assert led(resume_folder(folder, false, is_away)) == found
         }
         provide { DiskNotAsked } {
-            assert led(resume_folder("C:/w", true, true)) == "network"
-            for folder in ["//server/share/w", "\\\\server\\share\\w", "w"] {
-                assert led(resume_folder(folder, true, false)) == "network"
+            for folder in ["Z:\\w", "Z:/", "//server/share/w", "\\\\server\\share\\w", "w"] {
+                assert led(resume_folder(folder, true, is_away)) == "network"
             }
         }
 
-        std.sys.Fs.make_dir_all("C:/w")?
-        std.sys.Fs.make_dir_all("Z:/w")?
-        std.sys.Fs.symlink("//server/share/w", "C:/net")?
-        std.sys.Fs.symlink("../Z:/w", "C:/far")?
-        assert led(resume_folder("C:/w", true, false)) == "C:/w"
-        assert led(resume_folder("C:/net", true, false)) == "network"
-        assert led(resume_folder("C:/far", true, false)) == "Z:/w"
-        assert led(led_to(resume_folder("C:/far", true, false), true)) == "network"
-        assert led(led_to(resume_folder("C:/far", true, false), false)) == "Z:/w"
-        assert led(led_to(.Gone, true)) == "gone"
+        for folder in ["C:\\w", "Z:\\w"] { std.sys.Fs.make_dir_all(folder)? }
+        for (target, link) in [
+            ("w", "C:\\here"), ("\\\\server\\share\\w", "C:\\net"), ("\\\\server\\share", "C:\\top"), ("Z:\\w", "C:\\far"),
+            ("Z:\\", "C:\\drive"), ("far", "C:\\twice"), ("round", "C:\\round"),
+        ] { std.sys.Fs.symlink(target, link)? }
+        provide { NetworkNotAsked } {
+            for (folder, found) in [
+                ("C:\\w", "C:/w"), ("C:\\here", "C:/w"), ("C:\\none", "gone"), ("C:\\round", "gone"), ("C:\\net", "network"),
+                ("C:\\net\\inner", "network"), ("C:\\top", "network"), ("C:\\far", "network"), ("C:\\drive", "network"), ("C:\\twice", "network"),
+            ] { assert forward(led(resume_folder(folder, true, is_away))) == found }
+        }
     }
     assert opened_in(false, "C:/w", "C:/w") is .NoShell
     assert opened_in(false, "C:/home", "C:/w") is .NoShell
     assert opened_in(true, "C:/w", "C:/w") is .ThatFolder
     assert opened_in(true, "C:/home", "C:/w") is .AnotherFolder
+}
+
+test "a session is not resumed when the shell has left its folder" {
+    provide { std.sys.MemFs } {
+        put(["/w/a", "/other/a"])?
+        std.sys.Fs.symlink("/w", "/l")?
+        for (cwd, stays) in [("/w", true), ("/w/", true), ("/l", true), ("/other", false), ("/W", false), ("/none", false)] {
+            assert still_in(cwd, "/w", false, is_away) == stays
+        }
+        std.sys.Fs.make_dir_all("C:\\w")?
+        std.sys.Fs.symlink("w", "C:\\here")?
+        provide { NetworkNotAsked } {
+            for (cwd, stays) in [
+                ("C:\\w", true), ("c:/W/", true), ("C:\\here", true), ("/tmp/w", true), ("C:\\", false), ("Z:\\w", false),
+                ("\\\\server\\share\\w", false),
+            ] { assert still_in(cwd, "C:\\w", true, is_away) == stays }
+        }
+    }
 }
