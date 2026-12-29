@@ -152,26 +152,43 @@ pub fn Picker.command_of(p: Picker, at: u64) -> Command {
 }
 
 /// The folder of the pane that item `at` goes to, in at most `cells`. One that does not fit starts
-/// where it differs from those of the items with the same name, or else keeps its end.
+/// where it differs from those of the items with the same name, or else keeps its end. What the two
+/// share of the first name that differs is left out when it would hide the difference.
 pub fn Picker.folder_text(p: Picker, at: u64, cells: u64) -> str {
     let shown = p.folder_shown(at)
     if ui.tokens.fit(shown, cells, .Right) == shown { return shown }
     let path = trimmed_path(shown)
     let parts = path.split("/")
     let alike: Option<u64> = .None
+    let nearest = ""
     for i in 0..p.items.len() {
         if i == at || p.items[i].label != p.items[at].label { continue }
         let other = trimmed_path(p.folder_shown(i))
         if other.is_empty() || other == path { continue }
-        let n = same_end(parts, other.split("/"))
+        let theirs = other.split("/")
+        let n = same_end(parts, theirs)
         if alike is .Some(most) && most >= n { continue }
         alike = .Some(n)
+        nearest = if n < theirs.len() { theirs[theirs.len() - n - 1].clone() } else { "" }
     }
     let .Some(n) = alike else { return ui.tokens.fit(shown, cells, .Left) }
     let start: u64 = 0
     if n < parts.len() { for i in 0..parts.len() - n - 1 { start += parts[i].len() + 1 } }
     let rest = shown[start..shown.len()].clone()
-    ui.tokens.fit(if start == 0 { rest } else { "…$rest" }, cells, .Right)
+    let whole = if start == 0 { rest } else { "…$rest" }
+    let cut = ui.tokens.fit(whole, cells, .Right)
+    let same = if n < parts.len() { same_start(parts[parts.len() - n - 1], nearest) } else { 0 }
+    // Where the first letter that differs ends, or its first byte, as a cut leaves whole letters.
+    let reach = whole.len() - rest.len() + same + 1
+    if start + same >= shown.len() || cut == whole || cut.len() >= reach + "…".len() { return cut }
+    ui.tokens.fit("…${shown[start + same..shown.len()]}", cells, .Right)
+}
+
+/// How many bytes two names share at the start, in whole letters.
+priv fn same_start(a: str, b: str) -> u64 {
+    let n: u64 = 0
+    while n < a.len() && n < b.len() && a.byte(n) == b.byte(n) { n += 1 }
+    std.text.floor_char_boundary(a, n)
 }
 
 priv fn Picker.folder_shown(p: Picker, at: u64) -> str {

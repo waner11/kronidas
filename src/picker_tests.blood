@@ -378,6 +378,21 @@ test "the search shows where the folders of two tabs with the same name differ" 
         assert p.folder_text(0, 12).starts_with("…one") && p.folder_text(1, 12).starts_with("…two")
     }
 
+    // The part that differs can start with more shared letters than fit.
+    for (one, two, cells, first, second) in [
+        ("/w/payments-service-prod/api", "/w/payments-service-test/api", 12u64, "…prod/api", "…test/api"),
+        ("/w/payments-service/api", "/w/payments-service-old/api", 12, "…/api", "…-old/api"),
+        ("/w/payments-service-ñandú/api", "/w/payments-service-ñoño/api", 9, "…andú/api", "…oño/api"),
+        ("/w/payments-service-é/api", "/w/payments-service-è/api", 12, "…é/api", "…è/api"),
+        // These still fit before the cut.
+        ("/w/ab1/api", "/w/ab2/api", 5, "…ab1…", "…ab2…"),
+    ] {
+        let p = Picker.places(tabs_in([("api", one.clone(), "bash"), ("api", two.clone(), "bash")]), "/home/ana")
+        assert p.folder_text(0, cells) == first && p.folder_text(1, cells) == second
+    }
+    let longer = Picker.places(tabs_in([("x", "/w/payments-service", "bash"), ("x", "/w/payments-service-old", "bash")]), "/home/ana")
+    assert longer.folder_text(0, 10) != longer.folder_text(1, 10) && longer.folder_text(0, 10).starts_with("…pay")
+
     let inside = Picker.places(tabs_in([("p", "/p", "bash"), ("p", "/p/sub", "bash")]), "/home/ana")
     assert inside.folder_text(0, 5) != inside.folder_text(1, 5)
 
