@@ -1,0 +1,146 @@
+/// Finds what Codex keeps on the disk: where its sessions are, their names and what the start of the
+/// file of each says.
+namespace trama
+
+/// Where Codex keeps its files. `home_set` is what `CODEX_HOME` says.
+pub fn codex_folder(home_set: str, home: str) -> str {
+    if home_set.is_empty() { "$home/.codex" } else { home_set.clone() }
+}
+
+/// The id in the name of a session's file: `rollout-<date>-<id>.jsonl`, packed when `.zst` follows.
+priv fn codex_id(name: str) -> Option<std.Uuid> {
+    // A cut inside a letter would stop the program.
+    if !std.text.is_ascii(name) { return .None }
+    let plain = if name.ends_with(".zst") { name[0..name.len() - 4] } else { name }
+    if !plain.starts_with("rollout-") || !plain.ends_with(".jsonl") || plain.len() < 70 { return .None }
+    // The date has 19 characters, and an id 36.
+    let ids = plain[27..plain.len() - 6]
+    if ids.byte(0) != '-' { return .None }
+    if ids.len() == 37 { return whole_id(ids[1..37]) }
+    // Codex adds a second id when a person went back in a conversation. The first is the conversation's,
+    // and the one to resume.
+    if ids.len() != 74 || ids.byte(37) != '_' || whole_id(ids[38..74]) is .None { return .None }
+    whole_id(ids[1..37])
+}
+
+/// How much of a file is read, and how much text it can unpack to. It is the longest block of the
+/// packed format: a decoder with a smaller window gives nothing of most files.
+priv const CODEX_START: u64 = 131072
+
+priv fn codex_text(path: str) -> Option<Vec<u8>> needs { std.sys.Fs } {
+    let .Some((start, _)) = read_ends(path, CODEX_START, 0) else { return .None }
+    if path.ends_with(".zst") { .Some(unpacked_start(start)) } else { .Some(move start) }
+}
+
+/// The first `CODEX_START` bytes of a packed text, or as many as `packed` gives.
+priv fn unpacked_start(packed: [u8]) -> Vec<u8> {
+    let decoder = std.compress.zstd.Decoder.with_options(std.compress.zstd.DecodeOptions {
+        max_out: std.u64.MAX, max_window: CODEX_START, reject_large_window: false,
+    })
+    let out: Vec<u8> = []
+    let at: u64 = 0
+    while out.len() < CODEX_START {
+        // A file that is read only in part ends in the middle of a block, so what came before an error counts.
+        let (taken, given) = decoder.push_bounded(packed[at..packed.len()], CODEX_START - out.len(), mut out) catch {
+            std.compress.zstd.Error.BadMagic | std.compress.zstd.Error.Corrupt | std.compress.zstd.Error.OutputTooLarge
+            | std.compress.zstd.Error.UnsupportedDict | std.compress.zstd.Error.DictMismatch | std.compress.zstd.Error.WindowTooLarge
+            | std.compress.zstd.Error.ChecksumMismatch | std.compress.zstd.Error.Truncated => { break }
+        }
+        if taken == 0 && given == 0 { break }
+        at += taken
+    }
+    out
+}
+
+/// The names in the lines of Codex's index.
+priv fn codex_names(lines: [u8]) -> Map<std.Uuid, str> {
+    let names = std.Map.new<std.Uuid, str>()
+    let at: u64 = 0
+    while at < lines.len() {
+        let from = at
+        let to = std.bytes.next_line(lines, mut at)
+        let line = lines[from..to]
+        if text_field(line, "id") is .Some(text) && whole_id(text) is .Some(id) && text_field(line, "thread_name") is .Some(name) {
+            let title = plain_title(name)
+            // Codex only adds lines, so a later one is newer.
+            if !title.is_empty() { names.insert(id, move title) }
+        }
+    }
+    names
+}
+
+priv fn read_codex_names(folder: str) -> Map<std.Uuid, str> needs { std.sys.Fs } {
+    let .Some((whole, last)) = read_ends("$folder/session_index.jsonl", 0, CODEX_START) else { return std.Map.new<std.Uuid, str>() }
+    codex_names(if last.is_empty() { whole } else { last })
+}
+
+/// The session in a file, or nothing when it cannot be read or understood.
+priv fn read_codex(path: str, id: std.Uuid, name: str, windows: bool) -> Option<AgentSession> needs { std.sys.Fs } {
+    let .Some(text) = codex_text(path) else { return .None }
+    codex_session_in(id, text, name, windows)
+}
+
+/// The session in the start of a file, whose last line can be cut. `name` is empty when the index has none.
+priv fn codex_session_in(id: std.Uuid, text: [u8], name: str, windows: bool) -> Option<AgentSession> {
+    if text.is_empty() { return .None }
+    let at: u64 = 0
+    let to = std.bytes.next_line(text, mut at)
+    let .Some(folder) = codex_cwd(text[0..to]) else { return .None }
+    if !is_whole_path(folder, windows) || !can_be_shown(folder) { return .None }
+    let title = name.clone()
+    while title.is_empty() && at < text.len() {
+        let from = at
+        let end = std.bytes.next_line(text, mut at)
+        title = plain_title(person_message(text[from..end]))
+    }
+    if title.is_empty() { title = NO_TITLE }
+    .Some(AgentSession { agent: .Codex, id, title: move title, folder: move folder })
+}
+
+/// The folder in the first line of a session that a person started.
+priv fn codex_cwd(line: [u8]) -> Option<str> {
+    if !(text_field(line, "type") is .Some(kind) && kind == "session_meta") { return .None }
+    try {
+        let .Some(payload) = std.json.Cursor.new(line).opt_field("payload")? else { return .None }
+        if is_for_a_person(payload)? { payload.opt_str("cwd")? } else { .None }
+    } catch { std.json.Bad { .. } => .None }
+}
+
+/// False for the sessions that Codex started for itself.
+priv fn is_for_a_person(payload: std.json.Cursor) -> bool fails { std.json.Bad } {
+    let .Some(source) = payload.opt_field("source")? else { return true }
+    // Fails when the value is cut, which `kind` does not see.
+    let _ = source.raw()?
+    if !(source.kind()? is .Object) { return true }
+    source.get_field("subagent")? is .None && source.get_field("internal")? is .None
+}
+
+/// The editor extension of Codex puts the open files before this mark, and what the person wrote after it.
+priv const REQUEST_MARK: str = "## My request for Codex:"
+
+/// What the person wrote, if `line` is a message of theirs. Lines of type `response_item` are not: Codex
+/// puts its own instructions there as if the person had written them.
+priv fn person_message(line: [u8]) -> str {
+    if !holds_word(line, "user_message") && !holds_word(line, "UserMessage") { return "" }
+    if !(text_field(line, "type") is .Some(kind) && kind == "event_msg") { return "" }
+    let found: Option<str> = try { event_text(line)? } catch { std.json.Bad { .. } => .None }
+    let message = found ?? ""
+    let mark = message.find(REQUEST_MARK) catch { NotFound { .. } => { return message } }
+    message[mark + REQUEST_MARK.len()..message.len()].clone()
+}
+
+/// The text of either form that a message of the person has.
+priv fn event_text(line: [u8]) -> Option<str> fails { std.json.Bad } {
+    let .Some(payload) = std.json.Cursor.new(line).opt_field("payload")? else { return .None }
+    let kind = payload.opt_str("type")? ?? ""
+    if kind == "user_message" { return payload.opt_str("message")? }
+    if kind != "item_completed" { return .None }
+    let .Some(item) = payload.opt_field("item")? else { return .None }
+    if (item.opt_str("type")? ?? "") != "UserMessage" { return .None }
+    let .Some(content) = item.opt_field("content")? else { return .None }
+    let texts: Vec<str> = []
+    while content.next_elem()? is .Some(part) {
+        if (part.opt_str("type")? ?? "") == "text" { texts.push(part.opt_str("text")? ?? "") }
+    }
+    .Some(std.text.join(texts, " "))
+}
