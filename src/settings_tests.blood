@@ -90,6 +90,17 @@ test "settings are read" {
     assert s.theme.cursor == ui.terminal.Srgb { r: 0x1E, g: 0x90, b: 0xFF } && s.theme.bg == ui.terminal.Theme.light().bg && s.accent == usual_accent(false)
 }
 
+test "the prompt goes at the bottom unless the settings say so" {
+    for (text, low) in [("", true), ("prompt = \"top\"", false), ("prompt = \"bottom\"", true)] {
+        let s = Settings.parse(text, false)?
+        assert s.problems.is_empty() && s.prompt_low == low
+    }
+    for (text, why) in [("prompt = \"left\"", "prompt: \"left\" is not \"bottom\" or \"top\""), ("prompt = 3", "prompt: this has to be text in quotes")] {
+        let s = Settings.parse(text, false)?
+        assert s.prompt_low && s.problems.len() == 1 && s.problems[0] == why
+    }
+}
+
 test "the background decides whether a look is dark" {
     let s = Settings.parse("colors.background = \"#fffff0\"\ntheme = \"dark\"", false)?
     assert s.problems.is_empty() && !s.dark && s.accent == usual_accent(false)
@@ -97,8 +108,8 @@ test "the background decides whether a look is dark" {
 }
 
 test "a mistake is reported and costs nothing else" {
-    let s = Settings.parse("theme = \"blue\"\nfont = 3\nfont_size = 90\nsize = 1\nshell = \"fish\"\n[colors]\ncursor = \"red\"\nborder = \"#000000\"\npalette = [\"#000000\"]\naccent = \"#12345g\"\n[keys]\nnew_tab = \"t\"\nfly = \"f2\"\nfind = 7\npaste = \"ctrl+v\"", false)?
-    assert s.problems.len() == 11 && s.shell == "fish" && s.font_pt == FONT_PT && s.theme == ui.terminal.Theme.dark()
+    let s = Settings.parse("theme = \"blue\"\nfont = 3\nfont_size = 90\nsize = 1\nshell = \"fish\"\nprompt = \"left\"\n[colors]\ncursor = \"red\"\nborder = \"#000000\"\npalette = [\"#000000\"]\naccent = \"#12345g\"\n[keys]\nnew_tab = \"t\"\nfly = \"f2\"\nfind = 7\npaste = \"ctrl+v\"", false)?
+    assert s.problems.len() == 12 && s.shell == "fish" && s.font_pt == FONT_PT && s.theme == ui.terminal.Theme.dark()
     assert shortcut(key_of('t'), mods(true, true, false, false), s.keys) == .Some(.NewTab)
     assert shortcut(key_of('v'), mods(true, false, false, false), s.keys) == .Some(.Paste)
     let broken = try {
@@ -122,10 +133,11 @@ test "the file made for a new person says what the usual settings are" {
         let text = settings_template(mac, !mac)
         let off = Settings.parse(text, mac)?
         assert off.problems.is_empty() && off.keys == usual_keys(mac)
+        assert text.contains("#prompt = \"bottom\"")
         let on = ""
         for row in text.split("\n") { on = if row.starts_with("#") && !row.starts_with("# ") { "$on${row[1..row.len()]}\n" } else { "$on$row\n" } }
         let s = Settings.parse(on, mac)?
         assert s.problems.is_empty() && s.theme == ui.terminal.Theme.dark() && s.accent == usual_accent(true) && s.font_pt == FONT_PT
-        assert !s.font.is_empty() && !s.shell.is_empty() && s.keys == usual_keys(mac)
+        assert !s.font.is_empty() && !s.shell.is_empty() && s.keys == usual_keys(mac) && s.prompt_low
     }
 }
