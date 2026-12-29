@@ -953,3 +953,271 @@ test "an empty box says what it searches" {
     for i in 0..SEARCH_KINDS.len() { titles.push(SEARCH_KINDS[i].title()) }
     assert std.text.join(titles, ", ") == "All, Tabs, Files, Sessions"
 }
+
+/// The sessions have been read, the wait has passed and the conversations are being looked in.
+priv fn start_talks(mut p: Picker) {
+    p.reading = .Done
+    assert !p.talk_ready(0)
+    assert p.talk_ready(TALK_AFTER)
+}
+
+/// Each line goes to the session in that place of the list.
+priv fn add_lines(mut p: Picker, m: Model, lines: Vec<(u64, str)>) {
+    for i in 0..lines.len() {
+        let (at, line) = lines[i]
+        let id = p.sessions[at].id
+        p.add_line(id, line)
+    }
+    p.refresh(m, "/home/ana")
+}
+
+priv fn three_talks() -> Vec<(u64, str, str)> { [(1u64, "Old talk", "/w/one"), (2u64, "Fix the api", "/w/two"), (3u64, "New talk", "/w/three")] }
+
+test "a session found by its conversation comes after everything else" {
+    let m = four_places()
+    let p = with_files(m, "api", ["src/api.blood"])
+    add_sessions(mut p, m, three_talks())?
+    start_talks(mut p)
+    assert labels(p) == "api, api, Fix the api, api.blood"
+    add_lines(mut p, m, [(0u64, "about the api"), (1u64, "the api again"), (2u64, "an api")])
+    p.talking = .Done
+    for (kind, rows) in [
+        (SearchKind.All, "api, api, Fix the api, api.blood, Old talk, New talk"), (.Tabs, "api, api"), (.Files, "api.blood"),
+        (.Sessions, "Fix the api, Old talk, New talk"),
+    ] {
+        p.choose_kind(kind)
+        assert labels(p) == rows
+    }
+
+    p.choose_kind(.All)
+    p.step(false)
+    let last = chosen_id(p)
+    assert p.session(last) is .Some(s) && s.title == "New talk"
+    assert p.key(ui.engine.HOST_KEY_ENTER, vt.KeyMods {}, false) == .Run(.ResumeSession(last))
+}
+
+test "the row of a conversation shows the line that matched" {
+    let m = four_places()
+    let p = search(m, "api")
+    add_sessions(mut p, m, [(1u64, "Fix", "/home/ana/one/app"), (2u64, "Fix", "/home/ana/two/app"), (3u64, "Fix the api", "/w/two")])?
+    let other = p.folder_text(6, 8)
+    assert p.folder_text(5, 8) == "…one/app" && other == "…two/app"
+
+    start_talks(mut p)
+    let line = "keep the api in /srv/one/app and move whatever is left to /srv/two/app"
+    add_lines(mut p, m, [(0u64, line.clone()), (2u64, line.clone())])
+    for (cells, start) in [(25u64, "keep the api in /srv/one…"), (60, "keep the api in /srv/one/app and move whatever is left to /…")] {
+        assert p.folder_text(5, cells) == start
+    }
+    assert p.folder_text(5, 200) == line
+    assert p.folder_text(6, 8) == other && p.folder_text(7, 40) == "/w/two"
+
+    p.write("s")
+    assert p.folder_text(5, 40) == "~/one/app"
+}
+
+test "the chosen row stays while conversations match" {
+    let m = four_places()
+    let p = with_files(m, "api", ["src/api.blood"])
+    add_sessions(mut p, m, three_talks())?
+    start_talks(mut p)
+    p.step(true)
+    let tab = chosen_id(p)
+    add_lines(mut p, m, [(0u64, "about the api")])
+    assert p.at == 1 && chosen_id(p) == tab && p.found().len() == 5
+
+    p.step(false)
+    p.step(false)
+    let talk = chosen_id(p)
+    assert p.at == 4 && p.session(talk) is .Some(s) && s.title == "Old talk"
+    add_files(mut p, m, ["api/notes.txt"])
+    assert p.at == 5 && chosen_id(p) == talk
+    add_lines(mut p, m, [(2u64, "an api")])
+    assert p.at == 5 && chosen_id(p) == talk && p.found().len() == 7
+}
+
+test "conversations are looked in after three letters and a moment" {
+    let m = four_places()
+    let ms = 1000000u64
+    let start = 5000 * ms
+    // The letter of two bytes is one letter.
+    for text in ["", "ap", "a p", "ñu", "    "] {
+        let p = search(m, text)
+        add_sessions(mut p, m, three_talks())?
+        p.reading = .Done
+        for now in [start, start + 300 * ms, start + 9000 * ms] { assert !p.talk_ready(now) }
+        assert p.talking == .No && !p.listens()
+    }
+
+    for text in ["api", "a pi", "API", "ñus", "what we said"] {
+        let p = search(m, text)
+        add_sessions(mut p, m, three_talks())?
+        p.reading = .Done
+        assert !p.talk_ready(start) && !p.talk_ready(start + 300 * ms - 1) && p.talking == .No
+        assert p.talk_ready(start + 300 * ms) && p.talking == .Yes
+        for now in [start + 300 * ms, start + 900 * ms] { assert !p.talk_ready(now) }
+        assert p.talking == .Yes
+    }
+
+    // Spaces are no other words.
+    let spaced = search(m, "api")
+    add_sessions(mut spaced, m, three_talks())?
+    spaced.reading = .Done
+    assert !spaced.talk_ready(start)
+    spaced.write("   ")
+    assert !spaced.talk_ready(start + 200 * ms) && spaced.talk_ready(start + 300 * ms)
+    spaced.write("   ")
+    assert !spaced.talk_ready(start + 400 * ms) && !spaced.talk_ready(start + 900 * ms) && spaced.talking == .Yes
+
+    let early = search(m, "api")
+    assert !early.talk_ready(start) && !early.talk_ready(start + 400 * ms)
+    early.reading = .Yes
+    add_sessions(mut early, m, three_talks())?
+    assert !early.talk_ready(start + 500 * ms) && early.talking == .No
+    early.reading = .Done
+    assert early.talk_ready(start + 501 * ms) && !early.talk_ready(start + 502 * ms)
+
+    // A clock that goes back only makes the wait longer.
+    let back = search(m, "api")
+    add_sessions(mut back, m, three_talks())?
+    back.reading = .Done
+    assert !back.talk_ready(start) && !back.talk_ready(0) && back.talk_ready(start + 300 * ms)
+}
+
+test "another text starts the conversations over" {
+    let m = four_places()
+    let ms = 1000000u64
+    let p = search(m, "quo")
+    add_sessions(mut p, m, three_talks())?
+    start_talks(mut p)
+    add_lines(mut p, m, [(0u64, "a quokka")])
+    assert labels(p) == "Old talk"
+
+    let start = 5000 * ms
+    p.write("k")
+    assert labels(p) == ""
+    assert !p.talk_ready(start) && p.talking == .No && labels(p) == ""
+    add_lines(mut p, m, [(0u64, "a quokka")])
+    assert labels(p) == ""
+
+    // Neither do the lines come back with the words they were found for.
+    assert p.key(ui.engine.HOST_KEY_BACKSPACE, vt.KeyMods {}, false) == .Stay
+    assert !p.talk_ready(start + 100 * ms) && labels(p) == ""
+    p.write("kka")
+    assert !p.talk_ready(start + 200 * ms) && !p.talk_ready(start + 499 * ms)
+    assert p.talk_ready(start + 500 * ms) && labels(p) == ""
+    add_lines(mut p, m, [(2u64, "a quokka")])
+    assert labels(p) == "New talk"
+    p.talking = .Done
+    add_lines(mut p, m, [(0u64, "a quokka")])
+    assert labels(p) == "New talk"
+
+    // Too few letters take the lines away too.
+    p.text = "qu"
+    p.rewind()
+    assert labels(p) == "" && !p.talk_ready(start + 900 * ms) && p.talking == .No
+
+    let again = search(m, "quokka")
+    add_sessions(mut again, m, three_talks())?
+    assert again.talking == .No && labels(again) == ""
+}
+
+test "leaving the sessions stops looking in conversations and a finished one stays" {
+    let m = four_places()
+    let later = TALK_AFTER * 9
+    for kind in [SearchKind.Tabs, .Files] {
+        let p = search(m, "wombat")
+        add_sessions(mut p, m, three_talks())?
+        start_talks(mut p)
+        add_lines(mut p, m, [(0u64, "a wombat")])
+        p.choose_kind(kind)
+        assert !p.talk_ready(later) && p.talking == .No && !p.talk_ready(later + 1)
+        p.choose_kind(.Sessions)
+        assert labels(p) == "" && p.talk_ready(later + 1) && p.talking == .Yes
+
+        add_lines(mut p, m, [(2u64, "a wombat")])
+        p.talking = .Done
+        p.choose_kind(kind)
+        assert !p.talk_ready(later * 2) && p.talking == .Done && labels(p) == ""
+        p.choose_kind(.All)
+        assert !p.talk_ready(later * 3) && p.talking == .Done && labels(p) == "New talk"
+    }
+
+    let actions_box = typed("focus")
+    add_sessions(mut actions_box, m, three_talks())?
+    actions_box.reading = .Done
+    assert !actions_box.talk_ready(0) && !actions_box.talk_ready(later) && !actions_box.listens()
+    assert actions_box.talking == .No
+}
+
+test "only sessions that the title and folder leave out are looked in" {
+    let m = four_places()
+    let p = search(m, "api web")
+    for (n, agent, title, folder) in [(1u64, Agent.Claude, "The web api", "/w"), (2, .Claude, "Api", "/w/web"), (3, .Claude, "Api", "/w/one"), (4, .Codex, "Wombat", "/w/two")] {
+        p.add_session(AgentSession { agent, id: made_uuid(n)?, title: title.clone(), folder: folder.clone(), path: "/talks/$n" }, "/home/ana")
+    }
+    p.refresh(m, "/home/ana")
+    start_talks(mut p)
+    let files = p.unheard()
+    assert files.len() == 2
+    assert files[0].row == p.sessions[2].id && files[0].agent == .Claude && files[0].path == "/talks/3"
+    assert files[1].row == p.sessions[3].id && files[1].agent == .Codex && files[1].path == "/talks/4"
+
+    let all = search(m, "api")
+    add_sessions(mut all, m, [(1u64, "Fix the api", "/w/one"), (2u64, "Old", "/w/api")])?
+    let none = search(m, "api")
+    let boxes = [move all, move none]
+    for p in mut boxes {
+        p.reading = .Done
+        assert !p.talk_ready(0) && p.talking == .No
+        assert !p.talk_ready(TALK_AFTER) && p.talking == .Done && p.unheard().is_empty()
+        assert !p.listens() && !p.talk_ready(TALK_AFTER * 9)
+    }
+}
+
+test "the box says that it is looking in conversations" {
+    let m = four_places()
+    let p = search(m, "wombat")
+    add_sessions(mut p, m, three_talks())?
+    p.reading = .Yes
+    p.look(false)
+    assert p.nothing() == "Looking for files…"
+    p.looked(true)
+    // The same before the wait, during it and while looking.
+    for step in 0..3 {
+        if step == 1 { p.reading = .Done; assert !p.talk_ready(0) }
+        if step == 2 { assert p.talk_ready(TALK_AFTER) }
+        assert p.listens() && p.nothing() == "Looking in conversations…" && p.count(9) == "1 of 9, searching…" && p.count(0) == ""
+        p.choose_kind(.Sessions)
+        assert p.listens() && p.nothing() == (if step == 0 { "Looking for sessions…" } else { "Looking in conversations…" })
+        assert p.count(9) == "1 of 9, searching…"
+        p.choose_kind(.Tabs)
+        assert !p.listens() && p.nothing() == "No tab or group matches" && p.count(9) == "1 of 9, first 200 files"
+        p.choose_kind(.Files)
+        assert !p.listens() && p.nothing() == "No file matches"
+        p.choose_kind(.All)
+    }
+    p.look(false)
+    assert p.nothing() == "Looking for files…" && p.count(9) == "1 of 9, searching…"
+    p.looked(true)
+
+    p.talking = .Done
+    assert !p.listens() && p.nothing() == "No tab, group, session or file matches" && p.count(9) == "1 of 9, first 200 files"
+    p.choose_kind(.Sessions)
+    assert p.nothing() == "No session matches"
+    // Another letter, before anyone asks whether to start.
+    p.write("s")
+    assert p.listens() && p.nothing() == "Looking in conversations…"
+
+    let none = search(m, "wombat")
+    none.reading = .Done
+    none.looked(false)
+    assert !none.talk_ready(0) && !none.listens() && none.nothing() == "No tab, group or file matches" && none.count(9) == "1 of 9"
+    none.choose_kind(.Sessions)
+    assert none.nothing() == "No session matches"
+
+    let short = search(m, "wo")
+    add_sessions(mut short, m, three_talks())?
+    short.reading = .Done
+    assert !short.talk_ready(0) && !short.listens() && short.nothing() == "No tab, group or session matches" && short.count(9) == "1 of 9"
+}

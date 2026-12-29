@@ -5,7 +5,8 @@ namespace trama
 /// What the box looks for.
 @derive(Copy, Eq, Show) pub enum Finds { Actions, Places }
 
-/// How far the files of the typed text, or the sessions, have been looked for. Only files have a limit.
+/// How far the files of the typed text, the sessions, or the conversations that hold it have been
+/// looked for. Only files have a limit.
 @derive(Copy, Eq, Show) pub enum Looking { No, Yes, Done, Limit }
 
 /// The one kind of result the search lists, or all of them. Tabs come with their groups.
@@ -22,6 +23,12 @@ pub fn SearchKind.title(kind: SearchKind) -> str {
         .Sessions => "Sessions",
     }
 }
+
+/// The fewest letters that are looked for in conversations.
+priv const TALK_LETTERS: u64 = 3
+
+/// How long the words stay the same before conversations are looked in, in nanoseconds.
+priv const TALK_AFTER: u64 = 300000000
 
 /// The next kind or the one before, going round at both ends.
 fn SearchKind.step(kind: SearchKind, forward: bool) -> SearchKind {
@@ -44,7 +51,12 @@ pub struct PickerItem {
     pub panes: Vec<PickerPane>
     pub file: Option<FoundFile>
     pub session: Option<AgentSession>
+    /// The line of the session's conversation that matched, or empty.
+    pub said: str
 }
+
+/// A session whose conversation is to be looked in, and the id of its row.
+struct TalkFile { row: u64, agent: Agent, path: str }
 
 pub struct PickerPane {
     pub id: PaneId
@@ -71,7 +83,7 @@ pub struct Picker {
     pub reading: Looking
     /// Those of sessions start between the ids of the places and those of the files.
     pub next_session: u64
-    /// The rows of the files found, listed last.
+    /// The rows of the files found, listed after the sessions.
     pub files: Vec<PickerItem>
     pub looking: Looking
     /// The ids of the files that the search before found and this one has not yet.
@@ -79,6 +91,12 @@ pub struct Picker {
     /// An id is never used for two files in one box, as Blood pairs a press with its release by it.
     /// Those of tabs and groups count up from 1, so files start far from them.
     pub next_file: u64
+    /// How far the conversations have been looked in.
+    pub talking: Looking
+    /// The words that `talking` and the lines of the sessions belong to.
+    priv talk_for: str
+    /// When looking in conversations starts.
+    priv talk_due: Option<u64>
 }
 
 pub fn Picker.new(mac: bool, keys: Vec<Binding>) -> Picker {
@@ -91,7 +109,7 @@ pub fn Picker.places(m: Model, home: str) -> Picker {
 }
 
 priv fn Picker.listing(finds: Finds, move items: Vec<PickerItem>) -> Picker {
-    Picker { finds, kind: .All, items: move items, text: "", at: 0, top: 0, wheel: Wheel.new(), sessions: [], reading: .No, next_session: 1u64 << 62, files: [], looking: .No, old: [], next_file: 1u64 << 63 }
+    Picker { finds, kind: .All, items: move items, text: "", at: 0, top: 0, wheel: Wheel.new(), sessions: [], reading: .No, next_session: 1u64 << 62, files: [], looking: .No, old: [], next_file: 1u64 << 63, talking: .No, talk_for: "", talk_due: .None }
 }
 
 /// Shows other shortcuts and leaves the rest as it is. Places have none.
@@ -122,7 +140,7 @@ fn picker_items(mac: bool, keys: Vec<Binding>) -> Vec<PickerItem> {
     let items: Vec<PickerItem> = []
     for a in actions(mac) {
         if a.command == .OpenPicker { continue }
-        items.push(PickerItem { id: items.len(), label: a.label.clone(), also: a.name.clone(), note: std.text.join(shortcuts_of(a.command, keys, mac), ", "), command: a.command, panes: [], file: .None, session: .None })
+        items.push(PickerItem { id: items.len(), label: a.label.clone(), also: a.name.clone(), note: std.text.join(shortcuts_of(a.command, keys, mac), ", "), command: a.command, panes: [], file: .None, session: .None, said: "" })
     }
     move items
 }
@@ -132,13 +150,13 @@ priv fn place_items(m: Model, home: str) -> Vec<PickerItem> {
     let entries = all_entries(m.ws)
     for i in 0..entries.len() {
         if entries[i] is .Group(id) && m.ws.group_index(id) is .Some(g) {
-            items.push(PickerItem { id: id.raw, label: m.group_label(g), also: "", note: "Group", command: .GoTo(.Group(id)), panes: [], file: .None, session: .None })
+            items.push(PickerItem { id: id.raw, label: m.group_label(g), also: "", note: "Group", command: .GoTo(.Group(id)), panes: [], file: .None, session: .None, said: "" })
         } else if entries[i] is .Tab(id) && m.ws.tab_index(id) is .Some(t) {
             let group = if m.ws.tabs[t].group is .Some(g) && m.ws.group_index(g) is .Some(at) { m.group_label(at) } else { "" }
             let focused = m.ws.tabs[t].focused
             let panes: Vec<PickerPane> = [picker_pane(m, focused, home)]
             for pane in m.ws.tabs[t].panes() { if pane != focused { panes.push(picker_pane(m, pane, home)) } }
-            items.push(PickerItem { id: id.raw, label: m.tab_label(m.ws.tabs[t]), also: group, note: "Tab", command: .GoTo(.Tab(id)), panes: move panes, file: .None, session: .None })
+            items.push(PickerItem { id: id.raw, label: m.tab_label(m.ws.tabs[t]), also: group, note: "Tab", command: .GoTo(.Tab(id)), panes: move panes, file: .None, session: .None, said: "" })
         }
     }
     move items
@@ -166,13 +184,13 @@ pub fn Picker.add_file(mut p: Picker, move file: FoundFile) {
     // Only `/` separates here: outside Windows a name can hold a `\`.
     let parts = file.path.split("/")
     let label = parts[parts.len() - 1].clone()
-    p.files.push(PickerItem { id, label: move label, also: "", note: "File", command: .WritePath(id), panes: [], file: .Some(move file), session: .None })
+    p.files.push(PickerItem { id, label: move label, also: "", note: "File", command: .WritePath(id), panes: [], file: .Some(move file), session: .None, said: "" })
 }
 
 pub fn Picker.add_session(mut p: Picker, move s: AgentSession, home: str) {
     let id = p.next_session
     p.next_session += 1
-    p.sessions.push(PickerItem { id, label: s.title.clone(), also: short_folder(s.folder, home), note: s.agent.title(), command: .ResumeSession(id), panes: [], file: .None, session: .Some(move s) })
+    p.sessions.push(PickerItem { id, label: s.title.clone(), also: short_folder(s.folder, home), note: s.agent.title(), command: .ResumeSession(id), panes: [], file: .None, session: .Some(move s), said: "" })
 }
 
 /// Drops the sessions of a reading that will not go on, as the rest would never come. The next
@@ -181,6 +199,76 @@ pub fn Picker.forget_sessions(mut p: Picker) {
     if p.reading != .Yes { return }
     p.sessions = []
     p.reading = .No
+}
+
+/// The words to look for in conversations, or empty when they have too few letters.
+priv fn Picker.talk_words(p: Picker) -> str {
+    let words = p.words()
+    let letters: u64 = 0
+    for word in words { letters += std.text.char_count(word) }
+    if letters < TALK_LETTERS { "" } else { std.text.join(words, " ") }
+}
+
+/// True once, when looking in the conversations has to start. Other words drop the lines found and
+/// start the wait again.
+fn Picker.talk_ready(mut p: Picker, now: u64) -> bool {
+    let words = p.talk_words()
+    if words != p.talk_for {
+        p.drop_lines()
+        p.talking = .No
+        p.talk_due = if words.is_empty() { .None } else { .Some(now + TALK_AFTER) }
+        p.talk_for = move words
+    }
+    if !p.shows(.Sessions) {
+        if p.talking == .Yes {
+            p.drop_lines()
+            p.talking = .No
+            p.talk_due = .Some(now)
+        }
+        return false
+    }
+    // Until the sessions have all been read, one that comes can still match by its title.
+    if p.talking != .No || p.reading != .Done { return false }
+    let .Some(due) = p.talk_due else { return false }
+    if now < due { return false }
+    p.talk_due = .None
+    let any = !p.unheard().is_empty()
+    p.talking = if any { .Yes } else { .Done }
+    any
+}
+
+priv fn Picker.drop_lines(mut p: Picker) {
+    for i in 0..p.sessions.len() { p.sessions[i].said = "" }
+    for i in 0..p.items.len() { p.items[i].said = "" }
+}
+
+/// The sessions to look in: those that the title and folder do not find already.
+fn Picker.unheard(p: Picker) -> Vec<TalkFile> {
+    let words = p.words()
+    let out: Vec<TalkFile> = []
+    for i in 0..p.sessions.len() {
+        if p.sessions[i].holds(words) { continue }
+        if p.sessions[i].session is .Some(s) { out.push(TalkFile { row: p.sessions[i].id, agent: s.agent, path: s.path.clone() }) }
+    }
+    move out
+}
+
+/// The conversation of the session of `row` has the words, and `line` shows them.
+fn Picker.add_line(mut p: Picker, row: u64, line: str) {
+    if p.talking != .Yes { return }
+    for i in 0..p.sessions.len() {
+        if p.sessions[i].id == row {
+            p.sessions[i].said = line.clone()
+            return
+        }
+    }
+}
+
+/// Whether conversations are being looked in for the words typed now, or will be after the wait.
+fn Picker.listens(p: Picker) -> bool {
+    if !p.shows(.Sessions) || p.sessions.is_empty() { return false }
+    let words = p.talk_words()
+    !words.is_empty() && (words != p.talk_for || p.talking == .Yes || p.talk_due is .Some)
 }
 
 /// Whether the search lists results of `kind` now. The palette has no kinds.
@@ -276,9 +364,10 @@ pub fn Picker.nothing(p: Picker) -> str {
         }
         .Sessions => return match p.reading {
             .No | .Yes => "Looking for sessions…",
-            .Done | .Limit => "No session matches",
+            .Done | .Limit => if p.listens() { "Looking in conversations…" } else { "No session matches" },
         }
     }
+    if p.looking != .Yes && p.listens() { return "Looking in conversations…" }
     let none = p.sessions.is_empty()
     match p.looking {
         .No => if none { "No tab or group matches" } else { "No tab, group or session matches" },
@@ -291,30 +380,44 @@ pub fn Picker.nothing(p: Picker) -> str {
 pub fn Picker.count(p: Picker, found: u64) -> str {
     if found == 0 { return "" }
     let note = "${p.at + 1} of $found"
-    if p.looking == .Limit { "$note, first ${FILES_MOST} files" } else { note }
+    if p.listens() { "$note, searching…" } else if p.looking == .Limit { "$note, first ${FILES_MOST} files" } else { note }
 }
 
-/// The indices in `items` of those of the kind shown that hold every word typed.
+/// The indices in `items` of those of the kind shown that hold every word typed, and then of the
+/// sessions that only their conversation finds.
 pub fn Picker.found(p: Picker) -> Vec<u64> {
     let words = p.words()
     let out: Vec<u64> = []
+    let said: Vec<u64> = []
     for i in 0..p.items.len() {
         if p.finds == .Places && !p.shows(p.items[i].kind()) { continue }
-        let all = true
-        for word in words {
-            let held = p.items[i].named(word)
-            for k in 0..p.items[i].panes.len() { if p.items[i].panes[k].has(word) { held = true } }
-            if !held { all = false }
-        }
-        if all { out.push(i) }
+        if p.items[i].holds(words) { out.push(i) } else if p.is_said(i) { said.push(i) }
     }
+    for i in said { out.push(i) }
     move out
+}
+
+/// Whether only its conversation finds item `at`. A line found for other words does not count.
+priv fn Picker.is_said(p: Picker, at: u64) -> bool {
+    if p.items[at].said.is_empty() || !p.shows(.Sessions) { return false }
+    let words = p.talk_words()
+    !words.is_empty() && words == p.talk_for && !p.items[at].holds(p.words())
 }
 
 fn Picker.words(p: Picker) -> Vec<str> {
     let out: Vec<str> = []
     for word in std.text.lower(p.text).split(" ") { if !word.is_empty() { out.push(word.clone()) } }
     move out
+}
+
+/// Whether each word is in the names of the item or in one of its panes.
+priv fn PickerItem.holds(item: PickerItem, words: Vec<str>) -> bool {
+    for word in words {
+        let held = item.named(word)
+        for k in 0..item.panes.len() { if item.panes[k].has(word) { held = true } }
+        if !held { return false }
+    }
+    true
 }
 
 priv fn PickerItem.named(item: PickerItem, word: str) -> bool {
@@ -355,7 +458,9 @@ pub fn Picker.command_of(p: Picker, at: u64) -> Command {
 /// The folder of the file or session of item `at`, or of the pane it goes to, in at most `cells`. One
 /// that does not fit starts where it differs from those of the items with the same name, or else keeps its end.
 /// What the two share of the first name that differs is left out when it would hide the difference.
+/// A session that only its conversation finds shows the start of the line instead.
 pub fn Picker.folder_text(p: Picker, at: u64, cells: u64) -> str {
+    if p.is_said(at) { return ui.tokens.fit(p.items[at].said, cells, .Right) }
     let shown = p.folder_shown(at)
     if ui.tokens.fit(shown, cells, .Right) == shown { return shown }
     let path = trimmed_path(shown)
