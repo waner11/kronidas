@@ -171,18 +171,9 @@ pub fn strip_slots(ws: Workspace, strip: Strip, side_w: f32, w: f32, h: f32, scr
         let x = right - (i.to_f32() + 1.0) * BUTTON - i.to_f32() * 2.0
         out.push(SlotRect { slot: tools[i], rect: Rect { x, y: top, w: BUTTON, h: BUTTON } })
     }
-    let end = right - TOOLS.to_f32() * (BUTTON + 2.0)
-    // A new group is named in its header, so that has to fit beside its tab.
-    let boxed = end - SEARCH_W - 8.0 - 6.0 >= GROUP_W + 3.0 + TAB_MIN_W
-    let wide = if boxed { SEARCH_W } else { BUTTON }
-    if strip == .Vertical {
-        out.push(SlotRect { slot: .SearchBox, rect: Rect { x: 6.0, y: HEAD_H, w: side_w - 12.0, h: BUTTON } })
-    } else {
-        let slot: Slot = if boxed { .SearchBox } else { .SearchButton }
-        out.push(SlotRect { slot, rect: Rect { x: end - wide, y: top, w: wide, h: BUTTON } })
-    }
     let entries = strip_entries(ws)
     if strip == .Vertical {
+        out.push(SlotRect { slot: .SearchBox, rect: Rect { x: 6.0, y: HEAD_H, w: side_w - 12.0, h: BUTTON } })
         let y = HEAD_H + SEARCH_ROW
         for i in scroll..entries.len() {
             let tall = if entries[i] is .Group { GROUP_H } else { TAB_H }
@@ -192,7 +183,13 @@ pub fn strip_slots(ws: Workspace, strip: Strip, side_w: f32, w: f32, h: f32, scr
             y += tall
         }
     } else {
-        let limit = end - wide - 8.0
+        let end = right - TOOLS.to_f32() * (BUTTON + 2.0)
+        // A new group is named in its header, so that has to fit beside its tab.
+        let boxed = end - SEARCH_W - 8.0 - 6.0 >= GROUP_W + 3.0 + TAB_MIN_W
+        let search: Slot = if boxed { .SearchBox } else { .SearchButton }
+        let search_w = if boxed { SEARCH_W } else { BUTTON }
+        out.push(SlotRect { slot: search, rect: Rect { x: end - search_w, y: top, w: search_w, h: BUTTON } })
+        let limit = end - search_w - 8.0
         let heads: u64 = 0
         for i in 0..entries.len() { if entries[i] is .Group { heads += 1 } }
         let tabs = entries.len() - heads

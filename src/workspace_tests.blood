@@ -158,8 +158,8 @@ test "strip pieces never overlap or leave the strip, even when crowded" {
         let (id, _) = ws.add_tab(.None)
         if i % 4 == 0 { let _ = ws.group_tab(id) }
     }
-    // At 500 points one more tab would fit under the + button if the bar left room for too few buttons.
-    for (side_w, w, h) in [(230.0f32, 900.0f32, 600.0f32), (SIDE_MIN_W, WINDOW_MIN_W, WINDOW_MIN_H), (SIDE_MIN_W, 500.0, WINDOW_MIN_H)] {
+    // At 520 points one more tab would fit under the search button if the bar left room for too few buttons.
+    for (side_w, w, h) in [(230.0f32, 900.0f32, 600.0f32), (SIDE_MIN_W, WINDOW_MIN_W, WINDOW_MIN_H), (SIDE_MIN_W, 520.0, WINDOW_MIN_H)] {
         for strip in [Strip.Vertical, Strip.Horizontal] {
             let slots = strip_slots(ws, strip, side_w, w, h, 0)
             for i in 0..slots.len() {

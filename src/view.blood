@@ -438,18 +438,20 @@ fn draw_search_box(key: str, r: Rect, p: Palette, mut v: ui.View<Command>) {
     let st = v.style(ui.Style { radius: 7.0, bg: .Some(p.ground), border_w: 1.0, border: .Some(p.line), hover_bg: .Some(p.hover), pressed_bg: .Some(p.raised) })
     place(mut v, "search", 0, r, st) { mut v =>
         v.on_click(.OpenSearch)
-        magnifier(mut v, 10.0, (r.h - 12.0) / 2.0, p.muted)
-        place(mut v, "word", 0, Rect { x: 29.0, y: 0.0, w: r.w - 39.0, h: r.h }, ui.StyleId.none()) { mut v =>
-            line(mut v, "text", "Search", 12.5, ui.FACE_REGULAR, p.muted, r.w - 39.0, r.h)
+        let (margin, left, size) = (10.0f32, 29.0f32, 12.5f32)
+        let room = r.w - left - margin
+        magnifier(mut v, margin, (r.h - 12.0) / 2.0, p.muted)
+        place(mut v, "word", 0, Rect { x: left, y: 0.0, w: room, h: r.h }, ui.StyleId.none()) { mut v =>
+            line(mut v, "text", "Search", size, ui.FACE_REGULAR, p.muted, room, r.h)
         }
         if key.is_empty() { return }
         let font = ui.Font.sized(11.0, ui.FACE_REGULAR)
-        let word = v.measure_text("Search", ui.Font.sized(12.5, ui.FACE_REGULAR))
+        let word = v.measure_text("Search", ui.Font.sized(size, ui.FACE_REGULAR))
         let taken = v.measure_text(key, font)
         // Left out whole when it does not fit: a cut shortcut names other keys.
-        if 29.0 + word + 8.0 + taken + 10.0 > r.w { return }
+        if word + 8.0 + taken > room { return }
         let ink = v.style(ui.Style { color: .Some(p.muted), font })
-        place(mut v, "key", 0, Rect { x: r.w - 10.0 - taken, y: 0.0, w: taken, h: r.h }, ui.StyleId.none()) { mut v =>
+        place(mut v, "key", 0, Rect { x: r.w - margin - taken, y: 0.0, w: taken, h: r.h }, ui.StyleId.none()) { mut v =>
             v.row("text", ui.Box { h: .Fill, align: .Center }) { mut v => v.text("t", key, ink) }
         }
     }
