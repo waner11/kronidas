@@ -1,5 +1,5 @@
 /// When the command that resumes a session is typed into a shell, and when what it started is over.
-namespace trama
+namespace kronidas
 
 @derive(Copy)
 pub enum ResumeStep {

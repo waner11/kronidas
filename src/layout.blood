@@ -1,6 +1,6 @@
 /// Where everything goes, in points: split panes, their dividers, and the tab strip in both
 /// orientations. Drawing and pointer hits read the same rectangles, so they cannot disagree.
-namespace trama
+namespace kronidas
 
 @derive(Copy, Eq, Show)
 pub struct Rect { pub x: f32, pub y: f32, pub w: f32, pub h: f32 }

@@ -1,5 +1,5 @@
 /// Which shells this computer has, and how to start each one inside a pane.
-namespace trama
+namespace kronidas
 
 /// What Trama knows how to ask to mark its commands and report its folder.
 @derive(Copy, Eq, Show)

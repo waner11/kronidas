@@ -1,6 +1,6 @@
 /// The program: one window, and a loop in one thread that moves bytes between shells and panes. Only
 /// files and the sessions of agents are looked for in others.
-namespace trama
+namespace kronidas
 
 pub const VERSION: str = "0.1.0"
 
@@ -140,7 +140,7 @@ fn settings_file() -> str needs { std.sys.Env } {
 }
 
 extern service ConsoleSys {
-    @target(os = "windows") fn use_parent_console() -> i32 = "trama_use_parent_console";
+    @target(os = "windows") fn use_parent_console() -> i32 = "kronidas_use_parent_console";
 }
 
 fn say(text: str) needs { std.sys.Stdio, ConsoleSys } {

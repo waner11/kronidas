@@ -1,5 +1,5 @@
 /// Looks for files in a thread, so a big folder or a slow disk never holds the window.
-namespace trama
+namespace kronidas
 
 /// `number` is that of the ask it answers.
 pub enum FileAnswer { File { number: u64, file: FoundFile }, Done { number: u64, limited: bool } }

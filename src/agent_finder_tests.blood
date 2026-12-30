@@ -1,4 +1,4 @@
-namespace trama
+namespace kronidas
 
 /// Writes a session titled `title` at `path` under the projects of `folder`, changed at `time`.
 priv fn put_talk(folder: str, path: str, title: str, time: i64) needs { std.sys.Fs } fails { std.sys.IoError } {

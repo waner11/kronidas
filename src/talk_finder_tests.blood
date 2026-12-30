@@ -1,4 +1,4 @@
-namespace trama
+namespace kronidas
 
 /// Whether the thread ends by itself within 10 s.
 priv fn talks_ended_soon(f: TalkFinder) -> bool needs { std.sys.Clock } {

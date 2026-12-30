@@ -1,5 +1,5 @@
 /// Draws a `Model`. Positions come from `layout.blood`; this file only decides how things look.
-namespace trama
+namespace kronidas
 
 pub struct Pane {
     pub id: PaneId

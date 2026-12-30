@@ -1,4 +1,4 @@
-namespace trama
+namespace kronidas
 
 priv const A: str = "\x1b]133;A\x07"
 priv const B: str = "\x1b]133;B\x07"

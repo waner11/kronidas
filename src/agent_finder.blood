@@ -1,5 +1,5 @@
 /// Reads the sessions of agents in a thread, so hundreds of files or a slow disk never hold the window.
-namespace trama
+namespace kronidas
 
 pub linear struct AgentFinder {
     /// Nothing is sent on it: letting go of it says stop.

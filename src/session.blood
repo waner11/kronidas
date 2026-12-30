@@ -1,6 +1,6 @@
-/// What Trama remembers between runs: tabs, groups, panes, their folders and the window's look.
+/// What Kronidas remembers between runs: tabs, groups, panes, their folders and the window's look.
 /// Never what was on the screen. A saved file is only trusted as far as `Session.open` checks it.
-namespace trama
+namespace kronidas
 
 pub const SESSION_VERSION: u64 = 1
 /// More cells than any window could show; a longer list is a damaged file.

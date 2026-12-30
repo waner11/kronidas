@@ -1,5 +1,5 @@
 /// When the label of a button at the top shows, and what it says.
-namespace trama
+namespace kronidas
 
 /// In nanoseconds, as `HostEvent.t_ns` is.
 pub const HINT_AFTER: u64 = 500000000

@@ -1,4 +1,4 @@
-namespace trama
+namespace kronidas
 
 priv const TITLE_BY_HAND: str = r#"{"type":"custom-title","customTitle":"by hand"}"#
 priv const TITLE_MADE: str = r#"{"type":"ai-title","aiTitle":"made"}"#

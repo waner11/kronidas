@@ -1,5 +1,5 @@
 /// Keyboard shortcuts: which actions have one, how they are written and which one a key press is.
-namespace trama
+namespace kronidas
 
 /// A key with its modifiers. `key` is a character in lowercase or a `HOST_KEY_` code.
 @derive(Copy, Eq, Show)
@@ -21,7 +21,7 @@ pub struct Action {
     pub label: str
     pub command: Command
     /// The usual shortcuts, separated by spaces. Outside macOS the shell owns Ctrl+letter, so
-    /// Trama takes Ctrl+Shift+letter (and Ctrl+V to paste on Windows); on macOS it takes Cmd.
+    /// Kronidas takes Ctrl+Shift+letter (and Ctrl+V to paste on Windows); on macOS it takes Cmd.
     pub keys: str
 }
 

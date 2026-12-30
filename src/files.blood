@@ -1,5 +1,5 @@
 /// Which files can be listed, and how the path of each is written for a shell.
-namespace trama
+namespace kronidas
 
 /// `path` is from the pane's folder, with `/`; `typed` is the text to write in the pane.
 pub struct FoundFile {

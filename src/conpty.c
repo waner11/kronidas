@@ -1,6 +1,6 @@
 /* Picks the Windows console. Linking conpty.lib makes Blood's pty ask conpty.dll, Microsoft's newer
    console, for the functions it would otherwise take from kernel32.dll. That file is loaded at the
-   first call, here, and only from Trama's own folder. Without it, Windows' own console is used. */
+   first call, here, and only from Kronidas's own folder. Without it, Windows' own console is used. */
 #ifdef _WIN32
 #include <windows.h>
 #include <delayimp.h>

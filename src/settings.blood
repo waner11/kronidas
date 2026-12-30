@@ -1,7 +1,7 @@
 /// What a person chose in `settings.toml`: colors, font, shell and shortcuts. This file only reads
 /// text; `store.blood` finds the file. A setting that makes no sense keeps its usual value and is
 /// reported in `problems`, so one mistake never costs the rest.
-namespace trama
+namespace kronidas
 
 pub struct Settings {
     pub theme: ui.terminal.Theme

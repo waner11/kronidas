@@ -1,4 +1,4 @@
-namespace trama
+namespace kronidas
 
 test "rows start low and leave room for the folder" {
     let low = Rows { cell: 20.0, drop: 5, gap: .None }

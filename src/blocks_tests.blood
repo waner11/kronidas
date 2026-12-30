@@ -1,4 +1,4 @@
-namespace trama
+namespace kronidas
 
 priv fn screen(rows: u64, text: str) -> vt.Terminal {
     let t = vt.Terminal.new(rows, 40)

@@ -1,4 +1,4 @@
-namespace trama
+namespace kronidas
 
 test "a path's last part works for every system" {
     assert file_name("C:\\Users\\me\\code") == "code"

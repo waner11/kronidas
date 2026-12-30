@@ -1,6 +1,6 @@
 /// The box that finds actions, or places, sessions and files: what it lists, how typing narrows it and
 /// what each key does.
-namespace trama
+namespace kronidas
 
 /// What the box looks for.
 @derive(Copy, Eq, Show) pub enum Finds { Actions, Places }

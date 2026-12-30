@@ -1,4 +1,4 @@
-namespace trama
+namespace kronidas
 
 /// A message of the person as each agent writes it. `text` is the inside of a text in JSON.
 priv fn person_line(agent: Agent, text: str) -> str {

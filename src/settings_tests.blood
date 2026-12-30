@@ -1,4 +1,4 @@
-namespace trama
+namespace kronidas
 
 priv fn mods(ctrl: bool, shift: bool, alt: bool, super_key: bool) -> vt.KeyMods {
     vt.KeyMods { ctrl, shift, alt, super_key }

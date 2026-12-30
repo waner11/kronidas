@@ -1,5 +1,5 @@
 /// Where the session and the settings live on disk, and which window may write the session.
-namespace trama
+namespace kronidas
 
 pub struct Store {
     pub path: str

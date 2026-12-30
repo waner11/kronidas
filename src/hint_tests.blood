@@ -1,4 +1,4 @@
-namespace trama
+namespace kronidas
 
 test "a label comes after the pointer has rested on a button" {
     let rest = Rest { on: .None, due: .None }
