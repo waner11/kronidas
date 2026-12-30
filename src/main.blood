@@ -1526,11 +1526,11 @@ fn App.wheel(mut app: App, ev: ui.engine.HostEvent) needs { DesktopSys, std.sys.
     }
 }
 
-/// Turns the wheel over a pane. Only a program that asked for the mouse gets what moves sideways, and
-/// with Shift the whole turn is sideways for it.
+/// Turns the wheel over a pane. Only a running program that asked for the mouse gets what moves
+/// sideways, and with Shift the whole turn is sideways for it.
 fn App.wheel_over(mut app: App, id: PaneId, ev: ui.engine.HostEvent) needs { DesktopSys, std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Clock, std.os.Libc, pty.PtySys, ui.WindowHost } {
     let mods = ui.terminal.mods_from_host_for(ev.mods | app.tracker.tracked_mods, ui.terminal.HostPlatform.current())
-    let takes = app.model.pane(id) is .Some(p) && takes_wheel(app.model.panes[p].state)
+    let takes = app.model.pane(id) is .Some(p) && !app.model.panes[p].ended && takes_wheel(app.model.panes[p].state)
     if !takes || !mods.shift { app.to_pane(id, ev) }
     if !takes { return }
     let (across, along) = (usual_turn(ev.a, wheel_chars(), app.model.w), usual_turn(ev.b, wheel_lines(), app.model.h))
