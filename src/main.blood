@@ -94,6 +94,8 @@ struct App {
     strip_size: StripSize
     /// The turns of the wheel over the strip.
     strip_wheel: Wheel
+    /// What moved sideways over a program that handles the mouse.
+    swipe: Swipe
     store: Store
     /// When the oldest change not yet saved happened.
     unsaved: Option<u64>
@@ -211,6 +213,7 @@ fn run(folder: str) -> u8 needs { DesktopSys, std.sys.Env, std.sys.Fs, std.sys.S
         shown: .None
         strip_size: StripSize { side_w: saved.side_width, w, h }
         strip_wheel: Wheel.new()
+        swipe: Swipe.new()
         store: move store
         unsaved: .None
         finder: .None
@@ -1222,6 +1225,13 @@ fn App.staged_text(app: App, kind: u32) -> str needs { ui.WindowHost } {
     out.into_str_lossy()
 }
 
+/// The height at which the terminal of a pane has what is under the pointer.
+fn App.height_in(app: App, p: u64, r: Rect) -> f32 {
+    let rows = app.model.panes[p].rows()
+    // With empty space above the text the last row is empty too, so pointing there finds nothing.
+    rows.point(app.y - r.y, !(app.model.panes[p].state.drag is .None)) ?? rows.top(app.model.panes[p].state.term.size().rows - 1) + rows.cell / 2.0
+}
+
 /// Hands an event to a pane, with pointer positions made relative to it.
 fn App.to_pane(mut app: App, id: PaneId, ev: ui.engine.HostEvent) needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Clock, std.os.Libc, pty.PtySys, ui.WindowHost } {
     let .Some(p) = app.model.pane(id) else { return }
@@ -1230,8 +1240,7 @@ fn App.to_pane(mut app: App, id: PaneId, ev: ui.engine.HostEvent) needs { std.sy
     let (metrics, size) = (app.model.panes[p].state.metrics, app.model.panes[p].state.term.size())
     let rows = app.model.panes[p].rows()
     let held = !(app.model.panes[p].state.drag is .None)
-    // With empty space above the text the last row is empty too, so pointing there finds nothing.
-    let at = rows.point(app.y - r.y, held) ?? rows.top(size.rows - 1) + rows.cell / 2.0
+    let at = app.height_in(p, r)
     // Rounded up, since a row's own top rounded down would be in the row above.
     let local = if pointer { ui.engine.HostEvent { a: ev.a - (r.x * 16.0).to_i32(), b: std.f32.ceil(at * 16.0).to_i32(), ..ev } } else { ev }
     let text = if ev.kind == ui.engine.EV_COMMIT || ev.kind == ui.engine.EV_PREEDIT { app.staged_text(ev.kind) } else { "" }
@@ -1506,7 +1515,7 @@ fn App.wheel(mut app: App, ev: ui.engine.HostEvent) needs { DesktopSys, std.sys.
     }
     if app.model.menu is .Some { return }
     if app.model.layout().pane_at(app.x, app.y) is .Some(at) {
-        app.to_pane(at.pane, ev)
+        app.wheel_over(at.pane, ev)
         return
     }
     let notches = app.strip_wheel.turn(usual_turn(ev.b, wheel_lines(), app.model.h))
@@ -1515,6 +1524,24 @@ fn App.wheel(mut app: App, ev: ui.engine.HostEvent) needs { DesktopSys, std.sys.
         app.model.scroll = to
         app.dirty = true
     }
+}
+
+/// Turns the wheel over a pane. Only a program that asked for the mouse gets what moves sideways, and
+/// with Shift the whole turn is sideways for it.
+fn App.wheel_over(mut app: App, id: PaneId, ev: ui.engine.HostEvent) needs { DesktopSys, std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Clock, std.os.Libc, pty.PtySys, ui.WindowHost } {
+    let mods = ui.terminal.mods_from_host_for(ev.mods | app.tracker.tracked_mods, ui.terminal.HostPlatform.current())
+    let takes = app.model.pane(id) is .Some(p) && takes_wheel(app.model.panes[p].state)
+    if !takes || !mods.shift { app.to_pane(id, ev) }
+    if !takes { return }
+    let (across, along) = (usual_turn(ev.a, wheel_chars(), app.model.w), usual_turn(ev.b, wheel_lines(), app.model.h))
+    let notches = app.swipe.turn(across, along, mods.shift, ev.t_ns)
+    let .Some(p) = app.model.pane(id) else { return }
+    if notches == 0 { return }
+    let r = app.model.layout().rect_of(id) ?? app.model.content()
+    let y = app.height_in(p, r)
+    let actions: Vec<ui.terminal.PaneAction> = []
+    hand_sideways(mut app.model.panes[p].state, notches, mods, app.x - r.x, y, ev.t_ns, mut actions)
+    app.perform(id, move actions, true)
 }
 
 // Frames and waiting.

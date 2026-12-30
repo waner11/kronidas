@@ -41,12 +41,18 @@ fn set_wayland(value: str) needs { DesktopSys } {
 }
 
 priv const SPI_GETWHEELSCROLLLINES: u32 = 0x68
+priv const SPI_GETWHEELSCROLLCHARS: u32 = 0x6C
 
 /// The lines a notch of the wheel scrolls, or `WHOLE_PAGE`. Only Windows has a setting for it.
-pub fn wheel_lines() -> u32 needs { DesktopSys } {
-    let lines: Vec<u32> = [3]
-    if std.os.target() is .Windows { let _ = DesktopSys.system_parameter(SPI_GETWHEELSCROLLLINES, 0, mut lines, 0) }
-    lines[0]
+pub fn wheel_lines() -> u32 needs { DesktopSys } { wheel_setting(SPI_GETWHEELSCROLLLINES) }
+
+/// The same for the characters of a notch sideways.
+pub fn wheel_chars() -> u32 needs { DesktopSys } { wheel_setting(SPI_GETWHEELSCROLLCHARS) }
+
+fn wheel_setting(which: u32) -> u32 needs { DesktopSys } {
+    let units: Vec<u32> = [3]
+    if std.os.target() is .Windows { let _ = DesktopSys.system_parameter(which, 0, mut units, 0) }
+    units[0]
 }
 
 priv const DRIVE_REMOTE: u32 = 4
