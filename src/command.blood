@@ -50,6 +50,12 @@ pub enum Command {
     OpenSearch
     /// Changes what the open search looks for and leaves it open.
     SearchOnly(SearchKind)
+    /// Opens the box of a new task.
+    NewTask
+    /// Takes the keys to a field of that box.
+    TaskField(TaskField)
+    /// Chooses the branch a task starts from, by its place in the list of the repository.
+    TaskBranch(u64)
     /// Closes a menu or an open box.
     CloseMenu
 }

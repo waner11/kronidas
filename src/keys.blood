@@ -37,6 +37,7 @@ pub fn paste_keys(windows: bool) -> str {
 pub fn actions(mac: bool) -> Vec<Action> {
     let out: Vec<Action> = [
         action("new_tab", "New tab", .NewTab, "ctrl+shift+t", "cmd+t", mac)
+        action("new_task", "New task", .NewTask, "ctrl+shift+n", "cmd+n", mac)
         action("close_pane", "Close pane", .ClosePane, "ctrl+shift+w", "cmd+w", mac)
         action("next_tab", "Next tab", .CycleTab(true), "ctrl+tab", "ctrl+tab", mac)
         action("previous_tab", "Previous tab", .CycleTab(false), "ctrl+shift+tab", "ctrl+shift+tab", mac)

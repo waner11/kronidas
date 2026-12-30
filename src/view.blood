@@ -79,6 +79,8 @@ pub struct Model {
     pub h: f32
     pub menu: Option<Menu>
     pub picker: Option<Picker>
+    /// The box of a new task. Never open together with the other one.
+    pub task: Option<TaskBox>
     pub rename: Option<Rename>
     /// The button whose label shows.
     pub hint: Option<Slot>
@@ -103,7 +105,12 @@ pub fn Model.pane(m: Model, id: PaneId) -> Option<u64> {
     .None
 }
 
-pub fn Model.has_popup(m: Model) -> bool { m.menu is .Some || m.picker is .Some }
+pub fn Model.has_popup(m: Model) -> bool { m.menu is .Some || m.picker is .Some || m.task is .Some }
+
+pub fn Model.open_box(m: Model) -> Option<OpenBox> {
+    if m.task is .Some { return .Some(.Task) }
+    if m.picker is .Some(p) { .Some(.Find(p.finds)) } else { .None }
+}
 
 fn Model.waiting_index(m: Model, id: PaneId) -> Option<u64> {
     for i in 0..m.waiting.len() { if m.waiting[i].id == id { return .Some(i) } }
@@ -289,6 +296,7 @@ pub fn draw(m: Model, mut v: ui.View<Command>) {
         draw_hint(m, p, mut v)
         if m.menu is .Some(menu) { draw_menu(menu, m.w, m.h, p, mut v) }
         if m.picker is .Some(picker) { draw_picker(picker, m.w, m.h, p, mut v) }
+        if m.task is .Some(b) { draw_task(b, m.w, m.h, p, mut v) }
     }
 }
 
@@ -750,5 +758,70 @@ fn draw_picker_head(p: Picker, found: u64, width: f32, look: Palette, mut v: ui.
     if note.is_empty() { return }
     place(mut v, "picker_count", 0, Rect { x: width - 14.0 - taken, y: 0.0, w: taken, h: PICKER_HEAD }, ui.StyleId.none()) { mut v =>
         v.row("text", ui.Box { h: .Fill, align: .Center }) { mut v => v.text("t", note, small) }
+    }
+}
+
+/// The box of a new task: four fields, the branches under the second one while it is looked for, and
+/// two lines that say where the worktree goes and what is wrong.
+fn draw_task(b: TaskBox, w: f32, h: f32, look: Palette, mut v: ui.View<Command>) {
+    let found = b.found()
+    let rows = task_rows(h, found.len())
+    let r = task_rect(w, rows)
+    let shade = v.style(ui.Style { overlay: true })
+    place(mut v, "task_away", 0, Rect { x: 0.0, y: 0.0, w, h }, shade) { mut _v => {} }
+    let card = v.style(card_style(look))
+    let field = v.style(ui.Style { overlay: true, blocks_input: false, radius: 6.0, hover_bg: .Some(look.raised) })
+    let chosen_bg = ui.Color.with_alpha(look.accent, 0.22)
+    let chosen = v.style(ui.Style { overlay: true, blocks_input: false, radius: 6.0, bg: .Some(chosen_bg), hover_bg: .Some(chosen_bg) })
+    let free = b.refused.is_empty() && !b.making
+    place(mut v, "task", 0, r, card) { mut v =>
+        let title = if b.repo is .Some(repo) { "New task in ${repo.name}" } else { "New task" }
+        task_text(mut v, "task_title", 0, Rect { x: 18.0, y: 0.0, w: r.w - 36.0, h: TASK_HEAD }, title, look.text, false)
+        for i in 0..4u64 {
+            let one = [TaskField.Name, .Start, .Branch, .Folder][i]
+            let (label, value) = match one {
+                .Name => ("Task", b.name.clone()),
+                .Start => ("Start from", b.start_text()),
+                .Branch => ("Branch", b.branch()),
+                .Folder => ("Folder", b.folder()),
+            }
+            let here = free && b.field == one
+            let at = task_field_rect(i, rows, r.w)
+            place(mut v, "task_field", i, at, if here { chosen } else { field }) { mut v =>
+                v.on_click(.TaskField(one))
+                task_text(mut v, "label", 0, Rect { x: 10.0, y: 0.0, w: 80.0, h: at.h }, label, if here { look.text } else { look.muted }, false)
+                let shown = if here { "$value▏" } else { value }
+                task_text(mut v, "value", 0, Rect { x: 96.0, y: 0.0, w: at.w - 106.0, h: at.h }, shown, look.text, true)
+            }
+        }
+        if b.repo is .Some(repo) {
+            for i in b.top..std.num.min(found.len(), b.top + rows) {
+                let branch = found[i]
+                let at = task_row_rect(i - b.top, r.w)
+                place(mut v, "task_branch", branch, at, if i == b.at { chosen } else { field }) { mut v =>
+                    v.on_click(.TaskBranch(branch))
+                    let note = if repo.branches[branch].current { "current" } else { "" }
+                    task_text(mut v, "name", 0, Rect { x: 10.0, y: 0.0, w: at.w - 80.0, h: at.h }, repo.branches[branch].name, look.text, false)
+                    task_text(mut v, "note", 0, Rect { x: at.w - 64.0, y: 0.0, w: 56.0, h: at.h }, note, if i == b.at { look.text } else { look.muted }, false)
+                }
+            }
+        }
+        let foot = r.h - TASK_FOOT
+        fill(mut v, "task_line", 0, Rect { x: 0.0, y: foot, w: r.w, h: 1.0 }, look.line, 0.0)
+        let (place_line, state_line) = b.lines()
+        // The first line can be a reason or what git left instead, and those keep their start.
+        let is_place = b.repo is .Some(repo) && place_line.starts_with("${repo.place}/")
+        for i in 0..2u64 {
+            let wrong = i == 1 && !b.said.is_empty()
+            task_text(mut v, "task_note", i, Rect { x: 18.0, y: foot + 6.0 + i.to_f32() * 22.0, w: r.w - 36.0, h: 22.0 }, if i == 0 { place_line } else { state_line }, if wrong { look.text } else { look.muted }, i == 0 && is_place)
+        }
+    }
+}
+
+/// One line of the box. One that does not fit loses its start with `keeps_end`, else its end.
+fn task_text(mut v: ui.View<Command>, key: str, id: u64, r: Rect, text: str, color: ui.Color, keeps_end: bool) {
+    let ink = v.style(ui.Style { overlay: true, blocks_input: false, color: .Some(color), font: ui.Font.sized(12.5, ui.FACE_REGULAR) })
+    place(mut v, key, id, r, ui.StyleId.none()) { mut v =>
+        v.row("text", ui.Box { h: .Fill, align: .Center }) { mut v => v.text("t", ui.tokens.fit(text, std.f32.max(1.0, r.w / (12.5 * 0.54)).to_u64(), if keeps_end { .Left } else { .Right }), ink) }
     }
 }

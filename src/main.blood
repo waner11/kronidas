@@ -1,5 +1,5 @@
 /// The program: one window, and a loop in one thread that moves bytes between shells and panes. Only
-/// files and the sessions of agents are looked for in others.
+/// git, files and the sessions of agents have others.
 namespace kronidas
 
 pub const VERSION: str = "0.1.0"
@@ -47,6 +47,17 @@ enum Drag {
     Pane(PaneId)
     /// The same, when letting go without moving will pick the command under the pointer.
     Block { pane: PaneId, x: f32, y: f32 }
+}
+
+/// A worktree that git is making.
+linear struct Making {
+    work: GitWork
+    /// The tab the box was opened from.
+    from: TabId
+    name: str
+    repository: str
+    /// Whether the box is still open and waits for it.
+    shown: bool
 }
 
 struct App {
@@ -113,6 +124,13 @@ struct App {
     sessions: Option<AgentFinder>
     /// Runs while conversations are looked in for the words of the search.
     talks: Option<TalkFinder>
+    /// The folder of the box just opened, until git starts to read it.
+    look_in: Option<str>
+    /// Runs while git reads the repository for the open box.
+    looking: Option<GitWork>
+    /// What the box asks for, until git starts to make it, and whether that box is still open.
+    to_make: Vec<(NewTask, bool)>
+    making: Vec<Making>
     /// The session just chosen in the search.
     to_resume: Option<AgentSession>
     /// The sessions waiting or running in a pane. Never saved.
@@ -179,7 +197,7 @@ fn run(folder: str) -> u8 needs { DesktopSys, std.sys.Env, std.sys.Fs, std.sys.S
     let fresh = reopened is .None
     let opened = move reopened ?? Opened { ws: Workspace.new(), waiting: [] }
     let strip: Strip = if saved.horizontal { .Horizontal } else { .Vertical }
-    let model = Model { ws: move opened.ws, panes: [], waiting: move opened.waiting, strip, side_w: saved.side_width, scroll: 0, w, h, menu: .None, picker: .None, rename: .None, hint: .None, drop: .None, commands: [], search_key: "", look: palette(settings), notice: [] }
+    let model = Model { ws: move opened.ws, panes: [], waiting: move opened.waiting, strip, side_w: saved.side_width, scroll: 0, w, h, menu: .None, picker: .None, task: .None, rename: .None, hint: .None, drop: .None, commands: [], search_key: "", look: palette(settings), notice: [] }
     let app = App {
         model: move model
         running: []
@@ -225,6 +243,10 @@ fn run(folder: str) -> u8 needs { DesktopSys, std.sys.Env, std.sys.Fs, std.sys.S
         ask_number: 0
         sessions: .None
         talks: .None
+        look_in: .None
+        looking: .None
+        to_make: []
+        making: []
         to_resume: .None
         resumed: []
         home
@@ -270,6 +292,7 @@ fn run(folder: str) -> u8 needs { DesktopSys, std.sys.Env, std.sys.Fs, std.sys.S
         app.list_sessions()
         app.find_talk(std.sys.Clock.now())
         app.resume_sessions(std.sys.Clock.now())
+        app.follow_tasks()
         app.frame(std.sys.Clock.now())
         if app.unsaved is .Some(since) && std.sys.Clock.now() - since > SAVE_AFTER { app.save() }
     }
@@ -285,6 +308,9 @@ fn run(folder: str) -> u8 needs { DesktopSys, std.sys.Env, std.sys.Fs, std.sys.S
     if move app.finder is .Some(f) { std.sys.Thread.join(f.stop()) }
     if move app.sessions is .Some(f) { std.sys.Thread.join(f.stop()) }
     if move app.talks is .Some(f) { std.sys.Thread.join(f.stop()) }
+    if move app.looking is .Some(w) { std.sys.Thread.join(w.stop()) }
+    // What git was still making goes away before the program ends.
+    for m in move app.making { app.leaving.push(Making.stop(move m)) }
     for thread in move app.leaving { std.sys.Thread.join(move thread) }
     0
 }
@@ -667,6 +693,15 @@ fn App.command(mut app: App, c: Command) needs { std.sys.Env, std.sys.Fs, std.sy
         }
         return
     }
+    if c is .TaskField(field) {
+        app.in_task({ mut b => b.go_to(field) })
+        return
+    }
+    if c is .TaskBranch(branch) {
+        app.in_task({ mut b => b.choose(branch) })
+        return
+    }
+    app.close_task()
     // Taken while the box is open. A path starts at the folder it was found in, with quotes for its shell.
     let path: Option<str> = if c is .WritePath(id) && same_place(app.asked, app.files_wanted()) && app.model.picker is .Some(p) { p.file(id) } else { .None }
     let session: Option<AgentSession> = if c is .ResumeSession(id) && app.model.picker is .Some(p) { p.session(id) } else { .None }
@@ -696,9 +731,12 @@ fn App.command(mut app: App, c: Command) needs { std.sys.Env, std.sys.Fs, std.sy
             let items: Vec<MenuItem> = []
             for i in 0..app.shells.len() { items.push(MenuItem { label: app.shells[i].name.clone(), command: .NewTabWith(i) }) }
             items.push(MenuItem { label: "New group", command: .NewGroup })
+            items.push(MenuItem { label: "New task", command: .NewTask })
             items.push(MenuItem { label: "Edit settings", command: .OpenSettings })
             app.model.menu = .Some(Menu { x: app.x, y: app.y, items: move items })
         }
+        .NewTask => { if app.drag is .None { app.open_task(active, focused, cwd) } }
+        .TaskField(_) | .TaskBranch(_) => {}
         .ToggleStrip => {
             app.model.strip = if app.model.strip == .Vertical { .Horizontal } else { .Vertical }
             app.model.scroll = 0
@@ -993,6 +1031,113 @@ fn App.resume_sessions(mut app: App, now: u64) needs { DesktopSys, std.sys.Env, 
     }
 }
 
+// New tasks.
+
+priv const NO_THREAD: str = "The system could not start git."
+
+/// Opens the box at once, so that nothing typed next goes to the shell. git reads the repository of
+/// `folder` meanwhile.
+fn App.open_task(mut app: App, tab: TabId, pane: PaneId, folder: str) {
+    let b = TaskBox.new(tab, app.settings.task_branch)
+    if app.model.pane(pane) is .Some(p) && is_wsl(app.model.panes[p].shell) { b.refused = "Kronidas cannot start a task from WSL." }
+    else if !can_look_in(folder, std.os.target() is .Windows) { b.refused = "Kronidas cannot start a task in a network folder." }
+    else { app.look_in = .Some(folder.clone()) }
+    app.model.task = .Some(move b)
+}
+
+/// Changes the box, when it is open, and draws it again.
+fn App.in_task(mut app: App, change: (mut TaskBox) -> ()) {
+    let open = std.mem.replace(mut app.model.task, .None)
+    if move open is .Some(b) {
+        change(mut b)
+        app.model.task = .Some(move b)
+        app.dirty = true
+    }
+}
+
+/// Closes the box. A worktree that git already makes goes on, and its tab opens without the keyboard.
+fn App.close_task(mut app: App) {
+    if app.model.task is .None { return }
+    app.model.task = .None
+    app.look_in = .None
+    if std.mem.replace(mut app.looking, .None) is .Some(w) { app.leaving.push(w.stop()) }
+    for i in 0..app.to_make.len() { app.to_make[i].1 = false }
+    for i in 0..app.making.len() { app.making[i].shown = false }
+}
+
+fn Making.stop(move m: Making) -> std.sys.Thread<()> {
+    let Making { work, .. } = move m
+    work.stop()
+}
+
+/// Says why there is no task, in the box if it is still open. The repository is read again, because
+/// its branches and folders can have changed since the box opened.
+fn App.task_failed(mut app: App, name: str, why: str, left: str, shown: bool) {
+    if !shown {
+        // First, because a notice shows only its first lines and another task can have left some.
+        let lines = ["The task \"$name\" was not made.", why.clone()].to_vec()
+        if !left.is_empty() { lines.push("Left behind: $left") }
+        for line in app.model.notice { lines.push(line.clone()) }
+        app.model.notice = move lines
+        return
+    }
+    app.in_task({ mut b => b.failed(why, left) })
+    if app.model.task is .Some(b) && b.repo is .Some(repo) { app.look_in = .Some(repo.root.clone()) }
+}
+
+/// Starts what the box asks of git and takes what git has answered.
+fn App.follow_tasks(mut app: App) needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Clock, std.sys.Threads, std.os.Libc, pty.PtySys, ui.WindowHost } {
+    if std.mem.replace(mut app.look_in, .None) is .Some(folder) {
+        let started = GitWork.start(.Look { folder })
+        if started is .None { app.in_task({ mut b => b.refused = NO_THREAD }) }
+        if std.mem.replace(mut app.looking, move started) is .Some(w) { app.leaving.push(w.stop()) }
+    }
+    let read: Option<GitAnswer> = if app.looking is .Some(w) { w.take() } else { .None }
+    if move read is .Some(answer) {
+        if std.mem.replace(mut app.looking, .None) is .Some(w) { app.leaving.push(w.stop()) }
+        match move answer {
+            .Found(repo) => app.in_task({ mut b => b.ready(repo.clone()) })
+            .Refused(why) => app.in_task({ mut b => b.refused = why.clone() })
+            .Made(_) | .LeftBehind(_, _) => {}
+        }
+        app.dirty = true
+    }
+    // Escape can close the box before git starts, and the task goes on.
+    let wanted = std.mem.replace(mut app.to_make, [])
+    for one in move wanted {
+        let (task, shown) = move one
+        let (from, name, repository) = (task.from, task.name.clone(), task.repository.clone())
+        match GitWork.start(.Make { task }) {
+            .Some(work) => app.making.push(Making { work: move work, from, name: move name, repository: move repository, shown })
+            .None => app.task_failed(name, NO_THREAD, "", shown)
+        }
+        app.dirty = true
+    }
+    let i: u64 = 0
+    while i < app.making.len() {
+        let .Some(answer) = app.making[i].work.take() else {
+            i += 1
+            continue
+        }
+        let .Some(done) = app.making.try_remove(i) else { return }
+        let Making { work, from, name, repository, shown } = move done
+        app.leaving.push(work.stop())
+        app.dirty = true
+        match move answer {
+            .Made(path) => {
+                if shown { app.close_task() }
+                let (_, pane) = app.model.ws.add_task(from, name, repository, shown)
+                let folder = if std.os.target() is .Windows { path.replace("/", "\\") } else { path }
+                app.start_pane(pane, 0, folder)
+                if !shown { app.model.notice.push("The task \"$name\" is ready in a tab of its own.") }
+            }
+            .Refused(why) => app.task_failed(name, why, "", shown)
+            .LeftBehind(why, left) => app.task_failed(name, why, left, shown)
+            .Found(_) => {}
+        }
+    }
+}
+
 /// Forgets the session waiting for the prompt of a pane where a person writes first: its command
 /// would be added to what they are writing.
 fn App.call_off(mut app: App, id: PaneId) {
@@ -1163,7 +1308,7 @@ fn App.event(mut app: App, ev: ui.engine.HostEvent) needs { DesktopSys, std.sys.
     } else if kind == ui.engine.EV_PREEDIT {
         app.text(ev)
     } else if kind == ui.engine.EV_KEY || kind == ui.engine.EV_TEXT || kind == ui.engine.EV_COMMIT {
-        let open: Option<Finds> = if app.model.picker is .Some(p) { .Some(p.finds) } else { .None }
+        let open = app.model.open_box()
         let again = (ev.mods & ui.engine.MOD_REPEAT) != 0
         // Held a moment too long, the key that opened the box would act or type in it, and the
         // one that closed it would act again on what it started.
@@ -1173,11 +1318,11 @@ fn App.event(mut app: App, ev: ui.engine.HostEvent) needs { DesktopSys, std.sys.
         let key = if named { ev.a } else { key_typing(ev.b) }
         if !again { app.held.press(key, open) }
         if kind == ui.engine.EV_KEY { app.key(ev) } else { app.text(ev) }
-        if open is .None && app.model.picker is .Some { app.held.opened(key) }
+        if open is .None && app.model.open_box() is .Some { app.held.opened(key) }
     } else if kind == ui.engine.EV_KEY_UP {
         // Keys pressed in the box are not the program's, even when it closes before they go up.
         let took = app.held.release(ev.a)
-        if !took && app.model.picker is .None { app.to_focused(ev) }
+        if !took && app.model.open_box() is .None { app.to_focused(ev) }
     } else {
         if kind == ui.engine.EV_A11Y_ACTION { app.scene_input(ev) }
         app.to_focused(ev)
@@ -1195,7 +1340,7 @@ fn App.scene_input(mut app: App, ev: ui.engine.HostEvent) needs { std.sys.Env, s
 /// Text goes to the name being typed, to the box or to the shell.
 fn App.text(mut app: App, ev: ui.engine.HostEvent) needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Clock, std.os.Libc, pty.PtySys, ui.WindowHost } {
     if is_alt_text(ev) && app.paste_typed(ev.b, ev.mods) { return }
-    if app.model.rename is .Some || app.model.picker is .Some {
+    if app.model.rename is .Some || app.model.open_box() is .Some {
         let text = app.typed_text(ev)
         app.write_typed(text)
     } else if !is_alt_text(ev) || !app.take_shortcut(ev.b, ev.mods) {
@@ -1208,6 +1353,8 @@ fn App.write_typed(mut app: App, text: str) {
     if text.is_empty() { return }
     if app.model.rename is .Some(r) {
         app.model.rename = .Some(Rename { target: r.target, text: "${r.text}$text" })
+    } else if app.model.task is .Some {
+        app.in_task({ mut b => b.write(text) })
     } else {
         let open = std.mem.replace(mut app.model.picker, .None)
         if open is .Some(p) {
@@ -1221,7 +1368,7 @@ fn App.write_typed(mut app: App, text: str) {
 /// Pastes into the name being typed or the open box. False when there is neither or the key does not
 /// paste there. Otherwise the key is taken, even with nothing to paste, so the shell never gets it.
 fn App.paste_typed(mut app: App, key: i32, bits: u32) -> bool needs { ui.WindowHost } {
-    if app.model.rename is .None && app.model.picker is .None { return false }
+    if app.model.rename is .None && app.model.open_box() is .None { return false }
     let mods = ui.terminal.mods_from_host_for(bits, ui.terminal.HostPlatform.current())
     if !pastes_in_box(key, mods, app.settings.keys, app.mac) { return false }
     // Held down, the key pastes once.
@@ -1306,6 +1453,17 @@ fn App.key(mut app: App, ev: ui.engine.HostEvent) needs { std.sys.Env, std.sys.F
         app.dirty = true
         return
     }
+    if app.model.task is .Some {
+        let mods = ui.terminal.mods_from_host_for(ev.mods, ui.terminal.HostPlatform.current())
+        let answer = TaskAnswer.Stay
+        app.in_task({ mut b => answer = b.key(ev.a, mods, (ev.mods & ui.engine.MOD_REPEAT) != 0) })
+        match move answer {
+            .Stay => {}
+            .Close => app.close_task()
+            .Make(task) => app.to_make.push((move task, true))
+        }
+        return
+    }
     let open = std.mem.replace(mut app.model.picker, .None)
     if open is .Some(p) {
         app.dirty = true
@@ -1382,6 +1540,11 @@ fn App.finish_rename(mut app: App) {
 fn App.pointer_down(mut app: App, ev: ui.engine.HostEvent) needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Clock, std.os.Libc, pty.PtySys, ui.WindowHost } {
     app.finish_rename()
     let button = ui.engine.button_from_mods(ev.mods)
+    if app.model.task is .Some(b) {
+        let inside = task_rect(app.model.w, task_rows(app.model.h, b.found().len())).contains(app.x, app.y)
+        if !inside { app.command(.CloseMenu) } else if button == .Left { app.scene_input(ev) }
+        return
+    }
     if app.model.picker is .Some(p) {
         let inside = picker_rect(app.model.w, app.model.h, picker_head(p.finds), p.found().len()).contains(app.x, app.y)
         if !inside { app.command(.CloseMenu) } else if button == .Left { app.scene_input(ev) }
@@ -1537,6 +1700,11 @@ fn App.pointer_up(mut app: App, ev: ui.engine.HostEvent) needs { std.sys.Env, st
 }
 
 fn App.wheel(mut app: App, ev: ui.engine.HostEvent) needs { DesktopSys, std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Clock, std.os.Libc, pty.PtySys, ui.WindowHost } {
+    if app.model.task is .Some {
+        let by = usual_turn(ev.b, wheel_lines(), app.model.h)
+        app.in_task({ mut b => b.scroll(by) })
+        return
+    }
     let open = std.mem.replace(mut app.model.picker, .None)
     if open is .Some(p) {
         p.scroll(usual_turn(ev.b, wheel_lines(), app.model.h))
@@ -1673,6 +1841,8 @@ fn App.frame(mut app: App, now: u64) needs { std.sys.Env, std.sys.Fs, std.sys.Pr
             p.show_chosen(picker_rows(app.model.h, picker_head(p.finds)))
             app.model.picker = .Some(move p)
         }
+        let high = app.model.h
+        app.in_task({ mut b => b.show_chosen(task_rows(high, b.found().len())) })
         app.fit_panes(now)
         let title = "${app.model.tab_label(app.model.ws.tabs[app.model.ws.active])} - Kronidas"
         if title != app.title {
