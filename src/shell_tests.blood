@@ -443,6 +443,19 @@ test "a notch sideways reaches a program that asked for the mouse as buttons 66 
     assert sideways("\x1b[?1000h", 1, none, 25.0, 30.0) == "\x1b[Mb#\""
 }
 
+test "a notch sideways over a row of double width tells the column the wheel up and down tells" {
+    let none = vt.KeyMods {}
+    let asked = "\x1b[?1000h\x1b[?1006h"
+    for size in ["3", "4", "6"] {
+        let double = "$asked\x1b[2H\x1b#$size"
+        // Two cells of the grid are one of the row.
+        assert sideways(double, 1, none, 25.0, 30.0) == "\x1b[<66;2;2M" && sideways(double, 1, none, 9000.0, 30.0) == "\x1b[<66;40;2M"
+        assert sideways(double, 1, none, 25.0, 50.0) == "\x1b[<66;3;3M"
+    }
+    // Pixels stay the ones pointed at.
+    assert sideways("\x1b[?1000h\x1b[?1016h\x1b[2H\x1b#6", 1, none, 24.0, 32.0) == "\x1b[<66;30;45M"
+}
+
 test "nothing goes sideways to a program that did not ask for the wheel" {
     for asked in ["", "text", "\x1b[?1049h", "\x1b[?1049h\x1b[?1007h", "\x1b[?1006h", "\x1b[?9h", "\x1b[?1000h\x1b[?1000l"] {
         assert sideways(asked, 2, vt.KeyMods {}, 25.0, 30.0) == "" && sideways(asked, -2, vt.KeyMods { shift: true }, 25.0, 30.0) == ""

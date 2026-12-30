@@ -151,7 +151,10 @@ pub fn takes_wheel(state: ui.terminal.PaneState) -> bool { state.term.modes().mo
 /// pane. Blood's own scrolling only goes up and down.
 pub fn hand_sideways(mut state: ui.terminal.PaneState, notches: i32, mods: vt.KeyMods, x: f32, y: f32, now: u64, mut actions: Vec<ui.terminal.PaneAction>) {
     let m = state.metrics
-    let (col, row) = m.hit_cell(x, y, state.term.size())
+    let (drawn, row) = m.hit_cell(x, y, state.term.size())
+    // Blood does this for the wheel up and down, but not for `.Mouse`.
+    let size = state.term.row_line_size(row)
+    let col = if size is .Single { drawn } else { std.num.min(drawn / 2, vt.line_size_effective_cols(state.term.size().cols, size) - 1) }
     let (px_x, px_y) = (std.f32.max(0.0, (x - m.pad_x) * m.scale_factor).to_u32(), std.f32.max(0.0, (y - m.pad_y) * m.scale_factor).to_u32())
     let button: vt.MouseButton = if notches > 0 { .WheelLeft } else { .WheelRight }
     // Blood keeps the mouse from the program while Shift is held.
