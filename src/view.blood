@@ -139,7 +139,7 @@ pub fn Model.stops(m: Model) -> Vec<Stop> {
     let out: Vec<Stop> = []
     for pane in m.ws.panes_as_seen() {
         let .Some(i) = m.pane(pane) else { continue }
-        if m.panes[i].reports.shown() is .Some(status) && status != .Working { out.push(Stop { pane, status }) }
+        if m.panes[i].reports.stop(pane) is .Some(stop) { out.push(stop) }
     }
     move out
 }

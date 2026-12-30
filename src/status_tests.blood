@@ -255,7 +255,7 @@ test "a title from before the newest prompt says nothing" {
     assert !r.claude_code("vim")
 }
 
-priv fn stop(pane: u64, status: Status) -> Stop { Stop { pane: PaneId { raw: pane }, status } }
+priv fn stop(pane: u64, status: Status) -> Stop { Stop { pane: PaneId { raw: pane }, status, turn: 1 } }
 
 /// The panes that this many presses go to, each from where the one before ended.
 priv fn presses(mut r: Round, open: Vec<Stop>, from: u64, times: u64) -> Vec<u64> {
@@ -321,15 +321,15 @@ test "an agent that needs the person again counts again" {
     let (a, b) = (stop(1, .Waiting(.Question)), stop(2, .Failed))
     let other = PaneId { raw: 9 }
     let r = Round.new()
-    assert r.is_empty() && r.next([a, b], other) == .Some(a.pane) && !r.is_empty()
+    assert r.next([a, b], other) == .Some(a.pane)
     // It worked for a while, and then asks the same.
-    r.keep([b])
-    assert r.is_empty() && r.next([a, b], other) == .Some(a.pane)
+    let again = Stop { pane: a.pane, status: a.status, turn: 3 }
+    assert r.next([again, b], other) == .Some(a.pane)
     // It asks for something else.
-    assert r.next([stop(1, .Waiting(.Permission)), b], other) == .Some(a.pane)
+    let more = Stop { pane: a.pane, status: .Waiting(.Permission), turn: 4 }
+    assert r.next([more, b], other) == .Some(a.pane)
     // Nothing changed, so the next one follows.
-    r.keep([stop(1, .Waiting(.Permission)), b])
-    assert r.next([stop(1, .Waiting(.Permission)), b], other) == .Some(b.pane)
+    assert r.next([more, b], other) == .Some(b.pane)
 }
 
 test "one that starts to wait goes before the failed that are left" {
@@ -342,5 +342,5 @@ test "one that starts to wait goes before the failed that are left" {
 
 test "with no agent that needs the person there is nowhere to go" {
     let r = Round.new()
-    assert r.next([], PaneId { raw: 1 }) is .None && r.is_empty()
+    assert r.next([], PaneId { raw: 1 }) is .None
 }

@@ -143,7 +143,7 @@ test "the stops are the panes that wait, failed or are done, folded or not" {
     ws.select(ws.tabs[0].id)
     ws.toggle_group(g)
     let m = shown_panes(ws, [(works, ranked_report(0)), (c, ranked_report(3)), (b, ranked_report(1)), (a, ranked_report(2)), (quiet, "hi")])
-    let stops = [Stop { pane: a, status: .Failed }, Stop { pane: b, status: .Done }, Stop { pane: c, status: .Waiting(.Question) }]
+    let stops = [Stop { pane: a, status: .Failed, turn: 1 }, Stop { pane: b, status: .Done, turn: 1 }, Stop { pane: c, status: .Waiting(.Question), turn: 1 }]
     assert m.stops() == stops
 
     // What the command does: the rule, and then the usual way to a pane.
@@ -151,4 +151,21 @@ test "the stops are the panes that wait, failed or are done, folded or not" {
     assert r.next(m.stops(), a) == .Some(c)
     m.ws.go_to(.Pane(c))
     assert m.ws.focused_pane() == .Some(c) && !m.ws.groups[0].collapsed
+}
+
+test "a program that asks again within one read needs the person again" {
+    let ws = Workspace.new()
+    let here = ws.tabs[0].focused
+    let (_, asks) = ws.add_tab(.None)
+    let (_, failed) = ws.add_tab(.None)
+    let m = shown_panes(ws, [(asks, ranked_report(3)), (failed, ranked_report(2))])
+    let r = Round.new()
+    assert r.next(m.stops(), here) == .Some(asks)
+
+    let actions: Vec<ui.terminal.PaneAction> = []
+    hand_output(mut m.panes[0].state, mut m.panes[0].reports, std.bytes.of_str("${ranked_report(0)}${ranked_report(3)}"), 1, mut actions)
+    assert r.next(m.stops(), here) == .Some(asks)
+    // Saying the same once more is not a new question.
+    hand_output(mut m.panes[0].state, mut m.panes[0].reports, std.bytes.of_str(ranked_report(3)), 2, mut actions)
+    assert r.next(m.stops(), here) == .Some(failed)
 }

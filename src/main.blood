@@ -1620,7 +1620,6 @@ fn App.frame(mut app: App, now: u64) needs { std.sys.Env, std.sys.Fs, std.sys.Pr
     if !app.dirty && app.presented > 0 && now - app.presented < 8 * MS { return }
     // Only now is it sure that what the panes hold is drawn, or was already.
     app.see(l)
-    if !app.round.is_empty() { app.round.keep(app.model.stops()) }
     let states: Vec<Option<Status>> = []
     for t in 0..app.model.ws.tabs.len() { states.push(app.model.tab_state(t)) }
     if !changed && states == app.states && !app.sh.has_pending_submit() && !app.scene.wants_frame() { return }
