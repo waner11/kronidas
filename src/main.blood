@@ -96,6 +96,8 @@ struct App {
     strip_wheel: Wheel
     /// What moved sideways over a program that handles the mouse.
     swipe: Swipe
+    /// Where what waits in `swipe` goes: the pane, and where the pointer was, as it can leave meanwhile.
+    swiped: Option<(PaneId, vt.KeyMods, f32, f32)>
     store: Store
     /// When the oldest change not yet saved happened.
     unsaved: Option<u64>
@@ -214,6 +216,7 @@ fn run(folder: str) -> u8 needs { DesktopSys, std.sys.Env, std.sys.Fs, std.sys.S
         strip_size: StripSize { side_w: saved.side_width, w, h }
         strip_wheel: Wheel.new()
         swipe: Swipe.new()
+        swiped: .None
         store: move store
         unsaved: .None
         finder: .None
@@ -247,6 +250,10 @@ fn run(folder: str) -> u8 needs { DesktopSys, std.sys.Env, std.sys.Fs, std.sys.S
             if app.model.ws.tabs.len() == 0 { break }
         }
         if quit { break }
+        if app.swiped is .Some((id, mods, x, y)) {
+            let now = std.sys.Clock.now()
+            app.go_sideways(id, app.swipe.release(now), mods, x, y, now)
+        }
         app.pump(std.sys.Clock.now())
         // A tab can go while its name, or its group's, is typed. The keys go back to the shell then.
         if app.model.rename is .Some(r) && !r.target.is_open(app.model.ws) {
@@ -1225,11 +1232,11 @@ fn App.staged_text(app: App, kind: u32) -> str needs { ui.WindowHost } {
     out.into_str_lossy()
 }
 
-/// The height at which the terminal of a pane has what is under the pointer.
-fn App.height_in(app: App, p: u64, r: Rect) -> f32 {
+/// The height at which the terminal of a pane has what the window has at `y`.
+fn App.height_in(app: App, p: u64, r: Rect, y: f32) -> f32 {
     let rows = app.model.panes[p].rows()
     // With empty space above the text the last row is empty too, so pointing there finds nothing.
-    rows.point(app.y - r.y, !(app.model.panes[p].state.drag is .None)) ?? rows.top(app.model.panes[p].state.term.size().rows - 1) + rows.cell / 2.0
+    rows.point(y - r.y, !(app.model.panes[p].state.drag is .None)) ?? rows.top(app.model.panes[p].state.term.size().rows - 1) + rows.cell / 2.0
 }
 
 /// Hands an event to a pane, with pointer positions made relative to it.
@@ -1240,7 +1247,7 @@ fn App.to_pane(mut app: App, id: PaneId, ev: ui.engine.HostEvent) needs { std.sy
     let (metrics, size) = (app.model.panes[p].state.metrics, app.model.panes[p].state.term.size())
     let rows = app.model.panes[p].rows()
     let held = !(app.model.panes[p].state.drag is .None)
-    let at = app.height_in(p, r)
+    let at = app.height_in(p, r, app.y)
     // Rounded up, since a row's own top rounded down would be in the row above.
     let local = if pointer { ui.engine.HostEvent { a: ev.a - (r.x * 16.0).to_i32(), b: std.f32.ceil(at * 16.0).to_i32(), ..ev } } else { ev }
     let text = if ev.kind == ui.engine.EV_COMMIT || ev.kind == ui.engine.EV_PREEDIT { app.staged_text(ev.kind) } else { "" }
@@ -1530,17 +1537,31 @@ fn App.wheel(mut app: App, ev: ui.engine.HostEvent) needs { DesktopSys, std.sys.
 /// sideways, and with Shift the whole turn is sideways for it.
 fn App.wheel_over(mut app: App, id: PaneId, ev: ui.engine.HostEvent) needs { DesktopSys, std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Clock, std.os.Libc, pty.PtySys, ui.WindowHost } {
     let mods = ui.terminal.mods_from_host_for(ev.mods | app.tracker.tracked_mods, ui.terminal.HostPlatform.current())
-    let takes = app.model.pane(id) is .Some(p) && !app.model.panes[p].ended && takes_wheel(app.model.panes[p].state)
+    let takes = app.sends_wheel(id)
     if !takes || !mods.shift { app.to_pane(id, ev) }
     if !takes { return }
     let (across, along) = (usual_turn(ev.a, wheel_chars(), app.model.w), usual_turn(ev.b, wheel_lines(), app.model.h))
-    let notches = app.swipe.turn(across, along, mods.shift, ev.t_ns)
+    if mods.shift {
+        app.go_sideways(id, app.swipe.turn(across, along, true, ev.t_ns), mods, app.x, app.y, ev.t_ns)
+        return
+    }
+    app.swipe.hold(across, along, ev.t_ns)
+    if across != 0 { app.swiped = .Some((id, mods, app.x, app.y)) }
+}
+
+/// Whether a program that asked for the mouse runs in a pane.
+fn App.sends_wheel(app: App, id: PaneId) -> bool {
+    app.model.pane(id) is .Some(p) && !app.model.panes[p].ended && takes_wheel(app.model.panes[p].state)
+}
+
+/// Hands the program in a pane the notches to the left, or to the right below zero, at a point of the window.
+fn App.go_sideways(mut app: App, id: PaneId, notches: i32, mods: vt.KeyMods, x: f32, y: f32, now: u64) needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Clock, std.os.Libc, pty.PtySys, ui.WindowHost } {
+    if notches == 0 || !app.sends_wheel(id) { return }
     let .Some(p) = app.model.pane(id) else { return }
-    if notches == 0 { return }
     let r = app.model.layout().rect_of(id) ?? app.model.content()
-    let y = app.height_in(p, r)
+    let at = app.height_in(p, r, y)
     let actions: Vec<ui.terminal.PaneAction> = []
-    hand_sideways(mut app.model.panes[p].state, notches, mods, app.x - r.x, y, ev.t_ns, mut actions)
+    hand_sideways(mut app.model.panes[p].state, notches, mods, x - r.x, at, now, mut actions)
     app.perform(id, move actions, true)
 }
 

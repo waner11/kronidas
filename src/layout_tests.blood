@@ -158,8 +158,48 @@ test "a swipe goes sideways only when most of it does" {
     assert rested.turn(384, 0, false, 80 * TICK) == 1
     let turned = Swipe.new()
     for i in 0..50u64 { assert turned.turn(0, 384, false, i * TICK) == 0 }
-    for i in 50..70u64 { assert turned.turn(384, 0, false, i * TICK) == 0 }
-    assert turned.turn(384, 0, false, 70 * TICK) == 1
+    for i in 50..54u64 { assert turned.turn(384, 0, false, i * TICK) == 0 }
+    assert turned.turn(384, 0, false, 54 * TICK) == 1
+}
+
+test "a long scroll does not swallow the swipe that comes right after it" {
+    let swipe = Swipe.new()
+    for i in 0..50u64 { assert swipe.turn(0, -384, false, i * TICK) == 0 }
+    let sum = 0
+    for i in 0..60u64 {
+        sum += swipe.turn(-96, 0, false, (59 + 2 * i) * TICK)
+        sum += swipe.turn(0, -4, false, (60 + 2 * i) * TICK)
+    }
+    assert sum <= -8
+}
+
+test "what goes sideways waits a moment for what goes up or down with it, in either order" {
+    for down in [768i32, -768] {
+        let sideways_first = Swipe.new()
+        sideways_first.hold(384, 0, TICK)
+        sideways_first.hold(0, down, TICK + 1)
+        assert sideways_first.release(TICK) == 0 && sideways_first.release(9 * TICK) == 0
+        let sideways_last = Swipe.new()
+        sideways_last.hold(0, down, TICK)
+        sideways_last.hold(384, 0, TICK + 1)
+        assert sideways_last.release(9 * TICK) == 0
+        let both = Swipe.new()
+        both.hold(384, down, TICK)
+        assert both.release(9 * TICK) == 0
+    }
+    // Alone it goes once the moment is over, and only once.
+    let tilt = Swipe.new()
+    tilt.hold(-384, 0, TICK)
+    assert tilt.release(TICK) == 0 && tilt.release(2 * TICK) == 0
+    assert tilt.release(3 * TICK) == -1 && tilt.release(4 * TICK) == 0
+    // The moment counts from the first event, so a long swipe is not held until its end.
+    let long = Swipe.new()
+    let sum = 0
+    for i in 1..9u64 {
+        long.hold(192, 0, i * TICK)
+        sum += long.release(i * TICK)
+    }
+    assert sum == 3 && long.release(20 * TICK) == 1
 }
 
 test "with Shift the whole turn is sideways, up is left and down is right" {
