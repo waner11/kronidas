@@ -80,7 +80,7 @@ function Get-Memory([int[]]$Ids) {
 
 $Program = (Resolve-Path $Program).Path
 $name = [IO.Path]::GetFileNameWithoutExtension($Program)
-$work = Join-Path ([IO.Path]::GetTempPath()) "trama-bench-$PID"
+$work = Join-Path ([IO.Path]::GetTempPath()) "kronidas-bench-$PID"
 New-Item -ItemType Directory $work | Out-Null
 
 # Two floods of the same size: plain log lines, and lines that change color at every word.
@@ -116,7 +116,7 @@ try {
         if (Get-Process $name -ErrorAction SilentlyContinue | Where-Object Path -eq $Program) { throw "$name is already open" }
         & $Before
         Remove-Item "$work\done.json", "$work\config", "$work\state" -Recurse -Force -ErrorAction SilentlyContinue
-        # Trama keeps its session and settings under these; shells keep their history there too.
+        # Kronidas keeps its session and settings under these; shells keep their history there too.
         $env:APPDATA = "$work\config"; $env:LOCALAPPDATA = "$work\state"
         $terminal = Start-Process $Program -PassThru
         $env:APPDATA, $env:LOCALAPPDATA = $saved
