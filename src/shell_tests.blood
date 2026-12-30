@@ -70,7 +70,7 @@ fn pasted(asked: str, text: str) -> str {
     let actions: Vec<ui.terminal.PaneAction> = []
     for part in asked.split("|") { hand_output(mut state, mut reports, std.bytes.of_str(part), 0, mut actions) }
     actions = []
-    hand_paste(mut state, text, 1, mut actions)
+    hand_paste(mut state, reports, text, 1, mut actions)
     let out = ""
     for a in actions { if a is .SendBytes(b) { out = "$out${std.text.from_utf8_lossy(b.view_of())}" } }
     if state.overlay is .SafePaste(_) { "$out?" } else { out }
@@ -120,8 +120,8 @@ test "a second paste does not answer the question about the first" {
     let actions: Vec<ui.terminal.PaneAction> = []
     hand_output(mut state, mut reports, std.bytes.of_str("\x1b[?2004h"), 0, mut actions)
     actions = []
-    hand_paste(mut state, "a\x03", 1, mut actions)
-    hand_paste(mut state, "a\nb", 2, mut actions)
+    hand_paste(mut state, reports, "a\x03", 1, mut actions)
+    hand_paste(mut state, reports, "a\nb", 2, mut actions)
     assert actions.is_empty() && state.overlay is .SafePaste(asked) && asked.text == "a\nb"
 }
 
@@ -154,6 +154,46 @@ test "a picture is Alt+V in Claude Code on Windows and nothing elsewhere" {
     assert pasted("$claude\x1b]0;\x07", "") == ""
 }
 
+test "a picture never goes to the shell after Claude Code was killed" {
+    // Bash keeps marked pastes on at its prompt and leaves the title alone.
+    let bash = "\x1b[?2004h\x1b]133;A\x07host> \x1b]133;B\x07"
+    let titled = "\x1b[?9001h\x1b[?2004h\x1b]0;✳ Claude Code\x07"
+    let alt_v = "\x1b[86;47;118;1;2;1_"
+    for claude in [titled.clone(), "$titled${report("state=working:app=claude-code")}"] {
+        assert pasted("$bash$claude", "") == alt_v && pasted("$bash|$claude", "") == alt_v
+        assert pasted("$bash$claude$bash", "") == "" && pasted("$bash|$claude|$bash", "") == ""
+        // What the shell prints after its prompt, such as a bell, does not make the old title count.
+        assert pasted("$bash$claude$bash\x07", "") == "" && pasted("$bash|$claude|$bash|\x07", "") == ""
+        assert pasted("$bash$claude$bash$claude", "") == alt_v && pasted("$bash|$claude|$bash|$claude", "") == alt_v
+    }
+    // The title counts even when the read holds more events than it may leave.
+    let bells = std.text.repeat("\x07", vt.MAX_QUEUED_EVENTS)
+    for before in ["", report("state=clear")] {
+        for title in [titled.clone(), titled.replace("]0;", "]2;")] {
+            assert pasted("$bash|$before$bells$title$bells", "") == alt_v
+            assert pasted("$bash|$before$bells$title$bells$bash", "") == ""
+        }
+    }
+}
+
+test "Claude Code is known by its name before its title" {
+    let on = "\x1b[?9001h\x1b[?2004h"
+    let alt_v = "\x1b[86;47;118;1;2;1_"
+    let (claude, codex) = (report("state=idle:app=claude-code"), report("state=working:app=codex"))
+    assert pasted("$on$claude", "") == alt_v
+    for title in ["Claude Code", "✳ Claude Code"] {
+        let shown = "\x1b]0;$title\x07"
+        assert pasted("$on$claude$shown", "") == alt_v
+        assert pasted("$on$codex$shown", "") == "" && pasted("$on$claude$codex$shown", "") == ""
+    }
+    let plain = "\x1b]0;Claude Code\x07"
+    assert pasted("$on$claude${report("state=clear")}$plain", "") == ""
+    assert pasted("$on$claude\x1bc$on$plain", "") == ""
+    assert pasted("$on$claude$plain", "a\nb") == "\x1b[200~a\rb\x1b[201~"
+    assert pasted("\x1b[?2004h$claude$plain", "") == ""
+    assert pasted("\x1b[?9001h$claude$plain", "") == ""
+}
+
 test "with the find box open a paste goes to the box" {
     let claude = "\x1b[?9001h\x1b[?2004h\x1b]0;✳ Claude Code\x07"
     let state = ui.terminal.PaneState.new(24, 80, .Dark)
@@ -162,9 +202,9 @@ test "with the find box open a paste goes to the box" {
     hand_output(mut state, mut reports, std.bytes.of_str(claude), 0, mut actions)
     state.handle_input(.OpenFind, 1, mut actions)
     actions = []
-    hand_paste(mut state, "a\nb", 2, mut actions)
+    hand_paste(mut state, reports, "a\nb", 2, mut actions)
     assert actions.is_empty() && state.overlay is .Find(bar) && !bar.query.is_empty()
-    hand_paste(mut state, "", 3, mut actions)
+    hand_paste(mut state, reports, "", 3, mut actions)
     assert actions.is_empty() && state.overlay is .Find(_)
 }
 

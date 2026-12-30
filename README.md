@@ -163,10 +163,10 @@ make a group or open the settings. Right-click a command to copy parts of it. Wi
 and no text selected, Copy takes the command and its output; Escape lets go of it.
 
 On Windows, Ctrl+V pastes as well as Ctrl+Shift+V. With a picture copied and no text, either one
-attaches it in Claude Code, which takes pictures with Alt+V there: Kronidas sends that key when the
-pane's title starts with Claude Code's mark. With `CLAUDE_CODE_DISABLE_TERMINAL_TITLE` set there is
-no mark, so press Alt+V yourself. In any other program, Ctrl+V goes to the program when there is no
-text to paste.
+attaches it in Claude Code, which takes pictures with Alt+V there: Kronidas sends that key when
+Claude Code reports its state or, where no report arrives, when the pane's title starts with its
+mark. With `CLAUDE_CODE_DISABLE_TERMINAL_TITLE` set it does neither, so press Alt+V yourself. In any
+other program, Ctrl+V goes to the program when there is no text to paste.
 
 Several lines go in at once where the program can tell a paste from typing, as Claude Code and bash
 can. In PowerShell and Command Prompt every line would run, so Kronidas asks first.
