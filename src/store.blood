@@ -3,7 +3,7 @@ namespace kronidas
 
 pub struct Store {
     pub path: str
-    /// False when another Trama window already keeps the session, or the folder cannot be used.
+    /// False when another Kronidas window already keeps the session, or the folder cannot be used.
     pub writable: bool
     /// What the file holds now, so an unchanged session is not written again.
     priv saved: str
@@ -14,7 +14,7 @@ pub struct Store {
 pub fn Store.open(state_dir: Option<str>) -> (Store, Option<std.os.Fd>) needs { std.sys.Fs } {
     let none = Store { path: "", writable: false, saved: "" }
     let .Some(base) = state_dir else { return (move none, .None) }
-    let dir = std.path.join(base, "trama")
+    let dir = std.path.join(base, "kronidas")
     let made = try {
         std.sys.Fs.make_dir_all(dir)?
         true

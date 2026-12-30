@@ -29,6 +29,11 @@ test "the PowerShell hook suits old versions of PSReadLine" {
     assert power_shell_hook().contains("Where-Object { $$_.Key -eq 'Enter' }") && !power_shell_hook().contains("Handler -Key Enter -E")
 }
 
+test "PowerShell and fish read the hook from the variable it is put in" {
+    assert POWER_SHELL_START.contains("$$env:$HOOK_ENV)") && POWER_SHELL_START.ends_with("Env:$HOOK_ENV")
+    assert FISH_START.contains("\"$$$HOOK_ENV\"") && FISH_START.ends_with("set -e $HOOK_ENV")
+}
+
 test "Command Prompt keeps its own prompt between the marks" {
     let once = marked_prompt("")
     assert once.contains("133;A$$E\\$$P$$G$$E]133;B")

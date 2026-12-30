@@ -1,5 +1,5 @@
-/// What Trama asks of the desktop itself: a title bar on Linux, and on Windows how far a notch scrolls
-/// and the kind of a drive.
+/// What Kronidas asks of the desktop itself: a title bar on Linux, and on Windows how far a notch
+/// scrolls and the kind of a drive.
 namespace kronidas
 
 extern service DesktopSys {
@@ -27,7 +27,7 @@ pub fn open_window(w: f32, h: f32, dark: bool) -> ui.Window needs { std.sys.Env,
 }
 
 fn open_here(w: f32, h: f32, dark: bool) -> ui.Window needs { ui.WindowHost } {
-    ui.Window.open(w, h, "Trama", window_theme(dark), ui.SurfaceMode.Standard { start_hidden: true, tabbed: true, min_w_pt: WINDOW_MIN_W, min_h_pt: WINDOW_MIN_H })
+    ui.Window.open(w, h, "Kronidas", window_theme(dark), ui.SurfaceMode.Standard { start_hidden: true, tabbed: true, min_w_pt: WINDOW_MIN_W, min_h_pt: WINDOW_MIN_H })
 }
 
 pub fn window_theme(dark: bool) -> ui.tokens.Theme { if dark { .Dark } else { .Light } }

@@ -185,7 +185,7 @@ fn Settings.read_keys(mut s: Settings, v: toml.Value, mac: bool) {
     s.keys = move own
 }
 
-priv const TEMPLATE: str = r##"# Trama settings. Changes apply when this file is saved.
+priv const TEMPLATE: str = r##"# Kronidas settings. Changes apply when this file is saved.
 # A line that starts with # is off: delete the # to use it.
 
 # "dark" or "light".
