@@ -594,17 +594,17 @@ pub struct Held {
     /// The keys the box took and nobody has let go of.
     taken: Vec<i32>
     last: i32
-    /// Whether that key has gone to another pane.
-    away: bool
+    /// Whether that key acts only once.
+    spent: bool
 }
 
-pub fn Held.new() -> Held { Held { inside: .None, taken: [], last: 0, away: false } }
+pub fn Held.new() -> Held { Held { inside: .None, taken: [], last: 0, spent: false } }
 
 /// A key goes down, with a box open or not.
 pub fn Held.press(mut h: Held, key: i32, open: Option<Finds>) {
     h.inside = open
     h.last = key
-    h.away = false
+    h.spent = false
     let _ = h.release(key)
     if open is .Some { h.taken.push(key) }
 }
@@ -615,17 +615,18 @@ pub fn Held.opened(mut h: Held, key: i32) {
     h.taken.push(key)
 }
 
-/// The last key that went down has gone to another pane. Its program gets no release of it, and no
-/// repeats either, which would type there once Ctrl is let go of first.
-pub fn Held.moved(mut h: Held) {
+/// The last key that went down has done all it does, such as going to another pane or pasting into a
+/// box. No program gets its release, and its repeats go nowhere: once Ctrl is let go of first they
+/// would type, or act as another key.
+pub fn Held.once(mut h: Held) {
     h.opened(h.last)
-    h.away = true
+    h.spent = true
 }
 
 /// Whether the repeats of the last key still go where its press went.
-pub fn Held.repeats(h: Held, open: Option<Finds>) -> bool { !h.away && h.inside == open }
+pub fn Held.repeats(h: Held, open: Option<Finds>) -> bool { !h.spent && h.inside == open }
 
-/// A key was let go. True when the box took its press or it moved to another pane, so the program never
+/// A key was let go. True when the box took its press or it acted only once, so the program never
 /// saw it.
 pub fn Held.release(mut h: Held, key: i32) -> bool {
     let left: Vec<i32> = []

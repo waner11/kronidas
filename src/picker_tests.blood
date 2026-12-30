@@ -1235,18 +1235,26 @@ test "the box says that it is looking in conversations" {
     assert !short.talk_ready(0) && !short.listens() && short.nothing() == "No tab, group or session matches" && short.count(9) == "1 of 9"
 }
 
-test "neither the release nor the repeats of a key that moved to another pane reach its program" {
+test "a key that acts once keeps its release and its repeats" {
     let held = Held.new()
     held.press(key_of('x'), .None)
     held.press(key_of('a'), .None)
-    held.moved()
+    held.once()
     assert !held.repeats(.None) && !held.repeats(.Some(.Actions))
     assert !held.release(key_of('x')) && held.release(key_of('a')) && !held.release(key_of('a'))
 
     held.press(key_of('a'), .None)
-    held.moved()
+    held.once()
     held.press(key_of('a'), .None)
     assert held.repeats(.None) && !held.release(key_of('a'))
+
+    // In a box too, where it was pressed and where it would repeat.
+    held.press(ui.engine.HOST_KEY_ENTER, .Some(.Actions))
+    held.once()
+    assert !held.repeats(.Some(.Actions)) && !held.repeats(.None)
+    assert held.release(ui.engine.HOST_KEY_ENTER) && !held.release(ui.engine.HOST_KEY_ENTER)
+    held.press(ui.engine.HOST_KEY_ENTER, .Some(.Actions))
+    assert held.repeats(.Some(.Actions))
 }
 
 test "the next agent has a shortcut and the palette lists it" {

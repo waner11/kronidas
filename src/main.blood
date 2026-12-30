@@ -1224,6 +1224,7 @@ fn App.paste_typed(mut app: App, key: i32, bits: u32) -> bool needs { ui.WindowH
     if !pastes_in_box(key, mods, app.settings.keys, app.mac) { return false }
     // Held down, the key pastes once.
     if (bits & ui.engine.MOD_REPEAT) == 0 {
+        app.held.once()
         let copied = app.sh.clipboard_read() ?? ""
         let text = pasted_text(copied)
         app.write_typed(text)
@@ -1343,7 +1344,7 @@ fn App.take_shortcut(mut app: App, key: i32, bits: u32) -> bool needs { std.sys.
     let held = (bits & ui.engine.MOD_REPEAT) != 0
     if c is .Paste && !held && is_ctrl_v(key, mods) { return app.paste_with_ctrl_v() }
     if !held || c is (.CycleTab(_) | .Focus(_) | .Zoom(_) | .StepBlock(_)) { app.command(c) }
-    if c is .NextAgent && !held { app.held.moved() }
+    if c is .NextAgent && !held { app.held.once() }
     true
 }
 
