@@ -12,6 +12,9 @@ does.
 - On Windows, `vendor/conpty/conpty.lib` puts Microsoft's newer console under Blood's `pty`, and
   `src/conpty.c` falls back to the one in Windows. To upgrade it, take the `.lib` from the same package
   as the version in `build.yml`, and update `THIRD_PARTY.md`. Try it with and without the two files.
+- The logo is drawn by `tools/icon.py`, which writes the three files in `assets`; do not edit them by hand.
+  Blood refuses a `.res` in `ld_flags`, so `src/icon.c` asks the linker for it. Linux and macOS get no icon,
+  because Blood has no way to set one there.
 - `tools/vcruntime.ps1` puts Microsoft's Visual C++ runtime in the Windows package, from the Visual Studio
   on the runner. Never commit the file: it is not under MIT. The log of the Package step has the folder it
   came from, where `18` is Visual Studio 2026. When that number changes, read the terms of the new one

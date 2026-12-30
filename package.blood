@@ -5,11 +5,11 @@ Package {
     toolchain: "0.0.24"
     entry: "kronidas.main"
     ffi: Ffi {
-        symbols: ["setenv", "SystemParametersInfoW", "kronidas_use_parent_console", "GetDriveTypeA", "kronidas_flash_taskbar", "kronidas_stop_flashing"]
+        symbols: ["setenv", "SystemParametersInfoW", "kronidas_use_parent_console", "GetDriveTypeA", "kronidas_flash_taskbar", "kronidas_stop_flashing", "kronidas_set_icon"]
         windows: Link {
-            c_sources: ["src/conpty.c", "src/console.c", "src/taskbar.c"]
+            c_sources: ["src/conpty.c", "src/console.c", "src/taskbar.c", "src/icon.c"]
             libs: ["conpty"]
-            ld_flags: ["-Wl,/SUBSYSTEM:WINDOWS", "-Lvendor/conpty", "-Wl,/DELAYLOAD:conpty.dll"]
+            ld_flags: ["-Wl,/SUBSYSTEM:WINDOWS", "-Lvendor/conpty", "-Lassets", "-Wl,/DELAYLOAD:conpty.dll"]
         }
     }
     deps: [

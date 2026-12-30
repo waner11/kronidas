@@ -324,6 +324,8 @@ Blood is pre-alpha and changes without notice, so `package.blood` pins the exact
 | `src/main.blood` | The window, its input, and the loop that feeds the panes |
 | `src/conpty.c` | Choosing between Microsoft's newer console and the one in Windows |
 | `src/taskbar.c` | Flashing the button on the Windows taskbar |
+| `src/icon.c` | The logo of the program and its window on Windows |
+| `tools/icon.py` | Drawing the logo into `assets` |
 | `src/console.c` | Printing the version and usage in the Windows console Kronidas was started from |
 
 ## License
