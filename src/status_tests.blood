@@ -9,6 +9,13 @@ priv fn report_fields(id: str, kind: str) -> Vec<vt.KittyKv> {
     fields
 }
 
+/// An empty `app` or `id` leaves that field out.
+priv fn named(app: str, id: str) -> Vec<vt.KittyKv> {
+    let fields = report_fields(id, "")
+    if app != "" { fields.push(vt.KittyKv { key: "app", value: app.clone() }) }
+    fields
+}
+
 priv fn take_report(mut r: Reports, state: vt.ProgramState, id: str, kind: str) {
     r.take(state, report_fields(id, kind))
 }
@@ -194,4 +201,56 @@ test "each state says what it needs" {
     }
     assert shown_words(.Idle, "") is .None
     assert Reports.new().shown() is .None
+}
+
+test "the last name a program gave says whether it is Claude Code" {
+    assert !Reports.new().claude_code("Claude Code")
+    assert Reports.new().claude_code("✳ Claude Code")
+
+    for state in [vt.ProgramState.Idle, .Working, .Done, .Failed, .Waiting] {
+        let r = Reports.new()
+        r.take(state, named("claude-code", ""))
+        for title in ["", "✳ Claude Code"] { assert r.claude_code(title) }
+
+        r.take(state, named("", ""))
+        r.seen()
+        r.take(.Clear, named("", "part"))
+        r.take(.Clear, named("codex", "part"))
+        for title in ["", "✳ Claude Code"] { assert r.claude_code(title) }
+
+        r.take(state, named("codex", "startup"))
+        for title in ["", "✳ Claude Code"] { assert !r.claude_code(title) }
+    }
+}
+
+test "the name goes with the program" {
+    let r = Reports.new()
+    r.take(.Working, named("claude-code", ""))
+    r.take(.Clear, named("", ""))
+    assert !r.claude_code("")
+
+    r.take(.Done, named("claude-code", ""))
+    r.prompt()
+    assert !r.claude_code("")
+    assert r.shown() == .Some(.Done)
+
+    r.take(.Working, named("claude-code", ""))
+    r.clear()
+    assert !r.claude_code("")
+}
+
+test "a title from before the newest prompt says nothing" {
+    let r = Reports.new()
+    r.prompt()
+    assert !r.claude_code("✳ Claude Code")
+
+    r.take(.Idle, named("claude-code", ""))
+    for title in ["", "✳ Claude Code"] { assert r.claude_code(title) }
+    r.titled()
+    assert r.claude_code("")
+
+    r.prompt()
+    r.titled()
+    for title in ["✳ Claude Code", "◐ Claude Code", "◑ Claude Code"] { assert r.claude_code(title) }
+    assert !r.claude_code("vim")
 }

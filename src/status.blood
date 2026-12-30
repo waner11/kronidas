@@ -1,5 +1,6 @@
 /// What the programs in a pane report about themselves, and which report matters most.
-/// Only the state and, for a wait, the need are kept: nothing else a program writes.
+/// Only the state, the need of a wait, and the ids and name a program gives are kept: nothing else it
+/// writes.
 namespace kronidas
 
 @derive(Copy, Eq, Show)
@@ -54,19 +55,25 @@ pub const REPORTS_MOST: u64 = 64
 priv struct Report { id: str, status: Status, left: bool }
 
 /// In the order of their last update, the newest last.
-pub struct Reports { priv all: Vec<Report> }
+/// `app` is the last name a program gave itself. `old_title` is true from a new prompt until a title is
+/// set again, even the same one, because a program that is gone may have left it.
+pub struct Reports { priv all: Vec<Report>, priv app: str, priv old_title: bool }
 
-pub fn Reports.new() -> Reports { Reports { all: Vec<Report>.new() } }
+pub fn Reports.new() -> Reports { Reports { all: Vec<Report>.new(), app: "", old_title: false } }
 
 pub fn Reports.take(mut r: Reports, state: vt.ProgramState, fields: Vec<vt.KittyKv>) {
     let id = ""
-    for i in 0..fields.len() { if fields[i].key == "id" { id = fields[i].value.clone() } }
+    for i in 0..fields.len() {
+        if fields[i].key == "id" { id = fields[i].value.clone() }
+        if fields[i].key == "app" && !(state is .Clear) { r.app = fields[i].value.clone() }
+    }
     let status = match state {
         .Idle => {
             r.all.retain(|report| report.id != id)
             return
         }
         .Clear => {
+            if id == "" { r.app = "" }
             let under = "$id/"
             r.all.retain(|report| id != "" && report.id != id && !std.text.starts_with(report.id, under))
             return
@@ -84,13 +91,27 @@ pub fn Reports.take(mut r: Reports, state: vt.ProgramState, fields: Vec<vt.Kitty
 pub fn Reports.prompt(mut r: Reports) {
     r.all.retain(|report| report.status is .Done || report.status is .Failed)
     for i in 0..r.all.len() { r.all[i].left = true }
+    r.app = ""
+    r.old_title = true
+}
+
+pub fn Reports.titled(mut r: Reports) { r.old_title = false }
+
+/// Whether Claude Code has the terminal. It gives its name where the console lets reports through.
+/// Elsewhere it is known by the mark at the start of its title, which a killed one leaves behind.
+pub fn Reports.claude_code(r: Reports, title: str) -> bool {
+    if r.app != "" { return r.app == "claude-code" }
+    !r.old_title && (title.starts_with("✳ ") || title.starts_with("◐ ") || title.starts_with("◑ "))
 }
 
 pub fn Reports.seen(mut r: Reports) {
     r.all.retain(|report| !(report.status is .Done || (report.status is .Failed && report.left)))
 }
 
-pub fn Reports.clear(mut r: Reports) { r.all.clear() }
+pub fn Reports.clear(mut r: Reports) {
+    r.all.clear()
+    r.app = ""
+}
 
 /// Of two alike, the newest counts.
 pub fn Reports.shown(r: Reports) -> Option<Status> {
