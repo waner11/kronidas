@@ -53,6 +53,50 @@ test "Ctrl+V is told from other keys that paste" {
     assert !is_ctrl_v(key_of('c'), ctrl) && !is_ctrl_v(key_of('v'), mods(false, false, false, false))
 }
 
+test "Ctrl+V pastes in a box whatever the settings say, and Cmd+V on macOS" {
+    let ctrl = mods(true, false, false, false)
+    let usual = usual_keys(false)
+    for key in [key_of('v'), key_of('V'), 22] { assert pastes_in_box(key, ctrl, usual, false) }
+    for text in ["[keys]\npaste = \"ctrl+shift+v\"", "[keys]\npaste = []", "[keys]\nsplit_right = \"ctrl+v\""] {
+        let s = Settings.parse(text, false)?
+        assert s.problems.is_empty()
+        for key in [key_of('v'), key_of('V'), 22] { assert pastes_in_box(key, ctrl, s.keys, false) }
+    }
+    let cmd = mods(false, false, false, true)
+    let mac = usual_keys(true)
+    let none = Settings.parse("[keys]\npaste = []", true)?
+    assert none.problems.is_empty()
+    for key in [key_of('v'), key_of('V')] { assert pastes_in_box(key, cmd, mac, true) && pastes_in_box(key, cmd, none.keys, true) }
+}
+
+test "the shortcut for Paste pastes in a box too" {
+    let both = mods(true, true, false, false)
+    assert pastes_in_box(key_of('v'), both, usual_keys(false), false)
+    let s = Settings.parse("[keys]\npaste = [\"f6\", \"alt+p\"]", false)?
+    assert s.problems.is_empty()
+    assert pastes_in_box(ui.engine.HOST_KEY_F1 + 5, mods(false, false, false, false), s.keys, false)
+    assert pastes_in_box(key_of('p'), mods(false, false, true, false), s.keys, false)
+    assert !pastes_in_box(key_of('v'), both, s.keys, false)
+    let mac = Settings.parse("[keys]\npaste = \"ctrl+v\"", true)?
+    assert mac.problems.is_empty()
+    assert pastes_in_box(key_of('v'), mods(true, false, false, false), mac.keys, true)
+}
+
+test "other keys do not paste in a box" {
+    let ctrl = mods(true, false, false, false)
+    let plain = mods(false, false, false, false)
+    let cmd = mods(false, false, false, true)
+    let keys = usual_keys(false)
+    assert !pastes_in_box(key_of('v'), plain, keys, false) && !pastes_in_box(key_of('v'), mods(true, false, true, false), keys, false)
+    assert !pastes_in_box(key_of('v'), cmd, keys, false) && !pastes_in_box(key_of('c'), ctrl, keys, false)
+    assert !pastes_in_box(ui.engine.HOST_KEY_ENTER, plain, keys, false)
+    let mac = usual_keys(true)
+    assert !pastes_in_box(key_of('v'), ctrl, mac, true) && !pastes_in_box(key_of('v'), plain, mac, true)
+    assert !pastes_in_box(key_of('v'), mods(false, false, true, true), mac, true)
+    assert !pastes_in_box(key_of('v'), mods(true, false, false, true), mac, true) && !pastes_in_box(key_of('v'), mods(false, true, false, true), mac, true)
+    assert !pastes_in_box(key_of('c'), cmd, mac, true)
+}
+
 test "signs count however the system reports them" {
     let keys = usual_keys(false)
     let (ctrl, both) = (mods(true, false, false, false), mods(true, true, false, false))

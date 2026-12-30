@@ -160,6 +160,14 @@ pub fn is_ctrl_v(key: i32, mods: vt.KeyMods) -> bool {
     mods.ctrl && !mods.shift && !mods.alt && !mods.super_key && plain_code(key, mods.ctrl) == key_of('v')
 }
 
+/// Whether a key pastes into a name being typed or an open box. No program there needs Ctrl+V, so it
+/// pastes on every system but macOS, which has Cmd+V, even when the settings give it to something else.
+pub fn pastes_in_box(key: i32, mods: vt.KeyMods, keys: Vec<Binding>, mac: bool) -> bool {
+    if shortcut(key, mods, keys) == .Some(.Paste) { return true }
+    if !mac { return is_ctrl_v(key, mods) }
+    mods.super_key && !mods.ctrl && !mods.shift && !mods.alt && plain_code(key, false) == key_of('v')
+}
+
 fn Chord.is_pressed(c: Chord, code: i32, mods: vt.KeyMods) -> bool {
     if c.ctrl != mods.ctrl || c.alt != mods.alt || c.super_key != mods.super_key { return false }
     if code == c.key && mods.shift == c.shift { return true }
