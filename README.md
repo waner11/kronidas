@@ -160,8 +160,9 @@ the end of the shell.
 
 Ctrl+Shift+A, or Cmd+Shift+A on macOS, goes to the next pane whose program needs you, in any tab:
 first those that wait for you, then those that failed, then those that are done and you have not seen.
-Press it again for the next one; after the last it starts over. It opens the group if it is folded and
-types nothing in the pane. When none needs you, it does nothing.
+Press it again for the next one; after the last it starts over, and only then comes back to one you
+left without an answer. It opens the group if it is folded and types nothing in the pane. When none
+needs you, it does nothing.
 
 The button beside **+** makes a new group with a new tab in it; type its name and press Enter. Rest
 the pointer on a button to see what it does. The gear beside the buttons at the top opens the
