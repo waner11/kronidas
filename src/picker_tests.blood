@@ -1234,3 +1234,17 @@ test "the box says that it is looking in conversations" {
     short.reading = .Done
     assert !short.talk_ready(0) && !short.listens() && short.nothing() == "No tab, group or session matches" && short.count(9) == "1 of 9"
 }
+
+test "a key that moved to another pane keeps its release and its repeats" {
+    let held = Held.new()
+    held.press(key_of('x'), .None)
+    held.press(key_of('a'), .None)
+    held.moved()
+    assert !held.repeats(.None) && !held.repeats(.Some(.Actions))
+    assert !held.release(key_of('x')) && held.release(key_of('a')) && !held.release(key_of('a'))
+
+    held.press(key_of('a'), .None)
+    held.moved()
+    held.press(key_of('a'), .None)
+    assert held.repeats(.None) && !held.release(key_of('a'))
+}
