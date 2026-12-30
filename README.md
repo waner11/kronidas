@@ -56,7 +56,7 @@ With one PowerShell tab open on Windows, next to Warp on the same laptop:
 ## Try it
 
 There are no releases yet, but every change is built and tested on GitHub. Open the latest green run of
-[Build](https://github.com/waner11/trama/actions/workflows/build.yml?query=branch%3Amain+is%3Asuccess)
+[Build](https://github.com/waner11/kronidas/actions/workflows/build.yml?query=branch%3Amain+is%3Asuccess)
 and take `kronidas-windows-x64.zip` or `kronidas-linux-x64.tar.gz` from *Artifacts*. GitHub asks you to
 sign in for that and keeps them for 90 days.
 
