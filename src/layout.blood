@@ -157,7 +157,7 @@ pub fn content_rect(strip: Strip, side_w: f32, w: f32, h: f32) -> Rect {
 pub fn name_rect(side_w: f32) -> Option<Rect> {
     let room = side_w - 8.0 - TOOLS.to_f32() * (BUTTON + 2.0) - 14.0
     // "Kronidas" takes up to 65 points at the size `draw_strip` gives it, with DejaVu Sans on Linux,
-    // and there are 6 of air; both places change together.
+    // and there are 6 of air. Change this limit and the word in `draw_strip` together.
     if room < 71.0 { return .None }
     .Some(Rect { x: 14.0, y: 0.0, w: std.f32.min(80.0, room), h: HEAD_H })
 }

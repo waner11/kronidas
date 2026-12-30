@@ -34,6 +34,13 @@ test "PowerShell and fish read the hook from the variable it is put in" {
     assert FISH_START.contains("\"$$$HOOK_ENV\"") && FISH_START.ends_with("set -e $HOOK_ENV")
 }
 
+test "bash and zsh read their start-up variables under the names they are given" {
+    assert BASH_START.contains("if [ \"$${$LOGIN_ENV:-}\" = 1 ]; then\n    unset $LOGIN_ENV\n")
+    assert BASH_START.contains("else\n    unset $LOGIN_ENV\n")
+    assert ZSH_START.contains("if [[ -n \"$${$ZDOTDIR_ENV:-}\" ]]; then export ZDOTDIR=\"$$$ZDOTDIR_ENV\";")
+    assert ZSH_START.contains("\nunset $ZDOTDIR_ENV\n")
+}
+
 test "Command Prompt keeps its own prompt between the marks" {
     let once = marked_prompt("")
     assert once.contains("133;A$$E\\$$P$$G$$E]133;B")
