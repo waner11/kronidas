@@ -355,16 +355,19 @@ pub fn Swipe.turn(mut s: Swipe, across: i32, along: i32, shift: bool, now: u64) 
 /// Takes an event at `now` without Shift. What goes sideways in it waits for `release`.
 pub fn Swipe.hold(mut s: Swipe, across: i32, along: i32, now: u64) {
     // This completes no notch: it only makes what waits for one pay.
-    if along != 0 { let _ = s.turn(0, along, false, now) }
-    if across == 0 { return }
+    let _ = s.turn(0, along, false, now)
+    // Each event pays for itself, as the limit on the drift is for one and not for all that waits.
+    if along != 0 { s.held = s.past_drift(s.held) }
+    let rest = s.past_drift(across)
+    if rest == 0 { return }
     if s.held == 0 { s.held_at = now }
-    s.held += across
+    s.held += rest
 }
 
 /// The whole notches to the left, below zero for right, of what has waited long enough at `now`.
 pub fn Swipe.release(mut s: Swipe, now: u64) -> i32 {
     if s.held == 0 || now < s.held_at + SWIPE_HOLD { return 0 }
-    s.turn(std.mem.replace(mut s.held, 0), 0, false, s.held_at)
+    s.across.turn(std.mem.replace(mut s.held, 0))
 }
 
 /// What is left of `by`, which goes sideways, once it has made up for the drift.

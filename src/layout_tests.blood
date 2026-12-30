@@ -202,6 +202,18 @@ test "what goes sideways waits a moment for what goes up or down with it, in eit
     assert sum == 3 && long.release(20 * TICK) == 1
 }
 
+test "a quick swipe mostly down sends nothing sideways when many of its events wait together" {
+    for across in [384i32, -384] {
+        let swipe = Swipe.new()
+        for i in 1..61u64 {
+            swipe.hold(0, 768, i * TICK)
+            swipe.hold(across, 0, i * TICK)
+            if i % 8 == 0 { assert swipe.release(i * TICK) == 0 }
+        }
+        assert swipe.release(100 * TICK) == 0
+    }
+}
+
 test "with Shift the whole turn is sideways, up is left and down is right" {
     let swipe = Swipe.new()
     assert swipe.turn(0, 384, true, 0) == 1 && swipe.turn(0, -384, true, TICK) == -1 && swipe.turn(-384, 0, true, 2 * TICK) == -1
