@@ -772,7 +772,7 @@ fn App.paste_clipboard(mut app: App, id: PaneId) -> bool needs { std.sys.Env, st
     let .Some(p) = app.model.pane(id) else { return false }
     let text = app.sh.clipboard_read() ?? ""
     let actions: Vec<ui.terminal.PaneAction> = []
-    hand_paste(mut app.model.panes[p].state, text, std.sys.Clock.now(), mut actions)
+    hand_paste(mut app.model.panes[p].state, app.model.panes[p].reports.clone(), text, std.sys.Clock.now(), mut actions)
     if text.is_empty() && actions.is_empty() { return false }
     app.call_off(id)
     app.perform(id, move actions, false)

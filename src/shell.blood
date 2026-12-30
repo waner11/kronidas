@@ -127,10 +127,10 @@ pub fn hand_input(mut state: ui.terminal.PaneState, input: ui.terminal.PaneInput
 
 /// Hands a pane a paste. No text means the clipboard may hold a picture. Line breaks need no question
 /// where the program marks pastes, so Blood's question is opened and answered at once.
-pub fn hand_paste(mut state: ui.terminal.PaneState, text: str, now: u64, mut actions: Vec<ui.terminal.PaneAction>) {
+pub fn hand_paste(mut state: ui.terminal.PaneState, reports: Reports, text: str, now: u64, mut actions: Vec<ui.terminal.PaneAction>) {
     if text.is_empty() {
         // Blood answers an empty paste by asking for the clipboard again.
-        if takes_alt_v(state) { hand_input(mut state, .Key(vt.KeyEvent { key: .Char(118), mods: vt.KeyMods { alt: true }, action: .Press }), now, mut actions) }
+        if takes_alt_v(state, reports) { hand_input(mut state, .Key(vt.KeyEvent { key: .Char(118), mods: vt.KeyMods { alt: true }, action: .Press }), now, mut actions) }
         return
     }
     if state.overlay is .None && state.term.modes().bracketed_paste && vt.check_paste(text) is .Unsafe { has_newline, has_control, has_bracket_end } && has_newline && !has_control && !has_bracket_end {
@@ -141,20 +141,18 @@ pub fn hand_paste(mut state: ui.terminal.PaneState, text: str, now: u64, mut act
     state.handle_input(.Paste(text.clone()), now, mut actions)
 }
 
-/// Claude Code takes pictures with Alt+V on Windows. It is known by the mark at the start of its
-/// title, which stays when the rest changes.
-fn takes_alt_v(state: ui.terminal.PaneState) -> bool {
+/// Claude Code takes pictures with Alt+V on Windows.
+fn takes_alt_v(state: ui.terminal.PaneState, reports: Reports) -> bool {
     if !(state.overlay is .None && state.term.modes().win32_input && state.term.modes().bracketed_paste) { return false }
-    let title = state.term.title()
-    title.starts_with("✳ ") || title.starts_with("◐ ") || title.starts_with("◑ ")
+    reports.claude_code(state.term.title())
 }
 
 /// Hands a pane what its shell printed. A program that is killed cannot take back its request for
 /// the kitty keyboard protocol, and Shift+Enter would then type `;2u` in a shell that reads the
 /// console's own keys. So a new prompt there takes the request back.
 ///
-/// The terminal does not say which came first, a report or a prompt, and says nothing of a full
-/// reset. So the output is fed in pieces that end there, and `reports` follows them in order.
+/// The terminal does not say whether a report or a title came before a prompt, and says nothing of a
+/// full reset. So the output is fed in pieces that end there, and `reports` follows them in order.
 pub fn hand_output(mut state: ui.terminal.PaneState, mut reports: Reports, data: [u8], now: u64, mut actions: Vec<ui.terminal.PaneAction>) {
     // An escape also ends a report that a killed program left open, so the cut comes after it: that
     // report then belongs to the piece before. The terminal remembers the escape between pieces.
@@ -197,6 +195,7 @@ pub fn hand_output(mut state: ui.terminal.PaneState, mut reports: Reports, data:
         main = new_main
         other = new_other
         for action in move fresh {
+            if action is .TitleChanged(_) { reports.titled() }
             match move action {
                 .OscExt(.ProgramStatus { status: .Report { state: said, fields }, .. }) => reports.take(said, fields)
                 .SendBytes(bytes) => {
