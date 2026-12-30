@@ -7,8 +7,12 @@ does.
   `blood build --release kronidas.main -o kronidas.exe` and use the window. Tests do not cover drawing or
   real shells.
 - `.github/workflows/build.yml` repeats the check, tests and release build on Windows and Linux, then
-  `tools/smoke.*` opens the packaged program and runs a command in it. Lint is left out because its
-  accepted warnings make it fail. Update the versions and SHA-256 sums there when Blood is upgraded.
+  `tools/smoke.*` opens the packaged program and runs a command in it. Every run also makes
+  `SHA256SUMS.txt` with the sums of both packages. For a pushed tag `v*`, `tools/release.sh` then makes
+  a draft release with those files and the text in `tools/release.md`; a person publishes it. The tag
+  has to be the version in `package.blood` and in `VERSION` of `src/main.blood`, so change both
+  together. Lint is left out because its accepted warnings make it fail. Update the versions and SHA-256
+  sums there when Blood is upgraded.
 - On Windows, `vendor/conpty/conpty.lib` puts Microsoft's newer console under Blood's `pty`, and
   `src/conpty.c` falls back to the one in Windows. To upgrade it, take the `.lib` from the same package
   as the version in `build.yml`, and update `THIRD_PARTY.md`. Try it with and without the two files.
