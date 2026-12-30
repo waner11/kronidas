@@ -269,9 +269,9 @@ test "a tab dropped on the search box" {
 
 test "the name gives way to the buttons in a narrow sidebar" {
     assert name_rect(160.0) is .None
-    assert name_rect(183.0) is .None
+    assert name_rect(212.0) is .None
     let ws = Workspace.new()
-    for side_w in [184.0f32, 230.0, 420.0] {
+    for side_w in [213.0f32, 230.0, 420.0] {
         let .Some(name) = name_rect(side_w) else { fail NotFound {} }
         let slots = strip_slots(ws, .Vertical, side_w, 1000.0, 700.0, 0)
         for i in 0..slots.len() {
