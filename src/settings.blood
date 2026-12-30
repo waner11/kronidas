@@ -17,6 +17,8 @@ pub struct Settings {
     pub prompt_low: bool
     /// Whether to ask for attention when a program needs the person and the window is not in use.
     pub agent_attention: bool
+    /// The branch a new task starts from, or empty for the current one. Not every repository has it.
+    pub task_branch: str
     pub keys: Vec<Binding>
     pub problems: Vec<str>
 }
@@ -25,7 +27,7 @@ pub struct Settings {
 pub struct Unreadable { pub why: str }
 
 pub fn Settings.usual(mac: bool) -> Settings {
-    Settings { theme: ui.terminal.Theme.dark(), dark: true, accent: usual_accent(true), font: "", font_pt: FONT_PT, shell: "", prompt_low: true, agent_attention: true, keys: usual_keys(mac), problems: [] }
+    Settings { theme: ui.terminal.Theme.dark(), dark: true, accent: usual_accent(true), font: "", font_pt: FONT_PT, shell: "", prompt_low: true, agent_attention: true, task_branch: "", keys: usual_keys(mac), problems: [] }
 }
 
 fn usual_accent(dark: bool) -> ui.terminal.Srgb {
@@ -48,6 +50,7 @@ pub fn Settings.parse(text: str, mac: bool) -> Settings fails { Unreadable } {
         else if e.key == "shell" { s.shell = s.read_text("shell", e.value) }
         else if e.key == "prompt" { s.read_prompt(e.value) }
         else if e.key == "font_size" { s.read_size(e.value) }
+        else if e.key == "task_branch" { s.task_branch = s.read_text("task_branch", e.value) }
         else if e.key == "agent_attention" { s.read_attention(e.value) }
         else { s.problems.push("${e.key}: there is no such setting") }
     }
@@ -210,6 +213,9 @@ priv const TEMPLATE: str = r##"# Kronidas settings. Changes apply when this file
 
 # Whether the button on the Windows taskbar flashes when an agent needs you while you use another program.
 #agent_attention = true
+
+# The branch a new task starts from, such as "main". When empty, or where there is no such branch, the current one.
+#task_branch = ""
 
 [colors]
 # These go over the theme.

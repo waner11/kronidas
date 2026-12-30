@@ -120,10 +120,10 @@ test "a key that opened or closed the palette does not repeat on the other side"
     assert held.repeats(.None)
     held.press(key_of('p'), .None)
     held.opened(key_of('p'))
-    assert held.repeats(.None) && !held.repeats(.Some(.Actions))
+    assert held.repeats(.None) && !held.repeats(.Some(.Find(.Actions)))
     // Enter closes it, and so can a click while a key is held.
-    held.press(ui.engine.HOST_KEY_ENTER, .Some(.Actions))
-    assert held.repeats(.Some(.Actions)) && !held.repeats(.None)
+    held.press(ui.engine.HOST_KEY_ENTER, .Some(.Find(.Actions)))
+    assert held.repeats(.Some(.Find(.Actions))) && !held.repeats(.None)
     held.press(ui.engine.HOST_KEY_ENTER, .None)
     assert held.repeats(.None)
 }
@@ -133,14 +133,14 @@ test "the palette keeps the release of the keys it took" {
     held.press(key_of('x'), .None)
     held.press(key_of('p'), .None)
     held.opened(key_of('p'))
-    held.press(key_of('t'), .Some(.Actions))
-    held.press(key_of('t'), .Some(.Actions))
-    held.press(ui.engine.HOST_KEY_ENTER, .Some(.Actions))
+    held.press(key_of('t'), .Some(.Find(.Actions)))
+    held.press(key_of('t'), .Some(.Find(.Actions)))
+    held.press(ui.engine.HOST_KEY_ENTER, .Some(.Find(.Actions)))
     assert !held.release(key_of('x'))
     for key in [key_of('t'), key_of('p'), ui.engine.HOST_KEY_ENTER] { assert held.release(key) && !held.release(key) }
 
     // Let go of in another window, and then pressed in the shell.
-    held.press(key_of('t'), .Some(.Actions))
+    held.press(key_of('t'), .Some(.Find(.Actions)))
     held.press(key_of('t'), .None)
     assert !held.release(key_of('t'))
 }
@@ -465,10 +465,10 @@ test "the search keeps its place while tabs close" {
 
 test "a key held in the palette does not act in the search it opened" {
     let held = Held.new()
-    held.press(ui.engine.HOST_KEY_ENTER, .Some(.Actions))
-    assert held.repeats(.Some(.Actions)) && !held.repeats(.Some(.Places)) && !held.repeats(.None)
-    held.press(ui.engine.HOST_KEY_DOWN, .Some(.Places))
-    assert held.repeats(.Some(.Places)) && !held.repeats(.None)
+    held.press(ui.engine.HOST_KEY_ENTER, .Some(.Find(.Actions)))
+    assert held.repeats(.Some(.Find(.Actions))) && !held.repeats(.Some(.Find(.Places))) && !held.repeats(.None)
+    held.press(ui.engine.HOST_KEY_DOWN, .Some(.Find(.Places)))
+    assert held.repeats(.Some(.Find(.Places))) && !held.repeats(.None)
 }
 
 test "the search has a shortcut of its own and the palette lists it" {
@@ -1240,7 +1240,7 @@ test "a key that acts once keeps its release and its repeats" {
     held.press(key_of('x'), .None)
     held.press(key_of('a'), .None)
     held.once()
-    assert !held.repeats(.None) && !held.repeats(.Some(.Actions))
+    assert !held.repeats(.None) && !held.repeats(.Some(.Find(.Actions)))
     assert !held.release(key_of('x')) && held.release(key_of('a')) && !held.release(key_of('a'))
 
     held.press(key_of('a'), .None)
@@ -1249,12 +1249,12 @@ test "a key that acts once keeps its release and its repeats" {
     assert held.repeats(.None) && !held.release(key_of('a'))
 
     // In a box too, where it was pressed and where it would repeat.
-    held.press(ui.engine.HOST_KEY_ENTER, .Some(.Actions))
+    held.press(ui.engine.HOST_KEY_ENTER, .Some(.Find(.Actions)))
     held.once()
-    assert !held.repeats(.Some(.Actions)) && !held.repeats(.None)
+    assert !held.repeats(.Some(.Find(.Actions))) && !held.repeats(.None)
     assert held.release(ui.engine.HOST_KEY_ENTER) && !held.release(ui.engine.HOST_KEY_ENTER)
-    held.press(ui.engine.HOST_KEY_ENTER, .Some(.Actions))
-    assert held.repeats(.Some(.Actions))
+    held.press(ui.engine.HOST_KEY_ENTER, .Some(.Find(.Actions)))
+    assert held.repeats(.Some(.Find(.Actions)))
 }
 
 test "the next agent has a shortcut and the palette lists it" {

@@ -233,3 +233,11 @@ test "the file made for a new person says what the usual settings are" {
         assert !s.font.is_empty() && !s.shell.is_empty() && s.keys == usual_keys(mac) && s.prompt_low && s.agent_attention
     }
 }
+
+test "the branch a new task starts from is read, and a value that is no text keeps the usual one" {
+    assert Settings.parse("", false)?.task_branch == ""
+    let s = Settings.parse("task_branch = \"main\"", false)?
+    assert s.task_branch == "main" && s.problems.is_empty()
+    let bad = Settings.parse("task_branch = 3", false)?
+    assert bad.task_branch == "" && bad.problems.len() == 1
+}

@@ -585,12 +585,16 @@ pub fn Picker.key(mut p: Picker, key: i32, mods: vt.KeyMods, held: bool) -> Answ
     .Stay
 }
 
+/// Which box is open.
+@derive(Copy, Eq, Show)
+pub enum OpenBox { Find(Finds), Task }
+
 /// The keys held down, and whether the box took them, so that none acts on both sides of its
 /// opening or closing.
 pub struct Held {
     /// The box that was open when the last key went down, which is the one that repeats. One box can
     /// open the other.
-    inside: Option<Finds>
+    inside: Option<OpenBox>
     /// The keys the box took and nobody has let go of.
     taken: Vec<i32>
     last: i32
@@ -601,7 +605,7 @@ pub struct Held {
 pub fn Held.new() -> Held { Held { inside: .None, taken: [], last: 0, spent: false } }
 
 /// A key goes down, with a box open or not.
-pub fn Held.press(mut h: Held, key: i32, open: Option<Finds>) {
+pub fn Held.press(mut h: Held, key: i32, open: Option<OpenBox>) {
     h.inside = open
     h.last = key
     h.spent = false
@@ -624,7 +628,7 @@ pub fn Held.once(mut h: Held) {
 }
 
 /// Whether the repeats of the last key still go where its press went.
-pub fn Held.repeats(h: Held, open: Option<Finds>) -> bool { !h.spent && h.inside == open }
+pub fn Held.repeats(h: Held, open: Option<OpenBox>) -> bool { !h.spent && h.inside == open }
 
 /// A key was let go. True when the box took its press or it acted only once, so the program never
 /// saw it.

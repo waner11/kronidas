@@ -1,0 +1,117 @@
+namespace kronidas
+
+priv const REFS: str = "refs/heads/dev \nrefs/heads/feature/login \nrefs/heads/main \nrefs/remotes/origin/HEAD refs/remotes/origin/dev\nrefs/remotes/origin/dev \nrefs/remotes/origin/feature/pay \nrefs/remotes/origin/maintenance \n"
+
+priv fn repository_with(refs: str, folders: [str]) -> Repository {
+    Repository { name: "app", root: "/w/app", place: "/w/app-worktrees", branches: branches_from(refs, "refs/heads/dev"), used: [], folders: folders.to_vec() }
+}
+
+priv fn names_of(branches: Vec<Branch>, rows: Vec<u64>) -> Vec<str> {
+    let out: Vec<str> = []
+    for i in rows { out.push(branches[i].name.clone()) }
+    move out
+}
+
+test "the name of a task gives a name that a branch and a folder can have" {
+    for (text, name) in [
+        ("Fix the login", "fix-the-login"), ("  #42: Fix/the  login!  ", "42-fix-the-login"), ("Añadir búsqueda", "añadir-búsqueda"), ("a..b.lock", "a-b-lock")
+        ("--force", "force"), ("", ""), ("   ", ""), ("???", "task"), ("CON", "con-task"), ("HEAD", "head-task"), ("lpt1", "lpt1-task"), ("com0", "com0"), ("snake_case", "snake_case")
+    ] { assert task_slug(text) == name }
+    let long = task_slug("á".repeat(50))
+    assert long == "á".repeat(30)
+    let r = repository_with("", [])
+    for text in ["Fix the login", "a..b.lock", "???", "CON", "../../etc", "-x", "@{1}", "a\\b:c"] {
+        let name = task_slug(text)
+        assert r.branch_problem(name) == "" && r.folder_problem(name) == ""
+    }
+}
+
+test "a name that is taken gets a number" {
+    let r = repository_with(REFS, ["Dev-2", "old"])
+    assert free_name("new", { name => r.has_branch(name) }) == "new"
+    assert free_name("dev", { name => r.has_branch(name) }) == "dev-2"
+    assert free_name("dev", { name => r.has_branch(name) || r.has_folder(name) }) == "dev-3"
+    // git keeps a branch as a file, so it cannot be the folder of another one.
+    assert free_name("feature", { name => r.has_branch(name) }) == "feature-2"
+    assert free_name("", { _name => true }) == ""
+    let far = repository_with("refs/remotes/origin/Development \nrefs/remotes/origin/fix/pay \n", [])
+    for (name, free) in [("development", "development-2"), ("fix", "fix-2"), ("fix-pay", "fix-pay"), ("origin", "origin")] {
+        assert free_name(name, { n => far.has_remote_branch(n) }) == free
+        assert far.branch_problem(name) == ""
+    }
+}
+
+test "the name of a branch in use without a commit is taken" {
+    let r = Repository { used: ["Next"], ..repository_with(REFS, []) }
+    assert r.branch_problem("next") == "There is already a branch \"next\"." && r.branch_problem("next/x") != ""
+    assert free_name("next", { name => r.has_branch(name) }) == "next-2"
+    // There is nothing in it to start from.
+    assert branches_with(r.branches, "next").is_empty()
+}
+
+test "a branch typed by hand is refused when git would refuse it" {
+    let r = repository_with(REFS, ["old"])
+    for name in ["fix/login", "v2.1", "a_b", "ñu"] { assert r.branch_problem(name) == "" }
+    for name in ["", "-x", "a//b", "/a", "a/", ".a", "a/.b", "a..b", "a.", "a.lock", "a.LOCK/b", "HEAD", "head", "con", "x/aux", "nul.txt", "a b", "a~1", "a:b", "DEV", "dev/x", "feature"] { assert r.branch_problem(name) != "" }
+    assert r.folder_problem("v2.1") == ""
+    for name in ["", "a/b", "..", "Old", "con", "a."] { assert r.folder_problem(name) != "" }
+}
+
+test "the branches of this computer come first, then those only a remote has" {
+    let found = branches_from(REFS, "refs/heads/dev")
+    let all: Vec<u64> = [0, 1, 2, 3, 4]
+    assert names_of(found, all) == ["dev", "feature/login", "main", "origin/feature/pay", "origin/maintenance"]
+    assert found.len() == 5 && found[0].current && !found[2].current
+    assert found[3].full == "refs/remotes/origin/feature/pay"
+    assert branches_from("refs/heads/main \nrefs/remotes/git-svn \nrefs/remotes/origin/x \n", "").len() == 2
+}
+
+test "a task starts from the branch of the settings, else from the current one" {
+    let branches = branches_from(REFS, "refs/heads/dev")
+    assert first_start(branches, "") == (.Some(0), .Nothing)
+    assert first_start(branches, "main") == (.Some(2), .Nothing)
+    assert first_start(branches, "origin/maintenance") == (.Some(4), .Nothing)
+    assert first_start(branches, "trunk") == (.Some(0), .NoSuchBranch)
+    let loose = branches_from(REFS, "")
+    assert first_start(loose, "") == (.None, .NotOnBranch)
+    assert first_start(loose, "main") == (.Some(2), .Nothing)
+    assert first_start(loose, "trunk") == (.None, .NoSuchBranch)
+}
+
+test "typing narrows the branches and points at the likely one" {
+    let branches = branches_from(REFS, "refs/heads/dev")
+    for (text, names, likely) in [
+        ("", ["dev", "feature/login", "main", "origin/feature/pay", "origin/maintenance"].to_vec(), 0u64), ("MAIN", ["main", "origin/maintenance"].to_vec(), 0)
+        ("feature pay", ["origin/feature/pay"].to_vec(), 0), ("origin/m", ["origin/maintenance"].to_vec(), 0), ("n", ["feature/login", "main", "origin/feature/pay", "origin/maintenance"].to_vec(), 0), ("trunk", [], 0)
+    ] {
+        let found = branches_with(branches, text)
+        assert names_of(found_branches(branches), found) == names
+        assert likely_row(branches, found, text) == likely
+    }
+    let more = branches_from("refs/heads/domain \nrefs/heads/main \nrefs/heads/main-2 \n", "")
+    assert likely_row(more, branches_with(more, "main"), "main") == 1
+    assert likely_row(more, branches_with(more, "mai"), "mai") == 1
+}
+
+priv fn found_branches(b: Vec<Branch>) -> Vec<Branch> {
+    let out: Vec<Branch> = []
+    for one in b { out.push(one.clone()) }
+    move out
+}
+
+test "worktrees go beside the main repository, from a linked worktree too" {
+    assert main_folder("C:/w/app/.git", "C:/w/app/.git", "C:/w/app") == .Some("C:/w/app")
+    assert main_folder("/w/app/.git", "/w/app/.git/worktrees/one", "/w/app-worktrees/one") == .Some("/w/app")
+    // A submodule, and a worktree of one.
+    assert main_folder("/w/app/.git/modules/m", "/w/app/.git/modules/m", "/w/app/m") == .Some("/w/app/m")
+    assert main_folder("/w/app/.git/modules/m", "/w/app/.git/modules/m/worktrees/one", "/w/app/m-worktrees/one") == .Some("/w/app/m")
+    // The worktree of a repository without files.
+    assert main_folder("/w/app.git", "/w/app.git/worktrees/dev", "/w/dev") == .Some("/w/dev")
+    assert main_folder("C:/.git", "C:/.git", "C:/") == .None
+    assert main_folder("/.git", "/.git", "/") == .None
+}
+
+test "a pane of WSL is known by its name in the menu and by its program" {
+    for name in ["WSL", "wsl.exe", "WSL.EXE", "wsl"] { assert is_wsl(name) }
+    for name in ["PowerShell 7", "wslview.exe", ""] { assert !is_wsl(name) }
+}

@@ -1,0 +1,218 @@
+/// A new task: the names of its branch and folder, and the branch it starts from. `git.blood` runs
+/// git; nothing here does.
+namespace kronidas
+
+/// The most bytes of a name made from that of a task.
+priv const NAME_MOST: u64 = 60
+
+@derive(Eq, Show)
+pub struct Branch {
+    /// What the list shows: `main`, or `origin/main` for one known only from a remote.
+    pub name: str
+    /// The whole name git gives it, which no tag or other branch shares.
+    pub full: str
+    pub current: bool
+}
+
+/// A repository as it was when the box opened.
+pub struct Repository {
+    pub name: str
+    /// The folder git runs in.
+    pub root: str
+    /// The folder beside the repository where worktrees go.
+    pub place: str
+    /// Those on this computer, then those known only from a remote.
+    pub branches: Vec<Branch>
+    /// The branches its worktrees are on. One without a commit yet is only here.
+    pub used: Vec<str>
+    /// The names in `place` that cannot be used, those of worktrees whose folder is gone too.
+    pub folders: Vec<str>
+}
+
+/// What git is asked to make.
+pub struct NewTask {
+    /// The tab the box was opened from.
+    pub from: TabId
+    pub name: str
+    pub repository: str
+    /// The folder git runs in, the one that gets the worktree, and the name of the worktree there.
+    pub root: str
+    pub place: str
+    pub folder: str
+    pub branch: str
+    /// The whole name of the branch it starts from.
+    pub start: str
+}
+
+/// Why the field for the first branch does not hold what a person could expect.
+@derive(Copy, Eq, Show)
+pub enum StartNote { Nothing, NoSuchBranch, NotOnBranch }
+
+/// `text` as the name of a branch and of a folder: letters, digits, `_`, and `-` for all the rest.
+/// Empty only when `text` has nothing to show.
+pub fn task_slug(text: str) -> str {
+    let out = ""
+    let gap = false
+    for c in std.text.lower(text).chars() {
+        if !std.text.is_alphanumeric(c) && c != '_' {
+            gap = true
+            continue
+        }
+        let adds = std.text.from_scalar(c)
+        if gap && !out.is_empty() { out.push("-") }
+        gap = false
+        if out.len() + adds.len() > NAME_MOST { break }
+        out.push(adds)
+    }
+    if out.ends_with("-") { out = out[0..out.len() - 1].clone() }
+    if out.is_empty() && !text.trim().is_empty() { out = "task" }
+    if is_reserved(out) || is_head(out) { "$out-task" } else { out }
+}
+
+/// `name`, or the first of `name-2`, `name-3`... that `clashes` lets through.
+pub fn free_name(name: str, clashes: str -> bool) -> str {
+    if name.is_empty() || !clashes(name) { return name.clone() }
+    let n: u64 = 2
+    while clashes("$name-$n") { n += 1 }
+    "$name-$n"
+}
+
+/// Windows keeps these names for devices, and git cannot make a branch with one there.
+priv fn is_reserved(name: str) -> bool {
+    let first = std.text.lower(name.split(".")[0])
+    for word in ["con", "prn", "aux", "nul"] { if first == word { return true } }
+    first.len() == 4 && (first.starts_with("com") || first.starts_with("lpt")) && first.byte(3) >= '1' && first.byte(3) <= '9'
+}
+
+/// Where a disk does not tell capitals apart, a branch `head` makes `HEAD` ambiguous and git fails on it.
+priv fn is_head(name: str) -> bool { std.text.lower(name) == "head" }
+
+/// Whether git, or a disk that does not tell capitals apart, could not keep both branches: the same
+/// name, or one that is a folder of the other.
+pub fn branches_clash(a: str, b: str) -> bool {
+    let (one, other) = (std.text.lower(a), std.text.lower(b))
+    one == other || one.starts_with("$other/") || other.starts_with("$one/")
+}
+
+pub fn Repository.has_branch(r: Repository, name: str) -> bool {
+    for b in r.branches { if b.full.starts_with("refs/heads/") && branches_clash(b.name, name) { return true } }
+    for used in r.used { if branches_clash(used, name) { return true } }
+    false
+}
+
+/// Whether a branch known only from a remote has the name, without that of the remote. Making it is
+/// possible, but it would pass for the one of the remote.
+pub fn Repository.has_remote_branch(r: Repository, name: str) -> bool {
+    for b in r.branches {
+        if b.full.starts_with("refs/remotes/") && branches_clash(b.name[(b.name.find("/") ?? 0) + 1..b.name.len()], name) { return true }
+    }
+    false
+}
+
+pub fn Repository.has_folder(r: Repository, name: str) -> bool {
+    let small = std.text.lower(name)
+    for f in r.folders { if std.text.lower(f) == small { return true } }
+    false
+}
+
+/// Why `name` cannot be a new branch, or nothing.
+pub fn Repository.branch_problem(r: Repository, name: str) -> str {
+    if name.is_empty() { return "Give the branch a name." }
+    for part in name.split("/") {
+        if !is_good_part(part) { return "\"$name\" cannot be the name of a branch." }
+    }
+    if is_head(name) { return "\"$name\" cannot be the name of a branch." }
+    if r.has_branch(name) { "There is already a branch \"$name\"." } else { "" }
+}
+
+/// Why `name` cannot be the folder of the worktree, or nothing.
+pub fn Repository.folder_problem(r: Repository, name: str) -> str {
+    if name.is_empty() { return "Give the folder a name." }
+    if name.contains("/") || !is_good_part(name) { return "\"$name\" cannot be the name of a folder." }
+    if r.has_folder(name) { "There is already a folder \"$name\"." } else { "" }
+}
+
+/// Whether git takes `part` between two `/` of a branch, and any system as the name of a folder.
+priv fn is_good_part(part: str) -> bool {
+    if part.is_empty() || part.len() > 200 || is_reserved(part) { return false }
+    if part.starts_with("-") || part.starts_with(".") || part.ends_with(".") || part.contains("..") { return false }
+    for c in part.chars() { if !std.text.is_alphanumeric(c) && c != '_' && c != '-' && c != '.' { return false } }
+    !std.text.lower(part).ends_with(".lock")
+}
+
+/// Whether the shell of a pane is that of WSL, by its name in the menu or that of its program. It does
+/// not say which folder it is in.
+pub fn is_wsl(shell: str) -> bool {
+    let name = std.text.lower(shell)
+    name == "wsl" || name == "wsl.exe"
+}
+
+/// The branches of `git for-each-ref`, a line for each: its whole name, a space and what it stands
+/// for, which only the `HEAD` of a remote has. `head` is the whole name of the current one, or empty.
+pub fn branches_from(refs: str, head: str) -> Vec<Branch> {
+    let out: Vec<Branch> = []
+    for line in refs.split("\n") {
+        let full = line.split(" ")[0].trim()
+        if full.starts_with("refs/heads/") { out.push(Branch { name: full[11..full.len()].clone(), full: full.clone(), current: full == head }) }
+    }
+    let here = out.len()
+    for line in refs.split("\n") {
+        let parts = line.trim().split(" ")
+        if parts.len() != 1 || !parts[0].starts_with("refs/remotes/") { continue }
+        let name = parts[0][13..parts[0].len()].clone()
+        // One without a remote in its name, as git-svn makes, is no branch to start from.
+        let slash = name.find("/") ?? name.len()
+        if slash == name.len() { continue }
+        let known = false
+        for i in 0..here { if out[i].name == name[slash + 1..name.len()] { known = true } }
+        if !known { out.push(Branch { name, full: parts[0].clone(), current: false }) }
+    }
+    move out
+}
+
+/// Where a task starts before anything is typed: the branch of the settings, else the current one.
+pub fn first_start(branches: Vec<Branch>, wanted: str) -> (Option<u64>, StartNote) {
+    let current: Option<u64> = .None
+    for i in 0..branches.len() {
+        if !wanted.is_empty() && branches[i].name == wanted { return (.Some(i), .Nothing) }
+        if branches[i].current { current = .Some(i) }
+    }
+    if !wanted.is_empty() { return (current, .NoSuchBranch) }
+    (current, if current is .Some { StartNote.Nothing } else { StartNote.NotOnBranch })
+}
+
+/// The branches with every word of `text`, in the order of the list.
+pub fn branches_with(branches: Vec<Branch>, text: str) -> Vec<u64> {
+    let out: Vec<u64> = []
+    let words = std.text.lower(text).split(" ")
+    for i in 0..branches.len() {
+        let name = std.text.lower(branches[i].name)
+        let has_all = true
+        for word in words { if !name.contains(word) { has_all = false } }
+        if has_all { out.push(i) }
+    }
+    move out
+}
+
+/// The row of `found` that `text` most likely means: that very name, else one that starts with it,
+/// else the first.
+pub fn likely_row(branches: Vec<Branch>, found: Vec<u64>, text: str) -> u64 {
+    let typed = std.text.lower(text.trim())
+    for i in 0..found.len() { if std.text.lower(branches[found[i]].name) == typed { return i } }
+    for i in 0..found.len() { if std.text.lower(branches[found[i]].name).starts_with(typed) { return i } }
+    0
+}
+
+/// The folder whose name, with `-worktrees`, holds the worktrees. From a linked worktree it is that of
+/// the repository it came from, so that worktrees never pile up inside one another. `common` is the
+/// folder git shares between worktrees, `own` that of this one, and `top` the folder with the files.
+pub fn main_folder(common: str, own: str, top: str) -> Option<str> {
+    let main = if common.ends_with("/.git") { common[0..common.len() - 5].clone() } else if common == own { top.clone() } else { beside(top) }
+    if main.is_empty() || main.ends_with("/") || main.ends_with(":") { .None } else { .Some(main) }
+}
+
+/// For the worktree of a repository without files of its own, or of a submodule.
+priv fn beside(top: str) -> str {
+    let up = top[0..top.rfind("/") ?? 0]
+    if up.ends_with("-worktrees") { up[0..up.len() - 10].clone() } else { top.clone() }
+}

@@ -1,0 +1,246 @@
+namespace kronidas
+
+priv const NO_MODS: vt.KeyMods = vt.KeyMods { shift: false, alt: false, ctrl: false, super_key: false }
+
+priv fn box_with(wanted: str) -> TaskBox {
+    let b = TaskBox.new(TabId { raw: 1 }, wanted)
+    b.ready(repository_with(REFS, ["old"]))
+    move b
+}
+
+priv fn press(mut b: TaskBox, key: i32) -> TaskAnswer { b.key(key, NO_MODS, false) }
+
+test "the names follow that of the task until they are changed by hand" {
+    let b = box_with("")
+    b.write("Fix it")
+    assert b.branch() == "fix-it" && b.folder() == "fix-it"
+    b.name = "Old"
+    assert b.branch() == "old-2" && b.folder() == "old-2"
+    b.go_to(.Branch)
+    b.write("/new one")
+    assert b.branch() == "old-2/new-one" && b.folder() == "old-2"
+    b.go_to(.Name)
+    b.write("er")
+    assert b.branch() == "old-2/new-one" && b.folder() == "older"
+    b.go_to(.Folder)
+    assert press(mut b, ui.engine.HOST_KEY_BACKSPACE) is .Stay
+    b.write("/x")
+    assert b.folder() == "olde-x"
+    // The name of a branch that only a remote has is for a person to choose.
+    let far = box_with("")
+    far.write("Maintenance")
+    assert far.branch() == "maintenance-2" && far.folder() == "maintenance-2"
+    far.go_to(.Branch)
+    for _i in 0..2u64 { let _ = press(mut far, ui.engine.HOST_KEY_BACKSPACE) }
+    assert far.branch() == "maintenance" && press(mut far, ui.engine.HOST_KEY_ENTER) is .Make(_)
+}
+
+test "Enter makes the task that the box shows" {
+    let b = box_with("main")
+    b.write("Fix it")
+    assert b.start_text() == "main" && b.note == ""
+    let .Make(task) = press(mut b, ui.engine.HOST_KEY_ENTER) else { assert false; return }
+    assert task.from.raw == 1 && task.name == "Fix it" && task.repository == "app"
+    assert task.root == "/w/app" && task.place == "/w/app-worktrees" && task.folder == "fix-it" && task.branch == "fix-it" && task.start == "refs/heads/main"
+    // Once is enough, and what it makes does not change under it.
+    assert b.making && press(mut b, ui.engine.HOST_KEY_ENTER) is .Stay
+    b.write("x")
+    assert b.name == "Fix it"
+    b.failed("git: no room", "")
+    assert b.said == "git: no room" && b.name == "Fix it"
+    assert press(mut b, ui.engine.HOST_KEY_ENTER) is .Make(_)
+}
+
+test "Enter makes nothing without a name, a branch or a good name for each, and says why" {
+    let b = box_with("")
+    assert press(mut b, ui.engine.HOST_KEY_ENTER) is .Stay && b.said == "Give the task a name."
+    b.write("  ")
+    assert b.said == "" && press(mut b, ui.engine.HOST_KEY_ENTER) is .Stay && b.said == "Give the task a name."
+    b.write("fix")
+    b.go_to(.Branch)
+    for _i in 0..3u64 { let _ = press(mut b, ui.engine.HOST_KEY_BACKSPACE) }
+    b.write("dev")
+    assert press(mut b, ui.engine.HOST_KEY_ENTER) is .Stay && b.said == "There is already a branch \"dev\"."
+    let placed = box_with("")
+    placed.write("fix")
+    placed.go_to(.Folder)
+    for (folder, why) in [("old", "There is already a folder \"old\"."), ("con", "\"con\" cannot be the name of a folder.")] {
+        for _i in 0..3u64 { let _ = press(mut placed, ui.engine.HOST_KEY_BACKSPACE) }
+        placed.write(folder)
+        assert press(mut placed, ui.engine.HOST_KEY_ENTER) is .Stay && !placed.making && placed.said == why
+    }
+    let early = TaskBox.new(TabId { raw: 1 }, "")
+    early.write("fix")
+    assert press(mut early, ui.engine.HOST_KEY_ENTER) is .Stay && early.said == "Kronidas is still reading the repository."
+    early.ready(repository_with(REFS, []))
+    assert early.said == "" && early.name == "fix" && press(mut early, ui.engine.HOST_KEY_ENTER) is .Make(_)
+}
+
+test "typing in the first branch looks for another, and Enter takes it before it makes the task" {
+    let b = box_with("")
+    b.write("fix")
+    b.go_to(.Start)
+    assert b.start_text() == "dev" && b.found().is_empty()
+    // The first arrow only opens the list, at the branch in the field.
+    assert press(mut b, ui.engine.HOST_KEY_DOWN) is .Stay && b.found().len() == 5 && b.at == 0
+    assert press(mut b, ui.engine.HOST_KEY_ENTER) is .Stay && b.start_text() == "dev"
+    b.write("ma")
+    assert b.found() == [2, 4] && b.at == 0
+    assert press(mut b, ui.engine.HOST_KEY_DOWN) is .Stay && b.at == 1
+    assert press(mut b, ui.engine.HOST_KEY_ENTER) is .Stay && b.start_text() == "origin/maintenance"
+    // The same Enter, still down, makes no task.
+    assert b.key(ui.engine.HOST_KEY_ENTER, NO_MODS, true) is .Stay && !b.making
+    let .Make(task) = press(mut b, ui.engine.HOST_KEY_ENTER) else { assert false; return }
+    assert task.start == "refs/remotes/origin/maintenance"
+}
+
+test "the arrows move through the branches both ways and go round, from the one in the field" {
+    let b = box_with("main")
+    b.go_to(.Start)
+    let (down, up) = (ui.engine.HOST_KEY_DOWN, ui.engine.HOST_KEY_UP)
+    for (key, at) in [(down, 2u64), (down, 3), (up, 2), (up, 1), (up, 0), (up, 4), (down, 0)] {
+        assert press(mut b, key) is .Stay && b.at == at
+    }
+    // Typing goes to the likely branch instead, here below another that has the same letters.
+    let typing = TaskBox.new(TabId { raw: 1 }, "")
+    typing.ready(repository_with("refs/heads/domain \n$REFS", []))
+    typing.go_to(.Start)
+    typing.write("main")
+    assert typing.found() == [0, 3, 5] && typing.at == 1
+}
+
+test "a branch typed before the repository is read is looked for then" {
+    for leaves in [false, true] {
+        let b = TaskBox.new(TabId { raw: 1 }, "")
+        b.write("fix")
+        b.go_to(.Start)
+        b.write("main")
+        if leaves { b.go_to(.Branch) }
+        b.ready(repository_with(REFS, []))
+        assert b.start_text() == "main" && b.typed is .None == leaves
+        if !leaves { assert press(mut b, ui.engine.HOST_KEY_ENTER) is .Stay }
+        let .Make(task) = press(mut b, ui.engine.HOST_KEY_ENTER) else { assert false; return }
+        assert task.start == "refs/heads/main"
+    }
+}
+
+test "a name that is no branch cannot be used" {
+    let b = box_with("")
+    b.write("fix")
+    b.go_to(.Start)
+    b.write("trunk")
+    assert press(mut b, ui.engine.HOST_KEY_ENTER) is .Stay && b.said == "There is no branch \"trunk\"."
+    b.go_to(.Name)
+    assert b.start_text() == "trunk" && press(mut b, ui.engine.HOST_KEY_ENTER) is .Stay
+    b.go_to(.Start)
+    // Nothing typed again: the whole list, at the branch that was chosen.
+    for _i in 0..5u64 { let _ = press(mut b, ui.engine.HOST_KEY_BACKSPACE) }
+    assert b.found().len() == 5 && b.at == 0
+    b.choose(2)
+    assert b.start_text() == "main" && press(mut b, ui.engine.HOST_KEY_ENTER) is .Make(_)
+    // The name of the task can come later.
+    let nameless = box_with("")
+    nameless.go_to(.Start)
+    nameless.write("trunk")
+    assert nameless.lines().1 == "There is no branch \"trunk\"."
+    assert press(mut nameless, ui.engine.HOST_KEY_ENTER) is .Stay && nameless.said == "There is no branch \"trunk\"."
+}
+
+test "a repository read again after a failure gives new names and keeps the rest" {
+    let b = box_with("")
+    b.write("Fix it")
+    b.go_to(.Start)
+    b.write("main")
+    let _ = press(mut b, ui.engine.HOST_KEY_ENTER)
+    let .Make(first) = press(mut b, ui.engine.HOST_KEY_ENTER) else { assert false; return }
+    assert first.branch == "fix-it"
+    b.failed("git: it is taken", "")
+    b.ready(repository_with("refs/heads/a-new-one \n$REFS", ["fix-it"]))
+    assert b.said == "git: it is taken" && b.name == "Fix it" && b.start_text() == "main"
+    let .Make(second) = press(mut b, ui.engine.HOST_KEY_ENTER) else { assert false; return }
+    assert second.branch == "fix-it-2" && second.start == "refs/heads/main"
+    // What is being looked for stays too, on the same row.
+    b.failed("git: it is taken", "the branch fix-it-2")
+    assert b.lines() == ("Left behind: the branch fix-it-2", "git: it is taken")
+    b.go_to(.Start)
+    b.write("ma")
+    let _ = press(mut b, ui.engine.HOST_KEY_DOWN)
+    b.ready(repository_with("refs/heads/domain \n$REFS", []))
+    assert b.found().len() == 3 && press(mut b, ui.engine.HOST_KEY_ENTER) is .Stay && b.start_text() == "origin/maintenance"
+}
+
+test "the box says when the branch it starts with is not the one of the settings" {
+    let missing = box_with("trunk")
+    assert missing.start_text() == "dev" && missing.note == "There is no branch \"trunk\" here, the one in your settings."
+    let loose = TaskBox.new(TabId { raw: 1 }, "")
+    loose.ready(Repository { name: "app", root: "/w/app", place: "/w/app-worktrees", branches: branches_from(REFS, ""), used: [], folders: [] })
+    loose.write("fix")
+    assert loose.start_text() == "" && loose.note == "This folder is not on a branch with a commit."
+    assert press(mut loose, ui.engine.HOST_KEY_ENTER) is .Stay && loose.said == "Choose the branch to start from."
+}
+
+test "Tab goes through the fields and back, and takes the branch being looked for" {
+    let b = box_with("")
+    let shift = vt.KeyMods { shift: true, ..NO_MODS }
+    for field in [TaskField.Start, .Branch, .Folder, .Name] {
+        assert press(mut b, ui.engine.HOST_KEY_TAB) is .Stay
+        assert b.field == field
+    }
+    for field in [TaskField.Folder, .Branch, .Start, .Name] {
+        assert b.key(ui.engine.HOST_KEY_TAB, shift, false) is .Stay
+        assert b.field == field
+    }
+    b.go_to(.Start)
+    b.write("mai")
+    let _ = press(mut b, ui.engine.HOST_KEY_TAB)
+    assert b.start_text() == "main" && b.typed is .None && b.field == .Branch
+}
+
+test "a box that cannot make a task takes no text, and Enter or Escape closes it" {
+    let b = TaskBox.new(TabId { raw: 1 }, "")
+    b.refused = "This folder is not in a git repository."
+    b.write("rm")
+    assert b.name == "" && b.problem() == "This folder is not in a git repository."
+    assert b.key(ui.engine.HOST_KEY_ENTER, NO_MODS, true) is .Stay
+    assert press(mut b, ui.engine.HOST_KEY_ENTER) is .Close
+    assert press(mut b, ui.engine.HOST_KEY_ESCAPE) is .Close
+}
+
+test "the wheel and the arrows keep the chosen branch on screen" {
+    let b = box_with("")
+    b.go_to(.Start)
+    let _ = press(mut b, ui.engine.HOST_KEY_DOWN)
+    let last = b.found().len() - 1
+    b.scroll(-384 * 20)
+    b.show_chosen(2)
+    assert b.at == last && b.top == last - 1
+    b.scroll(384)
+    b.show_chosen(2)
+    assert b.at == last - 1 && b.top == last - 1
+    b.scroll(384 * 20)
+    b.show_chosen(2)
+    assert b.at == 0 && b.top == 0
+    // A list that got shorter does not stay scrolled past its end.
+    b.top = last
+    b.show_chosen(last + 1)
+    assert b.top == 0
+}
+
+test "the lines under the fields say where the worktree goes and what is wrong" {
+    let early = TaskBox.new(TabId { raw: 1 }, "trunk")
+    assert early.lines().0 == "Reading the repository…"
+    early.refused = "This folder is not in a git repository."
+    assert early.lines().0 == "This folder is not in a git repository." && early.lines().1 == ""
+    let b = box_with("trunk")
+    assert b.lines().1 == "There is no branch \"trunk\" here, the one in your settings."
+    b.write("Fix it")
+    assert b.lines().0 == "/w/app-worktrees/fix-it"
+    b.go_to(.Branch)
+    b.write("/")
+    assert b.lines().1 == "\"fix-it/\" cannot be the name of a branch."
+    let _ = press(mut b, ui.engine.HOST_KEY_BACKSPACE)
+    assert press(mut b, ui.engine.HOST_KEY_ENTER) is .Make(_)
+    assert b.lines().1 == "Making the worktree. Escape closes this box and it goes on."
+    b.failed("git: no room", "")
+    assert b.lines().1 == "git: no room"
+}

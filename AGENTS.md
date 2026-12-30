@@ -43,6 +43,10 @@ does.
   them.
 - Output from a program must never read the clipboard, open a link or run a command. Only a key or
   a click may.
+- Only `git.blood` runs git, in a thread and with each part as an argument of its own, never through a
+  shell. When a task cannot be made it takes away what that task made and nothing else, so look at what
+  git leaves behind before changing the order of its steps. Its tests use repositories in temporary
+  folders.
 - `session.json` is not trusted: `session.blood` checks every number and index, and shells are matched
   by name, never run from the file. Never save terminal output. Change `SESSION_VERSION` when old
   files would be misread.

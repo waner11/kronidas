@@ -30,6 +30,8 @@ A light terminal with vertical and horizontal tabs, tab groups and split panes, 
 - A mark on each tab whose program says that it works, waits for you, is done or failed, as Claude
   Code and Codex do. Neither has been seen doing so on Linux yet.
 - One shortcut goes to the next agent that needs you, in any tab.
+- A new task gets its own branch, folder and tab, so you can work on several things in one repository
+  at once. You name it, and Kronidas runs git.
 - On Windows, the taskbar button flashes when an agent needs you while you use another program.
 - New tabs and panes open in the folder you are in. WSL, and plain sh outside Linux, do not report it.
 - Your tabs, groups, panes, folders, text size and layout come back when you reopen it. Each shell
@@ -95,6 +97,7 @@ sha256sum -c --ignore-missing SHA256SUMS.txt
 | Find and run an action | Ctrl+Shift+P | Cmd+P |
 | Find tabs, groups and files | Ctrl+Shift+S | Cmd+S |
 | New tab / close pane | Ctrl+Shift+T / Ctrl+Shift+W | Cmd+T / Cmd+W |
+| New task, in a worktree of its own | Ctrl+Shift+N | Cmd+N |
 | Split right / down | Ctrl+Shift+D / Ctrl+Shift+E | Cmd+D / Cmd+Shift+D |
 | Move between panes | Alt+arrows | Cmd+Option+arrows |
 | Next / previous tab | Ctrl+Tab / Ctrl+Shift+Tab | the same |
@@ -219,6 +222,38 @@ Shift and the wheel work.
 `kronidas FOLDER` adds a tab in that folder. `KRONIDAS_SHELL` names the shell to start first,
 ahead of the one in the settings.
 
+## New tasks
+
+Ctrl+Shift+N (Cmd+N on macOS), or *New task* in the command palette or the **+** menu, makes a branch and
+a [worktree](https://git-scm.com/docs/git-worktree) of the repository you are in, and opens a tab there
+with your usual shell. Type a name and press Enter. The name is only for the tab, the branch and the
+folder: it is never typed in the shell or run.
+
+- The box shows the names of the branch and the folder before you press Enter. Tab goes from field to
+  field, and you can change both names. Kronidas adds a number to a name that is taken, also when only a
+  remote has a branch with it. It adds none to a name you changed yourself: the box says when a branch or
+  folder on this computer has it.
+- *Start from* has the current branch, or the one in the `task_branch` setting when the repository has
+  it. With neither, as on a detached `HEAD`, you choose one. Type to find another, and choose it with
+  the arrows and Enter or a click. The branches of this computer come first, then those known only from
+  a remote, such as `origin/development`. The setting needs that whole name too.
+- Kronidas does not fetch or pull, so a branch can be behind the server. When that matters, update it
+  first: with `git pull` while you are on it, or with `git fetch` for one known only from a remote.
+- The folder is `<repository>-worktrees/<name>`, beside the repository. The tab joins the group of the
+  tab you were in. If that one is in no group, both go to the group named after the repository, which is
+  made if there is none.
+- The new folder has what is in the commit it starts from and nothing else. It lacks your changes without
+  a commit, and the files git ignores, such as `.env` or `node_modules`: copy or install what you need.
+- Escape closes the box while git works, and the tab opens when it is ready. If you close Kronidas
+  before that, the task is not made.
+- When git fails, what the task had made is removed, and Kronidas tells you what it could not remove.
+  The branches and folders of your tasks stay until you remove them, with `git worktree remove` and
+  `git branch -d`.
+- The hooks of the repository run, as when you use git yourself. When a `post-checkout` hook leaves a
+  program running, send its output to a file or to `/dev/null`: nothing reads it once git ends, and the
+  program can fail when it writes.
+- It needs git 2.31 or newer. It does not work in WSL, or in a network folder without a drive letter.
+
 ## Settings
 
 They live in `kronidas/settings.toml`, in `%APPDATA%` on Windows and in `$XDG_CONFIG_HOME` or `~/.config`
@@ -232,6 +267,7 @@ font_size = 15
 shell = "Git Bash"            # a name from the + menu, or a program
 prompt = "top"                # or "bottom", where it stays without this
 agent_attention = false       # the taskbar button does not flash when an agent needs you
+task_branch = "main"          # new tasks start here, or from the current branch where there is no such one
 
 [colors]                      # these go over the theme
 background = "#fdf6e3"
@@ -323,6 +359,9 @@ Blood is pre-alpha and changes without notice, so `package.blood` pins the exact
 | `src/layout.blood` | Every rectangle: panes, dividers, the tab strip and drop targets |
 | `src/hint.blood` | When the label of a button shows, and what it says |
 | `src/picker.blood` | The box of the command palette and the search: what it lists, how typing narrows it and its keys |
+| `src/task.blood` | The names of a new task's branch and folder, and the branch it starts from |
+| `src/task_box.blood` | The box of a new task: its fields, its keys and what it says |
+| `src/git.blood` | Runs git to read a repository and to make a worktree, or to undo one, in a thread |
 | `src/files.blood` | Which files the search lists, and how their paths are written for each shell |
 | `src/finder.blood` | The thread that looks for those files |
 | `src/agent.blood` | What the sessions of any agent need: finding the newest, the folder and the command that resumes one |

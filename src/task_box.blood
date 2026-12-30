@@ -1,0 +1,266 @@
+/// The box that asks for a new task: what is typed in its fields and what Enter would make. It reads
+/// no disk and runs nothing.
+namespace kronidas
+
+@derive(Copy, Eq, Show)
+pub enum TaskField { Name, Start, Branch, Folder }
+
+pub enum TaskAnswer { Stay, Close, Make(NewTask) }
+
+pub struct TaskBox {
+    /// The tab the box was opened from.
+    pub from: TabId
+    /// Nothing while git still reads it. The name can be typed meanwhile.
+    pub repo: Option<Repository>
+    /// Why there can be no task here, or empty.
+    pub refused: str
+    /// Whether git makes the worktree now. Closing the box does not stop it.
+    pub making: bool
+    pub field: TaskField
+    pub name: str
+    /// The branch it starts from, by its place in the list of the repository.
+    pub start: Option<u64>
+    /// What is typed to find another one, while the list is open.
+    pub typed: Option<str>
+    /// The chosen row of the open list, and the first one on screen.
+    pub at: u64
+    pub top: u64
+    /// Why the branch filled in may not be the expected one, or empty.
+    pub note: str
+    /// Why the last Enter made nothing, or empty, and what git left behind then.
+    pub said: str
+    priv left: str
+    /// The names changed by hand. Until then they follow the name of the task.
+    priv own_branch: Option<str>
+    priv own_folder: Option<str>
+    /// The branch the settings ask for, or empty.
+    priv wanted: str
+    priv wheel: Wheel
+}
+
+pub fn TaskBox.new(from: TabId, wanted: str) -> TaskBox {
+    TaskBox { from, repo: .None, refused: "", making: false, field: .Name, name: "", start: .None, typed: .None, at: 0, top: 0, note: "", said: "", left: "", own_branch: .None, own_folder: .None, wanted: wanted.clone(), wheel: Wheel.new() }
+}
+
+/// Takes what git found. When it is read again after a failure, what was chosen and said stays.
+pub fn TaskBox.ready(mut b: TaskBox, move repo: Repository) {
+    if b.making { return }
+    if b.repo is .Some(old) {
+        let chosen = if b.start is .Some(i) { old.branches[i].full.clone() } else { "" }
+        let found = b.found()
+        let row = if b.at < found.len() { old.branches[found[b.at]].full.clone() } else { "" }
+        b.start = .None
+        for i in 0..repo.branches.len() { if repo.branches[i].full == chosen { b.start = .Some(i) } }
+        b.repo = .Some(move repo)
+        b.search_again(row)
+        return
+    }
+    let (start, why) = first_start(repo.branches, b.wanted)
+    b.start = start
+    b.note = match why {
+        .Nothing => "",
+        .NoSuchBranch => "There is no branch \"${b.wanted}\" here, the one in your settings.",
+        .NotOnBranch => "This folder is not on a branch with a commit.",
+    }
+    b.repo = .Some(move repo)
+    b.said = ""
+    b.search_again("")
+}
+
+/// Looks for what is typed in the branches just read, on the row of the branch `row` if it is there.
+/// In another field by now, the branch is taken, as it would have been on leaving this one.
+fn TaskBox.search_again(mut b: TaskBox, row: str) {
+    let .Some(text) = b.typed.clone() else { return }
+    if text.is_empty() && b.field != .Start {
+        b.typed = .None
+        return
+    }
+    b.search(text)
+    let found = b.found()
+    if b.repo is .Some(repo) { for i in 0..found.len() { if repo.branches[found[i]].full == row { b.at = i } } }
+    if b.field != .Start { b.choose_row() }
+}
+
+/// The names that follow that of the task: free as a branch, here and in the remotes, and as a folder,
+/// so both are the same.
+fn TaskBox.usual_name(b: TaskBox) -> str {
+    let slug = task_slug(b.name)
+    let .Some(repo) = b.repo else { return slug }
+    free_name(slug, { name => repo.has_branch(name) || repo.has_remote_branch(name) || repo.has_folder(name) })
+}
+
+pub fn TaskBox.branch(b: TaskBox) -> str { if b.own_branch is .Some(own) { own.clone() } else { b.usual_name() } }
+
+pub fn TaskBox.folder(b: TaskBox) -> str { if b.own_folder is .Some(own) { own.clone() } else { b.usual_name() } }
+
+/// The rows of the open list, by their places in the list of the repository.
+pub fn TaskBox.found(b: TaskBox) -> Vec<u64> {
+    if b.repo is .Some(repo) && b.typed is .Some(text) { branches_with(repo.branches, text) } else { [] }
+}
+
+/// The name of the branch in the field, or what is typed there.
+pub fn TaskBox.start_text(b: TaskBox) -> str {
+    if b.typed is .Some(text) { return text.clone() }
+    if b.repo is .Some(repo) && b.start is .Some(i) { repo.branches[i].name.clone() } else { "" }
+}
+
+priv const NO_NAME: str = "Give the task a name."
+
+/// Why Enter would make nothing, or empty.
+pub fn TaskBox.problem(b: TaskBox) -> str {
+    if !b.refused.is_empty() { return b.refused.clone() }
+    let .Some(repo) = b.repo else { return "Kronidas is still reading the repository." }
+    if b.typed is .Some(text) && b.found().is_empty() { return "There is no branch \"$text\"." }
+    if b.name.trim().is_empty() { return NO_NAME }
+    if b.start is .None { return "Choose the branch to start from." }
+    let wrong = repo.branch_problem(b.branch())
+    if wrong.is_empty() { repo.folder_problem(b.folder()) } else { wrong }
+}
+
+/// The two lines under the fields: where the worktree goes, and what is wrong or worth knowing.
+pub fn TaskBox.lines(b: TaskBox) -> (str, str) {
+    if !b.refused.is_empty() { return (b.refused.clone(), "") }
+    let .Some(repo) = b.repo else { return ("Reading the repository…", b.said.clone()) }
+    let place = "${repo.place}/${b.folder()}"
+    if b.making { return (place, "Making the worktree. Escape closes this box and it goes on.") }
+    if !b.said.is_empty() { return (if b.left.is_empty() { place } else { "Left behind: ${b.left}" }, b.said.clone()) }
+    let wrong = b.problem()
+    // A box just opened has no name yet, and that is nothing to complain about.
+    (place, if wrong.is_empty() || wrong == NO_NAME { b.note.clone() } else { wrong })
+}
+
+pub fn TaskBox.write(mut b: TaskBox, text: str) {
+    if b.making || !b.refused.is_empty() { return }
+    b.said = ""
+    match b.field {
+        .Name => b.name = "${b.name}$text"
+        .Start => b.search("${b.typed ?? ""}$text")
+        .Branch => b.own_branch = .Some("${b.branch()}${name_text(text, true)}")
+        .Folder => b.own_folder = .Some("${b.folder()}${name_text(text, false)}")
+    }
+}
+
+/// What a person types in a name, with `-` for each letter it cannot have.
+priv fn name_text(text: str, branch: bool) -> str {
+    let out = ""
+    for c in text.chars() {
+        let fits = std.text.is_alphanumeric(c) || c == '_' || c == '.' || (c == '/' && branch)
+        out.push(if fits { std.text.from_scalar(c) } else { "-" })
+    }
+    out
+}
+
+fn TaskBox.search(mut b: TaskBox, text: str) {
+    b.typed = .Some(text.clone())
+    b.top = 0
+    let found = b.found()
+    b.at = 0
+    if text.trim().is_empty() {
+        for i in 0..found.len() { if b.start == .Some(found[i]) { b.at = i } }
+    } else if b.repo is .Some(repo) { b.at = likely_row(repo.branches, found, text) }
+}
+
+/// Takes a branch of the open list, by its place in the list of the repository, and closes the list.
+pub fn TaskBox.choose(mut b: TaskBox, branch: u64) {
+    if !b.found().contains(branch) { return }
+    b.start = .Some(branch)
+    b.typed = .None
+    b.note = ""
+    b.said = ""
+}
+
+fn TaskBox.choose_row(mut b: TaskBox) {
+    let found = b.found()
+    if b.at < found.len() { b.choose(found[b.at]) }
+}
+
+/// One row for each notch of the wheel, stopping at both ends.
+pub fn TaskBox.scroll(mut b: TaskBox, by: i32) {
+    let (notches, n) = (b.wheel.turn(by), b.found().len())
+    for _ in notches..0 { if b.at + 1 < n { b.at += 1 } }
+    for _ in 0..notches { if b.at > 0 { b.at -= 1 } }
+}
+
+/// Scrolls as little as it takes to show the chosen row among the `rows` on screen.
+pub fn TaskBox.show_chosen(mut b: TaskBox, rows: u64) {
+    let n = b.found().len()
+    if b.at < b.top { b.top = b.at } else if b.at >= b.top + rows { b.top = b.at + 1 - rows }
+    b.top = std.num.min(b.top, if n > rows { n - rows } else { 0 })
+}
+
+/// Takes the keys to another field. A branch being looked for is taken as Enter would.
+pub fn TaskBox.go_to(mut b: TaskBox, field: TaskField) {
+    if b.making || !b.refused.is_empty() { return }
+    if b.field == .Start && field != .Start { b.choose_row() }
+    b.field = field
+}
+
+/// One row of the list, going round at both ends. The first time it only opens it.
+fn TaskBox.step(mut b: TaskBox, down: bool) {
+    if b.typed is .None {
+        b.search("")
+        return
+    }
+    let n = b.found().len()
+    if n > 0 { b.at = if down { (b.at + 1) % n } else { (b.at + n - 1) % n } }
+}
+
+/// `held` is a key that repeats: the Enter that took a branch must not make the task as well.
+pub fn TaskBox.key(mut b: TaskBox, key: i32, mods: vt.KeyMods, held: bool) -> TaskAnswer {
+    if key == ui.engine.HOST_KEY_ESCAPE { return .Close }
+    if key == ui.engine.HOST_KEY_ENTER {
+        if held { return .Stay }
+        if !b.refused.is_empty() { return .Close }
+        return b.enter()
+    }
+    if b.making || !b.refused.is_empty() { return .Stay }
+    if key == ui.engine.HOST_KEY_TAB && !mods.ctrl && !mods.alt && !mods.super_key {
+        let next: TaskField = match b.field {
+            .Name => if mods.shift { .Folder } else { .Start },
+            .Start => if mods.shift { .Name } else { .Branch },
+            .Branch => if mods.shift { .Start } else { .Folder },
+            .Folder => if mods.shift { .Branch } else { .Name },
+        }
+        b.go_to(next)
+    }
+    else if key == ui.engine.HOST_KEY_SPACE { b.write(" ") }
+    else if key == ui.engine.HOST_KEY_BACKSPACE || key == 8 { b.erase() }
+    else if (key == ui.engine.HOST_KEY_UP || key == ui.engine.HOST_KEY_DOWN) && b.field == .Start && b.repo is .Some { b.step(key == ui.engine.HOST_KEY_DOWN) }
+    .Stay
+}
+
+/// Drops the last letter. In a branch already chosen, all of it, to look for another one.
+fn TaskBox.erase(mut b: TaskBox) {
+    b.said = ""
+    match b.field {
+        .Name => b.name = without_last(b.name)
+        .Start => b.search(without_last(b.typed ?? ""))
+        .Branch => b.own_branch = .Some(without_last(b.branch()))
+        .Folder => b.own_folder = .Some(without_last(b.folder()))
+    }
+}
+
+/// With the list open, takes its chosen row. Otherwise asks for the task, or says why it cannot.
+fn TaskBox.enter(mut b: TaskBox) -> TaskAnswer {
+    if b.making { return .Stay }
+    if b.field == .Start && b.typed is .Some && !b.found().is_empty() {
+        b.choose_row()
+        return .Stay
+    }
+    b.said = b.problem()
+    b.left = ""
+    if !b.said.is_empty() { return .Stay }
+    let (branch, folder) = (b.branch(), b.folder())
+    let .Some(repo) = b.repo else { return .Stay }
+    let .Some(i) = b.start else { return .Stay }
+    let task = NewTask { from: b.from, name: b.name.trim(), repository: repo.name.clone(), root: repo.root.clone(), place: repo.place.clone(), folder, branch, start: repo.branches[i].full.clone() }
+    b.making = true
+    .Make(move task)
+}
+
+/// git could not make it, and `left` is what it left behind, or empty. Everything typed is still there.
+pub fn TaskBox.failed(mut b: TaskBox, why: str, left: str) {
+    b.making = false
+    b.left = left.clone()
+    b.said = why.clone()
+}
