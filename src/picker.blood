@@ -625,7 +625,8 @@ pub fn Held.moved(mut h: Held) {
 /// Whether the repeats of the last key still go where its press went.
 pub fn Held.repeats(h: Held, open: Option<Finds>) -> bool { !h.away && h.inside == open }
 
-/// A key was let go. True when the box took its press, so the program never saw it.
+/// A key was let go. True when the box took its press or it moved to another pane, so the program never
+/// saw it.
 pub fn Held.release(mut h: Held, key: i32) -> bool {
     let left: Vec<i32> = []
     for k in h.taken { if k != key { left.push(k) } }

@@ -286,6 +286,11 @@ test "going to the next agent comes round, also while all of them still wait" {
         assert presses(mut again, open, 9, 3) == [1, 2, 3]
         assert presses(mut again, open, here, 3) == then
     }
+    // Starting over from the first goes to the second, which is not repeated from elsewhere.
+    let over = Round.new()
+    assert presses(mut over, open, 9, 3) == [1, 2, 3]
+    assert over.next(open, open[0].pane) == .Some(open[1].pane)
+    assert over.next(open, PaneId { raw: 9 }) == .Some(open[2].pane)
 }
 
 test "a done agent that was seen does not send the person back to the start" {
