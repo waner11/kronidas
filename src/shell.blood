@@ -168,6 +168,10 @@ pub fn hand_output(mut state: ui.terminal.PaneState, mut reports: Reports, data:
         let end = next_mark(data, at + 1)
         if end < data.len() { always.push(end + 1) }
     }
+    // The newest title starts a piece, or the events before it could crowd it out.
+    for title in [b"\x1b]0;", b"\x1b]2;"] {
+        if std.bytes.rfind(data, title) is .Some(at) { always.push(at + 1) }
+    }
     let reset = std.bytes.rfind(data, b"\x1bc")
     if reset is .Some(at) { always.push(at + 1) }
     let escaped = state.term.parser.state is .Escape || state.term.parser.state is .DcsEsc || state.term.parser.state is .SosPmApcEsc

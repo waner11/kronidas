@@ -168,7 +168,12 @@ test "a picture never goes to the shell after Claude Code was killed" {
     }
     // The title counts even when the read holds more events than it may leave.
     let bells = std.text.repeat("\x07", vt.MAX_QUEUED_EVENTS)
-    assert pasted("$bash|${report("state=clear")}$bells$titled", "") == alt_v
+    for before in ["", report("state=clear")] {
+        for title in [titled.clone(), titled.replace("]0;", "]2;")] {
+            assert pasted("$bash|$before$bells$title$bells", "") == alt_v
+            assert pasted("$bash|$before$bells$title$bells$bash", "") == ""
+        }
+    }
 }
 
 test "Claude Code is known by its name before its title" {
