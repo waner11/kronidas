@@ -29,6 +29,7 @@ A light terminal with vertical and horizontal tabs, tab groups and split panes, 
   top, and you can narrow it to one kind.
 - A mark on each tab whose program says that it works, waits for you, is done or failed, as Claude
   Code and Codex do. Neither has been seen doing so on Linux yet.
+- One shortcut goes to the next agent that needs you, in any tab.
 - New tabs and panes open in the folder you are in. WSL, and plain sh outside Linux, do not report it.
 - Your tabs, groups, panes, folders, text size and layout come back when you reopen it. Each shell
   starts when you first look at its tab, so remembered tabs cost next to nothing.
@@ -78,6 +79,7 @@ sign in for that and keeps them for 90 days.
 | Move between panes | Alt+arrows | Cmd+Option+arrows |
 | Next / previous tab | Ctrl+Tab / Ctrl+Shift+Tab | the same |
 | Go to tab 1 to 9 | Ctrl+1 to Ctrl+9 | Cmd+1 to Cmd+9 |
+| Go to the next agent that needs you | Ctrl+Shift+A | Cmd+Shift+A |
 | Put the tab in a new group | Ctrl+Shift+G | Cmd+G |
 | Rename the tab | Ctrl+Shift+R | Cmd+R |
 | Sidebar or top bar | Ctrl+Shift+B | Cmd+B |
@@ -155,6 +157,11 @@ stays until you look. Only what a program reports counts, with an open protocol,
 program that reports nothing has no mark. In shells that do not mark their commands, such as WSL,
 `sh` and shells reached over SSH, the state of a program that was killed stays until another report or
 the end of the shell.
+
+Ctrl+Shift+A, or Cmd+Shift+A on macOS, goes to the next pane whose program needs you, in any tab:
+first those that wait for you, then those that failed, then those that are done and you have not seen.
+Press it again for the next one; after the last it starts over. It opens the group if it is folded and
+types nothing in the pane. When none needs you, it does nothing.
 
 The button beside **+** makes a new group with a new tab in it; type its name and press Enter. Rest
 the pointer on a button to see what it does. The gear beside the buttons at the top opens the
@@ -282,7 +289,7 @@ Blood is pre-alpha and changes without notice, so `package.blood` pins the exact
 | `src/agent_finder.blood` | The thread that reads the sessions |
 | `src/talk_finder.blood` | The thread that looks in the conversations |
 | `src/resume.blood` | When a session is resumed, and when it is over |
-| `src/status.blood` | What programs report about their state, and which of it matters most |
+| `src/status.blood` | What programs report about their state, which of it matters most, and which pane to go to next |
 | `src/command.blood` | What a person can ask for |
 | `src/keys.blood` | The shortcut of each action, and reading and matching them |
 | `src/settings.blood` | Reading the settings, and the file made for a new person |
