@@ -1,6 +1,6 @@
 # Checks that Kronidas prints its version and usage in PowerShell and cmd, then opens it, types a command
-# into it and closes it. Also checks that it uses the console beside it, or the one in Windows when
-# there is none.
+# into it and closes it. Also checks that it uses the console and the Visual C++ runtime beside it, or
+# the ones already in the computer when there are none.
 # usage: tools/smoke.ps1 PROGRAM
 param([Parameter(Mandatory)][string]$Program)
 $ErrorActionPreference = 'Stop'
@@ -112,10 +112,14 @@ try {
     $console = if (Test-Path (Join-Path (Split-Path $Program) 'conpty.dll')) { 'OpenConsole.exe' } else { 'conhost.exe' }
     $children = (Get-CimInstance Win32_Process -Filter "ParentProcessId=$($kronidas.Id)").Name
     if ($children -notcontains $console) { throw "expected $console, found $children" }
+    $runtime = Join-Path (Split-Path $Program) 'vcruntime140.dll'
+    if (!(Test-Path $runtime)) { $runtime = "$env:SystemRoot\System32\vcruntime140.dll" }
+    $loaded = ($kronidas.Modules | Where-Object ModuleName -eq 'vcruntime140.dll').FileName
+    if ($loaded -ne $runtime) { throw "expected $runtime, loaded $loaded" }
     [void]$kronidas.CloseMainWindow()
     if (!$kronidas.WaitForExit(10000)) { throw 'it did not close' }
     if ($kronidas.ExitCode) { throw "it ended with code $($kronidas.ExitCode)" }
-    "ok: the version and usage printed in PowerShell and cmd; the window opened, ran a command in $console and closed"
+    "ok: the version and usage printed in PowerShell and cmd; the window opened, ran a command in $console with $runtime and closed"
 } catch {
     "FAILED: $_"
     if (Test-Path "$work\log.txt") { Get-Content "$work\log.txt" }
