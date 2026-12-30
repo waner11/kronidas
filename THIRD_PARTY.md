@@ -85,3 +85,16 @@ LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ```
+
+The Windows download also carries `vcruntime140.dll`, a part of Microsoft's Visual C++ runtime,
+unchanged. It comes from the `VC\Redist\MSVC` folder of the Visual Studio that built the download, and
+its version is in the properties of the file. It belongs to Microsoft Corporation and
+**is not under the MIT license of Kronidas**. It is there under Microsoft's
+[license terms for Visual Studio](https://visualstudio.microsoft.com/license-terms/), which let programs
+carry the files of [Microsoft's list](https://learn.microsoft.com/en-us/visualstudio/releases/2026/redistribution).
+For Visual Studio 2026 they are [these](https://visualstudio.microsoft.com/license-terms/vs2026-ga-pro-enterprise/).
+
+Whoever uses this download or passes it on must keep to those terms for that file. Among other things,
+they do not allow changing it, removing Microsoft's notices from it or, with few exceptions, reverse
+engineering it. The terms of the rest of the download are in `LICENSE`, in this file and in the notices
+files beside it.

@@ -58,12 +58,12 @@ There are no releases yet, but every change is built and tested on GitHub. Open 
 and take `kronidas-windows-x64.zip` or `kronidas-linux-x64.tar.gz` from *Artifacts*. GitHub asks you to
 sign in for that and keeps them for 90 days.
 
-- Windows: unpack it and start `kronidas.exe`. It is not signed, so Windows may warn before it runs. If
-  it asks for `VCRUNTIME140.dll`, install Microsoft's
-  [Visual C++ runtime](https://aka.ms/vs/17/release/vc_redist.x64.exe). Keep `conpty.dll` and
-  `OpenConsole.exe` beside it: they are Microsoft's newer console. Without them long output is slower,
-  Shift+Enter in Claude Code sends the message instead of adding a line, and Claude Code does not
-  report its state to Kronidas, though Codex still does.
+- Windows: unpack it and start `kronidas.exe`. It is not signed, so Windows may warn before it runs.
+  Keep the other files beside it. `vcruntime140.dll` is Microsoft's Visual C++ runtime, which Kronidas
+  needs to start, and is under [Microsoft's own terms](THIRD_PARTY.md). `conpty.dll` and `OpenConsole.exe`
+  are Microsoft's newer console. Without them long output is slower, Shift+Enter in Claude Code sends the
+  message instead of adding a line, and Claude Code does not report its state to Kronidas, though Codex
+  still does.
 - Linux: it is built on Ubuntu 24.04 and needs a system about as new, a monospaced font and a Vulkan
   driver (`mesa-vulkan-drivers` on Ubuntu). Keep `libwgpu_native.so` beside `kronidas`.
 
@@ -256,7 +256,9 @@ blood test
 blood build --release kronidas.main -o kronidas      # kronidas.exe on Windows
 ```
 
-On Windows the result works by itself. To print long output as fast as the download does, take
+On Windows the result works by itself where Microsoft's Visual C++ runtime is installed. If Windows asks
+for `VCRUNTIME140.dll`, as it can when you copy `kronidas.exe` alone to another computer, install the
+[runtime](https://aka.ms/vc14/vc_redist.x64.exe). To print long output as fast as the download does, take
 `runtimes/win-x64/native/conpty.dll` and `build/native/runtimes/x64/OpenConsole.exe` from
 [Microsoft.Windows.Console.ConPTY 1.25.261218001](https://www.nuget.org/packages/Microsoft.Windows.Console.ConPTY/1.25.261218001),
 which is a zip file, and put both beside `kronidas.exe`.

@@ -12,6 +12,9 @@ does.
 - On Windows, `vendor/conpty/conpty.lib` puts Microsoft's newer console under Blood's `pty`, and
   `src/conpty.c` falls back to the one in Windows. To upgrade it, take the `.lib` from the same package
   as the version in `build.yml`, and update `THIRD_PARTY.md`. Try it with and without the two files.
+- `tools/vcruntime.ps1` puts Microsoft's Visual C++ runtime in the Windows package, from the Visual Studio
+  on the runner. Never commit the file: it is not under MIT. The log of the Package step says which Visual
+  Studio it came from. When its year changes, read the terms of the new one and update `THIRD_PARTY.md`.
 - Rules about tabs, groups and panes go in `workspace.blood`, positions in `layout.blood`. Both stay
   free of drawing, clocks and shells so tests can call them directly.
 - Calls to `ui.terminal` and `pty` stay in `main.blood`, `shell.blood` and `draw_rows`, because
