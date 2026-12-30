@@ -98,6 +98,131 @@ test "small turns of the wheel add up to notches and a change of direction start
     assert still_up.turn(84) == 1
 }
 
+/// A hundredth of a second, in the nanoseconds of the window's clock.
+priv const TICK: u64 = 10000000
+
+/// The notches of a swipe that sends `across` and then `along`, one event each, `times` times.
+fn swiped(across: i32, along: i32, times: u64) -> i32 {
+    let swipe = Swipe.new()
+    let sum = 0
+    for i in 0..times {
+        sum += swipe.turn(across, 0, false, 1000 * TICK + 2 * i * TICK)
+        sum += swipe.turn(0, along, false, 1000 * TICK + (2 * i + 1) * TICK)
+    }
+    sum
+}
+
+test "a swipe sideways adds up to notches, left above zero and right below" {
+    let one = Swipe.new()
+    assert one.turn(384, 0, false, 0) == 1 && one.turn(-384, 0, false, TICK) == -1
+    assert swiped(48, 0, 7) == 0 && swiped(48, 0, 8) == 1 && swiped(-48, 0, 8) == -1 && swiped(-48, 0, 24) == -3
+    // However slow it is, nothing gets lost.
+    let slow = Swipe.new()
+    for i in 0..7u64 { assert slow.turn(-48, 0, false, i * 100 * TICK) == 0 }
+    assert slow.turn(-48, 0, false, 700 * TICK) == -1
+    let drifting = Swipe.new()
+    for i in 0..9u64 { assert drifting.turn(-48, 0, false, 200 * i * TICK) == 0 && drifting.turn(0, 10, false, (200 * i + 100) * TICK) == 0 }
+    assert drifting.turn(-48, 0, false, 1800 * TICK) == -1
+    // Turning back starts over.
+    let back = Swipe.new()
+    assert back.turn(300, 0, false, 0) == 0 && back.turn(-300, 0, false, TICK) == 0 && back.turn(-84, 0, false, 2 * TICK) == -1
+}
+
+test "a swipe goes sideways only when most of it does" {
+    assert swiped(20, 48, 200) == 0 && swiped(-20, -48, 200) == 0 && swiped(47, -48, 200) == 0 && swiped(48, 48, 200) == 0
+    assert swiped(48, 10, 10) == 1 && swiped(-48, 10, 80) == -7 && swiped(-48, -10, 80) == -7
+    // Also when it is so slow that it rests between any two events.
+    let slow = Swipe.new()
+    for i in 0..200u64 { assert slow.turn(40, 0, false, 60 * i * TICK) == 0 && slow.turn(0, 48, false, (60 * i + 30) * TICK) == 0 }
+    // Also after a swipe sideways, at once and after a rest.
+    for rest in [TICK, 1000 * TICK] {
+        let read = Swipe.new()
+        assert read.turn(-384, 0, false, 0) == -1
+        for i in 0..200u64 {
+            let now = rest + 2 * i * TICK
+            assert read.turn(-40, 0, false, now) == 0 && read.turn(0, -40, false, now + TICK) == 0
+        }
+    }
+    // A quick swipe goes more than a notch in an event.
+    let quick = Swipe.new()
+    for i in 0..40u64 {
+        assert quick.turn(0, -1200, false, 3 * i * TICK) == 0
+        for next in 1..3u64 { assert quick.turn(-400, 0, false, (3 * i + next) * TICK) == 0 }
+    }
+    // Both in one event, as macOS sends them.
+    let both = Swipe.new()
+    assert both.turn(384, 384, false, 0) == 0 && both.turn(484, 100, false, 100 * TICK) == 1
+    // A long way up or down is forgotten after a rest, also when only what goes sideways goes on.
+    let rested = Swipe.new()
+    for i in 0..50u64 { assert rested.turn(0, 384, false, i * TICK) == 0 }
+    assert rested.turn(384, 0, false, 80 * TICK) == 1
+    let turned = Swipe.new()
+    for i in 0..50u64 { assert turned.turn(0, 384, false, i * TICK) == 0 }
+    for i in 50..54u64 { assert turned.turn(384, 0, false, i * TICK) == 0 }
+    assert turned.turn(384, 0, false, 54 * TICK) == 1
+}
+
+test "a long scroll does not swallow the swipe that comes right after it" {
+    let swipe = Swipe.new()
+    for i in 0..50u64 { assert swipe.turn(0, -384, false, i * TICK) == 0 }
+    let sum = 0
+    for i in 0..60u64 {
+        sum += swipe.turn(-96, 0, false, (59 + 2 * i) * TICK)
+        sum += swipe.turn(0, -4, false, (60 + 2 * i) * TICK)
+    }
+    assert sum <= -8
+}
+
+test "what goes sideways waits a moment for what goes up or down with it, in either order" {
+    for down in [768i32, -768] {
+        let sideways_first = Swipe.new()
+        sideways_first.hold(384, 0, TICK)
+        sideways_first.hold(0, down, TICK + 1)
+        assert sideways_first.release(TICK) == 0 && sideways_first.release(9 * TICK) == 0
+        let sideways_last = Swipe.new()
+        sideways_last.hold(0, down, TICK)
+        sideways_last.hold(384, 0, TICK + 1)
+        assert sideways_last.release(9 * TICK) == 0
+        let both = Swipe.new()
+        both.hold(384, down, TICK)
+        assert both.release(9 * TICK) == 0
+    }
+    // Alone it goes once the moment is over, and only once.
+    let tilt = Swipe.new()
+    tilt.hold(-384, 0, TICK)
+    assert tilt.release(TICK) == 0 && tilt.release(2 * TICK) == 0
+    assert tilt.release(3 * TICK) == -1 && tilt.release(4 * TICK) == 0
+    // The moment counts from the first event, so a long swipe is not held until its end.
+    let long = Swipe.new()
+    let sum = 0
+    for i in 1..9u64 {
+        long.hold(192, 0, i * TICK)
+        sum += long.release(i * TICK)
+    }
+    assert sum == 3 && long.release(20 * TICK) == 1
+}
+
+test "a quick swipe mostly down sends nothing sideways when many of its events wait together" {
+    for across in [384i32, -384] {
+        let swipe = Swipe.new()
+        for i in 1..61u64 {
+            swipe.hold(0, 768, i * TICK)
+            swipe.hold(across, 0, i * TICK)
+            if i % 8 == 0 { assert swipe.release(i * TICK) == 0 }
+        }
+        assert swipe.release(100 * TICK) == 0
+    }
+}
+
+test "with Shift the whole turn is sideways, up is left and down is right" {
+    let swipe = Swipe.new()
+    assert swipe.turn(0, 384, true, 0) == 1 && swipe.turn(0, -384, true, TICK) == -1 && swipe.turn(-384, 0, true, 2 * TICK) == -1
+    for i in 3..10u64 { assert swipe.turn(0, -48, true, i * TICK) == 0 }
+    assert swipe.turn(0, -48, true, 10 * TICK) == -1
+    // Also right after a turn up or down.
+    assert swipe.turn(0, 384, false, 11 * TICK) == 0 && swipe.turn(0, 384, true, 12 * TICK) == 1
+}
+
 test "a notch is the same turn however far Windows is set to scroll for it" {
     for lines in [1u32, 2, 3, 6, 100] {
         let sent = lines.to_i32() * 128

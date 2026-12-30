@@ -287,6 +287,7 @@ pub const WHOLE_PAGE: u32 = 4294967295
 
 /// `by` as it would be with the usual 3 lines a notch, for a window `h` points high. Blood has already
 /// multiplied it by the lines Windows is set to, 8 points for each, or by the height for a whole page.
+/// A turn sideways is the same with the characters of a notch and the width of the window.
 pub fn usual_turn(by: i32, lines: u32, h: f32) -> i32 {
     let points = if lines == WHOLE_PAGE { std.f32.max(24.0, h) } else { std.num.max(1, lines).to_f32() * 8.0 }
     let whole = by.to_f64() * NOTCH.to_f64() / (points.to_f64() * 16.0)
@@ -310,6 +311,71 @@ pub fn Wheel.turn(mut w: Wheel, by: i32) -> i32 {
     let notches = w.turned / NOTCH
     w.turned -= notches * NOTCH
     notches
+}
+
+/// After this long without going up or down, how far a swipe did so no longer counts.
+priv const SWIPE_PAUSE: u64 = 200000000
+
+/// How long what goes sideways waits for what goes up or down with it. Windows tells the two apart, in
+/// either order.
+priv const SWIPE_HOLD: u64 = 20000000
+
+/// Adds up what moves sideways and leaves out the drift of a swipe up or down.
+@derive(Copy)
+pub struct Swipe {
+    across: Wheel
+    /// How far the swipe went up or down that nothing sideways has made up for yet.
+    drift: i32
+    /// When it last went up or down.
+    last: u64
+    /// What went sideways and still waits, and when the first of it came.
+    held: i32
+    held_at: u64
+}
+
+pub fn Swipe.new() -> Swipe { Swipe { across: Wheel.new(), drift: 0, last: 0, held: 0, held_at: 0 } }
+
+/// The whole notches to the left that an event at `now` completes, below zero for right. `along` is
+/// how far it goes up or down, which with Shift counts as sideways too: up is left.
+pub fn Swipe.turn(mut s: Swipe, across: i32, along: i32, shift: bool, now: u64) -> i32 {
+    if shift { return s.across.turn(across + along) }
+    if now > s.last + SWIPE_PAUSE { s.drift = 0 }
+    if along != 0 {
+        s.last = now
+        let far = std.num.max(along, -along)
+        // A long scroll must not swallow the swipe that comes right after it.
+        s.drift = std.num.min(std.num.max(4 * NOTCH, far), s.drift + far)
+        // What waits for its notch pays first, or a slow swipe down would add up its own drift.
+        s.across.turned = s.past_drift(s.across.turned)
+    }
+    let rest = s.past_drift(across)
+    s.across.turn(rest)
+}
+
+/// Takes an event at `now` without Shift. What goes sideways in it waits for `release`.
+pub fn Swipe.hold(mut s: Swipe, across: i32, along: i32, now: u64) {
+    // This completes no notch: it only makes what waits for one pay.
+    let _ = s.turn(0, along, false, now)
+    // Each event pays for itself, as the limit on the drift is for one and not for all that waits.
+    if along != 0 { s.held = s.past_drift(s.held) }
+    let rest = s.past_drift(across)
+    if rest == 0 { return }
+    if s.held == 0 { s.held_at = now }
+    s.held += rest
+}
+
+/// The whole notches to the left, below zero for right, of what has waited long enough at `now`.
+pub fn Swipe.release(mut s: Swipe, now: u64) -> i32 {
+    if s.held == 0 || now < s.held_at + SWIPE_HOLD { return 0 }
+    s.across.turn(std.mem.replace(mut s.held, 0))
+}
+
+/// What is left of `by`, which goes sideways, once it has made up for the drift.
+fn Swipe.past_drift(mut s: Swipe, by: i32) -> i32 {
+    let far = std.num.max(by, -by)
+    let left = std.num.max(0, far - s.drift)
+    s.drift = std.num.max(0, s.drift - far)
+    if by < 0 { -left } else { left }
 }
 
 fn in_group(ws: Workspace, id: TabId) -> bool {

@@ -141,6 +141,27 @@ pub fn hand_paste(mut state: ui.terminal.PaneState, reports: Reports, text: str,
     state.handle_input(.Paste(text.clone()), now, mut actions)
 }
 
+/// The most notches a program gets at once, as many as Blood gives it up or down.
+priv const NOTCHES_AT_ONCE: i32 = 16
+
+/// Whether the program in a pane asked for the mouse, the wheel included.
+pub fn takes_wheel(state: ui.terminal.PaneState) -> bool { state.term.modes().mouse_tracking is (.Normal | .Button | .Any) }
+
+/// Hands the program in a pane some notches to the left, or to the right below zero, at a point of the
+/// pane. Blood's own scrolling only goes up and down.
+pub fn hand_sideways(mut state: ui.terminal.PaneState, notches: i32, mods: vt.KeyMods, x: f32, y: f32, now: u64, mut actions: Vec<ui.terminal.PaneAction>) {
+    let m = state.metrics
+    let (drawn, row) = m.hit_cell(x, y, state.term.size())
+    // Blood does this for the wheel up and down, but not for `.Mouse`.
+    let size = state.term.row_line_size(row)
+    let col = if size is .Single { drawn } else { std.num.min(drawn / 2, vt.line_size_effective_cols(state.term.size().cols, size) - 1) }
+    let (px_x, px_y) = (std.f32.max(0.0, (x - m.pad_x) * m.scale_factor).to_u32(), std.f32.max(0.0, (y - m.pad_y) * m.scale_factor).to_u32())
+    let button: vt.MouseButton = if notches > 0 { .WheelLeft } else { .WheelRight }
+    // Blood keeps the mouse from the program while Shift is held.
+    let event = vt.MouseEvent { button, mods: vt.KeyMods { shift: false, ..mods }, col, row, px_x, px_y }
+    for _ in 0..std.num.min(NOTCHES_AT_ONCE, std.num.max(notches, -notches)) { state.handle_input(.Mouse(event), now, mut actions) }
+}
+
 /// Claude Code takes pictures with Alt+V on Windows.
 fn takes_alt_v(state: ui.terminal.PaneState, reports: Reports) -> bool {
     if !(state.overlay is .None && state.term.modes().win32_input && state.term.modes().bracketed_paste) { return false }
