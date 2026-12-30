@@ -255,6 +255,7 @@ fn run(folder: str) -> u8 needs { DesktopSys, std.sys.Env, std.sys.Fs, std.sys.S
             app.go_sideways(id, app.swipe.release(now), mods, x, y, now)
         }
         app.pump(std.sys.Clock.now())
+        if app.model.asks_attention(app.in_use, app.settings) { ask_attention() }
         // A tab can go while its name, or its group's, is typed. The keys go back to the shell then.
         if app.model.rename is .Some(r) && !r.target.is_open(app.model.ws) {
             app.model.rename = .None

@@ -169,3 +169,32 @@ test "a program that asks again within one read needs the person again" {
     hand_output(mut m.panes[0].state, mut m.panes[0].reports, std.bytes.of_str(ranked_report(3)), 2, mut actions)
     assert r.next(m.stops(), here) == .Some(failed)
 }
+
+priv fn wanting(attention: bool) -> Settings { Settings { agent_attention: attention, ..Settings.usual(false) } }
+
+priv fn asks(move m: Model, in_use: bool, wanted: bool) -> bool { m.asks_attention(in_use, wanting(wanted)) }
+
+test "attention is asked for only while the window is not in use and the person wants it" {
+    let ws = Workspace.new()
+    let a = ws.tabs[0].focused
+    let (_, b) = ws.add_tab(.None)
+    for said in ["state=blocked:kind=question", "state=error", "state=done"] {
+        assert asks(shown_panes(ws, [(a, ""), (b, report(said))]), false, true)
+        assert asks(shown_panes(ws, [(a, report(said)), (b, report("state=working"))]), false, true)
+        assert !asks(shown_panes(ws, [(a, ""), (b, report(said))]), true, true)
+        assert !asks(shown_panes(ws, [(a, ""), (b, report(said))]), false, false)
+    }
+    assert !asks(shown_panes(ws, [(a, report("state=working")), (b, "")]), false, true)
+}
+
+test "attention is asked for once, and not later for what happened while the window was in use" {
+    let ws = Workspace.new()
+    let a = ws.tabs[0].focused
+    let (_, b) = ws.add_tab(.None)
+    let both = shown_panes(ws, [(a, report("state=done")), (b, report("state=error"))])
+    assert both.asks_attention(false, wanting(true)) && !both.asks_attention(false, wanting(true))
+    for (in_use, wanted) in [(true, true), (false, false), (true, false)] {
+        let m = shown_panes(ws, [(a, report("state=done")), (b, report("state=error"))])
+        assert !m.asks_attention(in_use, wanting(wanted)) && !m.asks_attention(false, wanting(true))
+    }
+}
