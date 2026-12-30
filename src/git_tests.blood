@@ -308,6 +308,18 @@ test "what a hook leaves running goes on after git ends" {
     }
 }
 
+test "a hook that fails without a word is not told as the progress of git" {
+    provide { std.sys.Host, std.sys.Threads.Live } {
+        let dir = std.r#test.TempDir.new()?
+        defer dir.close_quiet()
+        let folder = "${dir.path().replace("\\", "/")}/app"
+        new_repository(folder, "main")?
+        set_hook(folder, "post-checkout", "exit 1")?
+        assert git_answer(.Make { task: task_in(folder, "one", "refs/heads/main") }) is .Refused("git failed and did not say why.")
+        assert !std.sys.Fs.exists("$folder-worktrees")? && git_in(folder, ["branch", "--list", "one"]) == ""
+    }
+}
+
 test "the reason of a failure is the line of git that has the cause" {
     assert reason("Preparing worktree (checking out 't1')\nerror: invalid path 'aux.txt'\nfatal: Could not reset index file to revision 'HEAD'.\n") == "git: invalid path 'aux.txt'"
     assert reason("error: one\nfatal: two\n") == "git: two"

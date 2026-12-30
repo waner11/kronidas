@@ -220,7 +220,8 @@ priv fn make_worktree(task: NewTask, had_place: bool, stopped: view std.sync.Cha
         let at = run_git(task.root, ["rev-parse", "--verify", "refs/heads/${task.branch}"], .None)?
         made = .Some(at.out.trim())
         if stopped.is_closed() { fail Unmade { why: STOPPED } }
-        let tree = run_git(task.root, ["worktree", "add", path.clone(), task.branch.clone()], .Some(stopped))?
+        // Quiet, so that its progress is not taken for the reason of a failure.
+        let tree = run_git(task.root, ["worktree", "add", "-q", path.clone(), task.branch.clone()], .Some(stopped))?
         // The box has one line for this, and the whole path would push out what is wrong.
         if !tree.ok { fail Unmade { why: reason(tree.err).replace(path, task.folder) } }
         if stopped.is_closed() { fail Unmade { why: STOPPED } }

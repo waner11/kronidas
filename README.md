@@ -249,6 +249,9 @@ folder: it is never typed in the shell or run.
 - When git fails, what the task had made is removed, and Kronidas tells you what it could not remove.
   The branches and folders of your tasks stay until you remove them, with `git worktree remove` and
   `git branch -d`.
+- The hooks of the repository run, as when you use git yourself. When a `post-checkout` hook leaves a
+  program running, send its output to a file or to `/dev/null`: nothing reads it once git ends, and the
+  program can fail when it writes.
 - It needs git 2.31 or newer. It does not work in WSL, or in a network folder without a drive letter.
 
 ## Settings
