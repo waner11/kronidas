@@ -1,11 +1,12 @@
 /// What Kronidas asks of the desktop itself: a title bar on Linux, and on Windows how far a notch
-/// scrolls and the kind of a drive.
+/// scrolls, the kind of a drive and the person's attention.
 namespace kronidas
 
 extern service DesktopSys {
     @target(os = "linux") fn setenv(name: std.ffi.CStr, value: std.ffi.CStr, replace: i32) -> i32 = "setenv";
     @target(os = "windows") fn system_parameter(action: u32, param: u32, @ptr mut value: [u32], flags: u32) -> i32 = "SystemParametersInfoW";
     @target(os = "windows") fn drive_type(root: std.ffi.CStr) -> u32 = "GetDriveTypeA";
+    @target(os = "windows") fn flash_taskbar() = "kronidas_flash_taskbar";
 }
 
 /// On Wayland a program asks the desktop for a title bar. GNOME never gives one, and Blood cannot
@@ -53,6 +54,12 @@ fn wheel_setting(which: u32) -> u32 needs { DesktopSys } {
     let units: Vec<u32> = [3]
     if std.os.target() is .Windows { let _ = DesktopSys.system_parameter(which, 0, mut units, 0) }
     units[0]
+}
+
+/// Flashes the button on the Windows taskbar until the person comes back to the window. Blood has no way
+/// to ask other desktops for attention, so nothing happens there.
+pub fn ask_attention() needs { DesktopSys } {
+    if std.os.target() is .Windows { DesktopSys.flash_taskbar() }
 }
 
 priv const DRIVE_REMOTE: u32 = 4
