@@ -176,6 +176,11 @@ Claude Code reports its state or, where no report arrives, when the pane's title
 mark. With `CLAUDE_CODE_DISABLE_TERMINAL_TITLE` set it does neither, so press Alt+V yourself. In any
 other program, Ctrl+V goes to the program when there is no text to paste.
 
+In the name of a tab or a group while you type it, in the search box and in the command palette, Ctrl+V
+(Cmd+V on macOS) and your shortcut for Paste both paste, whatever else the settings give Ctrl+V to. Line
+breaks and tabs become spaces there, so a paste never accepts a name or runs anything, and a very long
+text is cut.
+
 Several lines go in at once where the program can tell a paste from typing, as Claude Code and bash
 can. In PowerShell and Command Prompt every line would run, so Kronidas asks first.
 
@@ -299,6 +304,7 @@ Blood is pre-alpha and changes without notice, so `package.blood` pins the exact
 | `src/status.blood` | What programs report about their state, which of it matters most, and which pane to go to next |
 | `src/command.blood` | What a person can ask for |
 | `src/keys.blood` | The shortcut of each action, and reading and matching them |
+| `src/paste.blood` | What a paste adds to a name or to a box: one line, cut when it is very long |
 | `src/settings.blood` | Reading the settings, and the file made for a new person |
 | `src/shell.blood` | Finding and starting shells, having them mark their commands, and what passes between them and a pane |
 | `src/blocks.blood` | Grouping each command with its output, and reading their text |
