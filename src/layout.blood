@@ -312,6 +312,44 @@ pub fn Wheel.turn(mut w: Wheel, by: i32) -> i32 {
     notches
 }
 
+/// After this long without going up or down, how far a swipe did so no longer counts.
+priv const SWIPE_PAUSE: u64 = 200000000
+
+/// Adds up what moves sideways and leaves out the drift of a swipe up or down.
+@derive(Copy)
+pub struct Swipe {
+    across: Wheel
+    /// How far the swipe went up or down that nothing sideways has made up for yet.
+    drift: i32
+    /// When it last went up or down.
+    last: u64
+}
+
+pub fn Swipe.new() -> Swipe { Swipe { across: Wheel.new(), drift: 0, last: 0 } }
+
+/// The whole notches to the left that an event at `now` completes, below zero for right. `along` is
+/// how far it goes up or down, which with Shift counts as sideways too: up is left.
+pub fn Swipe.turn(mut s: Swipe, across: i32, along: i32, shift: bool, now: u64) -> i32 {
+    if shift { return s.across.turn(across + along) }
+    if now > s.last + SWIPE_PAUSE { s.drift = 0 }
+    if along != 0 {
+        s.last = now
+        s.drift += std.num.max(along, -along)
+        // What waits for its notch pays first, or a slow swipe down would add up its own drift.
+        s.across.turned = s.past_drift(s.across.turned)
+    }
+    let rest = s.past_drift(across)
+    s.across.turn(rest)
+}
+
+/// What is left of `by`, which goes sideways, once it has made up for the drift.
+fn Swipe.past_drift(mut s: Swipe, by: i32) -> i32 {
+    let far = std.num.max(by, -by)
+    let left = std.num.max(0, far - s.drift)
+    s.drift = std.num.max(0, s.drift - far)
+    if by < 0 { -left } else { left }
+}
+
 fn in_group(ws: Workspace, id: TabId) -> bool {
     if ws.tab_index(id) is .Some(i) { ws.tabs[i].group is .Some } else { false }
 }
