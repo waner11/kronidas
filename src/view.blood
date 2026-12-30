@@ -42,6 +42,11 @@ pub fn Pane.settles_at(p: Pane) -> Option<u64> {
     if p.loose is .Some(since) { .Some(since + SETTLE) } else { .None }
 }
 
+/// The person looks at the pane. What it finished counts as seen only once the picture shows it.
+pub fn Pane.see(mut p: Pane) {
+    if !p.state.snap_dirty { p.reports.seen() }
+}
+
 @derive(Copy, Eq, Show) pub enum RenameTarget { Tab(TabId), Group(GroupId) }
 pub struct Rename { pub target: RenameTarget, pub text: str }
 

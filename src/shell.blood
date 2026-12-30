@@ -157,6 +157,11 @@ pub fn hand_output(mut state: ui.terminal.PaneState, mut reports: Reports, data:
     // An escape also ends a report that a killed program left open, so the cut comes after it: that
     // report then belongs to the piece before. The terminal remembers the escape between pieces.
     let always: Vec<u64> = []
+    // What the read before left open, such as half a prompt, ends at the first escape or bell.
+    if !(state.term.parser.state is .Ground) {
+        let end = next_mark(data, 0)
+        if end < data.len() { always.push(end + 1) }
+    }
     if std.bytes.rfind(data, b"\x1b]133;A") is .Some(at) {
         always.push(at + 1)
         // Many lines after a prompt push its mark out of the history, so it is looked at right away.
@@ -165,11 +170,14 @@ pub fn hand_output(mut state: ui.terminal.PaneState, mut reports: Reports, data:
     }
     let reset = std.bytes.rfind(data, b"\x1bc")
     if reset is .Some(at) { always.push(at + 1) }
+    let escaped = state.term.parser.state is .Escape || state.term.parser.state is .DcsEsc || state.term.parser.state is .SosPmApcEsc
+    if escaped && data.len() > 0 && data[0] == 'c' { reports.clear() }
     let full = std.bytes.find(data, 0, data.len(), b"]7501;") < data.len()
     let (main, other) = (newest_prompt(state.term.primary.marks), newest_prompt(state.term.alt.marks))
     // The terminal limits what one piece can ask for. The same limits hold for the whole read, because
     // each reply can make the window wait.
     let (replies, others) = (vt.MAX_QUEUED_REPLIES, vt.MAX_QUEUED_EVENTS - vt.MAX_QUEUED_REPLIES)
+    let reply_bytes = REPLY_BYTES
     let from: u64 = 0
     while from < data.len() {
         if reset is .Some(at) && from == at + 1 { reports.clear() }
@@ -190,9 +198,10 @@ pub fn hand_output(mut state: ui.terminal.PaneState, mut reports: Reports, data:
             match move action {
                 .OscExt(.ProgramStatus { status: .Report { state: said, fields }, .. }) => reports.take(said, fields)
                 .SendBytes(bytes) => {
-                    if replies > 0 {
-                        actions.push(.SendBytes(move bytes))
+                    if replies > 0 && bytes.len() <= reply_bytes {
                         replies -= 1
+                        reply_bytes -= bytes.len()
+                        actions.push(.SendBytes(move bytes))
                     }
                 }
                 rest => {
@@ -207,24 +216,27 @@ pub fn hand_output(mut state: ui.terminal.PaneState, mut reports: Reports, data:
     }
 }
 
+/// The most bytes of replies that `vt` keeps at a time. It has no public name there.
+priv const REPLY_BYTES: u64 = 1_048_576
+
 /// The terminal keeps a limited number of events between two pieces and drops the newest, which would
-/// be the state that counts. An escape or a bell gives at most two events, but one that sets many
-/// colors gives one for each.
+/// be the state that counts. An escape or a bell gives at most two events, and one that sets many
+/// colors gives one for each, parted by semicolons. One that takes back all colors gives up to 256.
 priv const PIECE_MARKS: u64 = 256
 
 /// Where the piece that starts at `from` ends: at the nearest place of `always`, at the end of the
-/// data or, when `full`, after `PIECE_MARKS` escapes and bells.
+/// data or, when `full`, at the escape or bell that makes `PIECE_MARKS` with the semicolons before it.
 priv fn next_cut(data: [u8], from: u64, always: [u64], full: bool) -> u64 {
     let to = data.len()
     for place in always { if place > from { to = std.num.min(to, place) } }
     if !full { return to }
-    let at = from
-    for _ in 0..PIECE_MARKS {
-        at = next_mark(data, at)
-        if at >= to { return to }
-        at += 1
+    let marks: u64 = 0
+    for at in from..to {
+        let ends = data[at] == 0x1b || data[at] == 0x07
+        if ends || data[at] == ';' { marks += 1 }
+        if ends && marks >= PIECE_MARKS { return at + 1 }
     }
-    at
+    to
 }
 
 /// The first escape or bell from `from` on, or the end of the data.

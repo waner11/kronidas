@@ -28,7 +28,7 @@ A light terminal with vertical and horizontal tabs, tab groups and split panes, 
   by title, folder or anything said in them, and resumes one in a new tab. It is always in view at the
   top, and you can narrow it to one kind.
 - A mark on each tab whose program says that it works, waits for you, is done or failed, as Claude
-  Code and Codex do.
+  Code and Codex do. Neither has been seen doing so on Linux yet.
 - New tabs and panes open in the folder you are in. WSL, and plain sh outside Linux, do not report it.
 - Your tabs, groups, panes, folders, text size and layout come back when you reopen it. Each shell
   starts when you first look at its tab, so remembered tabs cost next to nothing.
