@@ -179,6 +179,12 @@ other program, Ctrl+V goes to the program when there is no text to paste.
 Several lines go in at once where the program can tell a paste from typing, as Claude Code and bash
 can. In PowerShell and Command Prompt every line would run, so Kronidas asks first.
 
+A program that handles the mouse, such as Claude Code in fullscreen, also gets a sideways swipe on a
+touchpad or a tilt of the wheel. Shift and the wheel do the same there: up is left and down is right.
+What moves then is up to the program, and dragging with Shift still selects text. In any other
+program, moving sideways does nothing. On Linux, Blood does not pass on the swipe or the tilt, so only
+Shift and the wheel work.
+
 `kronidas FOLDER` adds a tab in that folder. `KRONIDAS_SHELL` names the shell to start first,
 ahead of the one in the settings.
 
@@ -299,7 +305,7 @@ Blood is pre-alpha and changes without notice, so `package.blood` pins the exact
 | `src/prompt.blood` | Whether a prompt waits, whether it shows the folder, and how low the rows of a pane go |
 | `src/session.blood` | What is remembered, and checking it when it is read back |
 | `src/store.blood` | The session and settings files, and which window may write the session |
-| `src/desktop.blood` | Opening the window where a Linux desktop gives it a title bar, how far Windows scrolls for a notch, and which drives are on the network |
+| `src/desktop.blood` | Opening the window where a Linux desktop gives it a title bar, how far Windows scrolls for a notch of the wheel or a tilt of it, and which drives are on the network |
 | `src/view.blood` | Drawing |
 | `src/main.blood` | The window, its input, and the loop that feeds the panes |
 | `src/conpty.c` | Choosing between Microsoft's newer console and the one in Windows |
