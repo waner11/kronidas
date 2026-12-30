@@ -195,9 +195,14 @@ pub fn Workspace.group_tab(mut ws: Workspace, tab: TabId) -> Option<GroupId> {
 pub fn Workspace.add_task(mut ws: Workspace, from: TabId, name: str, repository: str, shown: bool) -> (TabId, PaneId) {
     let (keep, folded) = (ws.active_id(), ws.folded_groups())
     let home: Option<GroupId> = if ws.tab_index(from) is .Some(i) { ws.tabs[i].group } else { .None }
+    // The group the tab in use goes into. Folded again, it would hide that tab.
+    let joined: Option<GroupId> = .None
     if home is .None {
         for i in 0..ws.groups.len() { if home is .None && ws.groups[i].name == repository { home = .Some(ws.groups[i].id) } }
-        if home is .Some { ws.set_group(from, home) }
+        if home is .Some {
+            ws.set_group(from, home)
+            if keep == .Some(from) { joined = home }
+        }
         else if ws.group_tab(from) is .Some(made) {
             ws.name_group(made, repository)
             home = .Some(made)
@@ -209,7 +214,7 @@ pub fn Workspace.add_task(mut ws: Workspace, from: TabId, name: str, repository:
     if ws.tab_index(tab) is .Some(i) { ws.tabs[i].name = name.clone() }
     if !shown {
         if keep is .Some(id) { ws.select(id) }
-        for i in 0..ws.groups.len() { if folded.contains(ws.groups[i].id) { ws.groups[i].collapsed = true } }
+        for i in 0..ws.groups.len() { if folded.contains(ws.groups[i].id) && joined != .Some(ws.groups[i].id) { ws.groups[i].collapsed = true } }
     }
     (tab, pane)
 }

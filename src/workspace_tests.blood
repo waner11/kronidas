@@ -568,3 +568,16 @@ test "a task that ends while a person does something else changes only the strip
     let _ = ws.add_task(ids[3], "two", "app", false)
     assert ws.tabs[ws.active].id == ids[2]
 }
+
+test "a task never hides the tab in use in a folded group" {
+    let (ws, ids) = four_tabs()
+    let .Some(g) = ws.group_tab(ids[0]) else { fail NotFound {} }
+    let .Some(other) = ws.group_tab(ids[1]) else { fail NotFound {} }
+    ws.groups[0].name = "app"
+    ws.toggle_group(g)
+    ws.toggle_group(other)
+    ws.select(ids[2])
+    let _ = ws.add_task(ids[2], "one", "app", false)
+    assert ws.tabs[ws.active].id == ids[2] && ws.tabs[ws.active].group == .Some(g)
+    assert !ws.groups[0].collapsed && ws.groups[1].collapsed
+}
