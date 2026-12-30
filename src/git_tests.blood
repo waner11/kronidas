@@ -1,0 +1,214 @@
+namespace kronidas
+
+/// Runs git for a test, with a name and an e-mail for its commits, and without hooks or signing.
+priv fn git_in(folder: str, args: [str]) -> str needs { std.sys.Process } {
+    let cmd = std.sys.command("git")
+    for a in ["-c", "user.name=t", "-c", "user.email=t@example.com", "-c", "core.hooksPath=", "-c", "commit.gpgsign=false"] { std.sys.arg(mut cmd, a) }
+    for a in args { std.sys.arg(mut cmd, a) }
+    std.sys.in_dir(mut cmd, folder)
+    let ran = std.sys.Process.run_status(cmd) catch { std.sys.IoError { .. } => return "git did not run" }
+    ran.stdout
+}
+
+priv fn new_repository(folder: str, branch: str) needs { std.sys.Fs, std.sys.Process } fails { std.sys.IoError } {
+    std.sys.Fs.make_dir_all(folder)?
+    let _ = git_in(folder, ["init", "-q", "-b", branch.clone()])
+    std.sys.Fs.write("$folder/a.txt", b"a".to_vec())?
+    let _ = git_in(folder, ["add", "."])
+    let _ = git_in(folder, ["commit", "-qm", "one"])
+}
+
+/// Whether a file is there within 10 s.
+priv fn appears(path: str) -> bool needs { std.sys.Fs, std.sys.Clock } {
+    let end = std.sys.Clock.now() + 10_000_000_000
+    while !is_there(path) && std.sys.Clock.now() < end { std.sys.Clock.sleep(std.time.millis(20)) }
+    is_there(path)
+}
+
+priv fn answer_of(w: GitWork) -> GitAnswer {
+    if w.answers.recv_timeout(20_000_000_000) is .Ok(answer) { answer } else { .Refused("no answer") }
+}
+
+priv fn git_answer(move job: GitJob) -> GitAnswer needs { std.sys.Fs, std.sys.Process, std.sys.Clock, std.sys.Threads } {
+    let .Some(w) = GitWork.start(move job) else { return .Refused("no thread") }
+    let answer = answer_of(w)
+    join_soon(w.stop())
+    answer
+}
+
+priv fn task_in(folder: str, name: str, start: str) -> NewTask {
+    NewTask { from: TabId { raw: 1 }, name: name.clone(), repository: "app", root: folder.clone(), place: "$folder-worktrees", folder: name.clone(), branch: name.clone(), start: start.clone() }
+}
+
+test "git makes a branch and a worktree, and the next look sees both" {
+    provide { std.sys.Host, std.sys.Threads.Live } {
+        let dir = std.r#test.TempDir.new()?
+        defer dir.close_quiet()
+        let folder = "${dir.path().replace("\\", "/")}/app"
+        new_repository(folder, "dev")?
+        let .Found(r) = git_answer(.Look { folder: folder.clone() }) else { assert false; return }
+        assert r.name == "app" && r.place.ends_with("/app-worktrees") && r.folders.is_empty()
+        assert r.branches.len() == 1 && r.branches[0].name == "dev" && r.branches[0].current
+
+        let .Made(path) = git_answer(.Make { task: task_in(folder, "one", "refs/heads/dev") }) else { assert false; return }
+        assert std.sys.Fs.read_text("$path/a.txt")? == "a"
+        assert git_in(path, ["symbolic-ref", "HEAD"]).trim() == "refs/heads/one"
+        assert git_in(folder, ["symbolic-ref", "HEAD"]).trim() == "refs/heads/dev"
+        let .Found(again) = git_answer(.Look { folder: path.clone() }) else { assert false; return }
+        assert again.name == "app" && again.place == r.place && again.has_folder("one") && again.has_branch("one")
+
+        // A branch that is not the one in use, with a commit that one lacks.
+        let _ = git_in(path, ["commit", "-q", "--allow-empty", "-m", "ahead"])
+        assert git_answer(.Make { task: task_in(folder, "two", "refs/heads/one") }) is .Made(_)
+        assert git_in(folder, ["rev-parse", "two"]) == git_in(folder, ["rev-parse", "one"])
+        assert git_in(folder, ["rev-parse", "two"]) != git_in(folder, ["rev-parse", "dev"])
+    }
+}
+
+test "git that fails leaves nothing behind, and takes away nothing that was there" {
+    provide { std.sys.Host, std.sys.Threads.Live } {
+        let dir = std.r#test.TempDir.new()?
+        defer dir.close_quiet()
+        let folder = "${dir.path().replace("\\", "/")}/app"
+        new_repository(folder, "main")?
+        // The branch is there: it stays, and the folder made for it goes.
+        let _ = git_in(folder, ["branch", "taken"])
+        assert git_answer(.Make { task: task_in(folder, "taken", "refs/heads/main") }) is .Refused(_)
+        assert git_in(folder, ["branch", "--list", "taken"]).contains("taken")
+        assert !std.sys.Fs.exists("$folder-worktrees")?
+        // The folder around it stays when it was there, even empty.
+        std.sys.Fs.make_dir_all("$folder-worktrees")?
+        assert git_answer(.Make { task: task_in(folder, "taken", "refs/heads/main") }) is .Refused(_)
+        assert std.sys.Fs.exists("$folder-worktrees")? && std.sys.Fs.list("$folder-worktrees")?.is_empty()
+        // The folder is there: it stays as it was, and no branch is made. An empty one is no different.
+        std.sys.Fs.make_dir_all("$folder-worktrees/empty")?
+        assert git_answer(.Make { task: task_in(folder, "empty", "refs/heads/main") }) is .Refused("There is already a folder \"empty\".")
+        assert std.sys.Fs.exists("$folder-worktrees/empty")? && git_in(folder, ["branch", "--list", "empty"]) == ""
+        std.sys.Fs.make_dir_all("$folder-worktrees/mine")?
+        std.sys.Fs.write("$folder-worktrees/mine/keep.txt", b"k".to_vec())?
+        assert git_answer(.Make { task: task_in(folder, "mine", "refs/heads/main") }) is .Refused(_)
+        assert std.sys.Fs.read_text("$folder-worktrees/mine/keep.txt")? == "k"
+        assert git_in(folder, ["branch", "--list", "mine"]) == ""
+        // A name that no system takes for a folder. The one around it goes too, as it was made for it.
+        let other = "${dir.path().replace("\\", "/")}/other"
+        new_repository(other, "main")?
+        assert git_answer(.Make { task: task_in(other, "x".repeat(300), "refs/heads/main") }) is .Refused(_)
+        assert !std.sys.Fs.exists("$other-worktrees")?
+        // The folder of a worktree was deleted by hand. git still knows it, and gives its whole path.
+        assert git_answer(.Make { task: task_in(folder, "lost", "refs/heads/main") }) is .Made(_)
+        std.sys.Fs.remove_tree("$folder-worktrees/lost")?
+        let again = NewTask { branch: "found", ..task_in(folder, "lost", "refs/heads/main") }
+        let .Refused(known) = git_answer(.Make { task: move again }) else { assert false; return }
+        assert known.starts_with("git: ") && known.contains("'lost'") && !known.contains("-worktrees/")
+        assert git_in(folder, ["worktree", "list"]).contains("-worktrees/lost") && git_in(folder, ["branch", "--list", "lost"]).contains("lost")
+        assert !std.sys.Fs.exists("$folder-worktrees/lost")? && git_in(folder, ["branch", "--list", "found"]) == ""
+        // git fails after the branch is made.
+        std.sys.Fs.write("$folder/.gitattributes", b"*.bad filter=bad\n".to_vec())?
+        std.sys.Fs.write("$folder/x.bad", b"x".to_vec())?
+        let _ = git_in(folder, ["add", "."])
+        let _ = git_in(folder, ["commit", "-qm", "two"])
+        let _ = git_in(folder, ["config", "filter.bad.smudge", "false"])
+        let _ = git_in(folder, ["config", "filter.bad.required", "true"])
+        let .Refused(why) = git_answer(.Make { task: task_in(folder, "late", "refs/heads/main") }) else { assert false; return }
+        assert why.starts_with("git: ")
+        assert !std.sys.Fs.exists("$folder-worktrees/late")? && git_in(folder, ["branch", "--list", "late"]) == ""
+        // Something keeps the branch, and the answer says so.
+        let _ = git_in(folder, ["config", "filter.bad.smudge", "touch '$folder/.git/refs/heads/kept.lock'; false"])
+        assert git_answer(.Make { task: task_in(folder, "kept", "refs/heads/main") }) is .LeftBehind(_, "the branch kept")
+        assert !std.sys.Fs.exists("$folder-worktrees/kept")?
+    }
+}
+
+test "a task that is stopped half way leaves nothing behind" {
+    provide { std.sys.Host, std.sys.Threads.Live } {
+        let dir = std.r#test.TempDir.new()?
+        defer dir.close_quiet()
+        let folder = "${dir.path().replace("\\", "/")}/app"
+        new_repository(folder, "main")?
+        std.sys.Fs.write("$folder/.gitattributes", b"*.slow filter=slow\n".to_vec())?
+        std.sys.Fs.write("$folder/x.slow", b"x".to_vec())?
+        let _ = git_in(folder, ["add", "."])
+        let _ = git_in(folder, ["commit", "-qm", "two"])
+        let _ = git_in(folder, ["config", "filter.slow.smudge", "sleep 30; cat"])
+        let .Some(w) = GitWork.start(.Make { task: task_in(folder, "slow", "refs/heads/main") }) else { assert false; return }
+        // git has made the worktree and waits for the filter.
+        let half_way = appears("$folder-worktrees/slow/a.txt") && w.take() is .None
+        let before = std.sys.Clock.now()
+        join_soon(w.stop())
+        assert half_way
+        assert std.sys.Clock.now() - before < 10_000_000_000
+        assert !std.sys.Fs.exists("$folder-worktrees")? && git_in(folder, ["branch", "--list", "slow"]) == ""
+        assert !git_in(folder, ["worktree", "list"]).contains("slow")
+    }
+}
+
+test "a folder of the worktree that a program holds for a moment goes too" {
+    provide { std.sys.Host, std.sys.Threads.Live } {
+        let dir = std.r#test.TempDir.new()?
+        defer dir.close_quiet()
+        let folder = "${dir.path().replace("\\", "/")}/app"
+        new_repository(folder, "main")?
+        std.sys.Fs.make_dir_all("$folder/deep")?
+        std.sys.Fs.write("$folder/deep/a.txt", b"a".to_vec())?
+        std.sys.Fs.write("$folder/.gitattributes", b"*.slow filter=slow\n".to_vec())?
+        std.sys.Fs.write("$folder/x.slow", b"x".to_vec())?
+        let _ = git_in(folder, ["add", "."])
+        let _ = git_in(folder, ["commit", "-qm", "two"])
+        let _ = git_in(folder, ["config", "filter.slow.smudge", "sleep 30; cat"])
+        let .Some(w) = GitWork.start(.Make { task: task_in(folder, "slow", "refs/heads/main") }) else { assert false; return }
+        let half_way = appears("$folder-worktrees/slow/deep/a.txt") && w.take() is .None
+        // Windows keeps the folder a program is in. This one is in it for about a second.
+        let holder = if std.os.target() is .Windows { std.sys.command("ping") } else { std.sys.command("sleep") }
+        for a in if std.os.target() is .Windows { ["-n", "2", "127.0.0.1"].to_vec() } else { ["1"].to_vec() } { std.sys.arg(mut holder, a) }
+        std.sys.in_dir(mut holder, "$folder-worktrees/slow/deep")
+        let held = std.sys.spawn_io(holder, std.sys.SpawnOptions { stdin: .Null, stdout: .Capture, stderr: .Capture, own_group: true, reset_sigpipe: false }) catch {
+            e => {
+                join_soon(w.stop())
+                fail e
+            }
+        }
+        join_soon(w.stop())
+        let _ = std.sys.IoChild.close(move held)?
+        assert half_way
+        assert !std.sys.Fs.exists("$folder-worktrees")? && git_in(folder, ["branch", "--list", "slow"]) == ""
+    }
+}
+
+test "a task that is stopped while git makes the branch leaves nothing behind" {
+    provide { std.sys.Host, std.sys.Threads.Live } {
+        let dir = std.r#test.TempDir.new()?
+        defer dir.close_quiet()
+        let folder = "${dir.path().replace("\\", "/")}/app"
+        new_repository(folder, "main")?
+        // git runs this once the branch is written, and waits for it. It comes from a commit to be a
+        // program on every system.
+        let hook = "#!/bin/sh\nif [ \"$$1\" = committed ] && [ ! -e '$folder/.git/slow' ]; then touch '$folder/.git/slow'; sleep 2; fi\n"
+        std.sys.Fs.make_dir_all("$folder/hooks")?
+        std.sys.Fs.write("$folder/hooks/reference-transaction", std.bytes.of_str(hook))?
+        let _ = git_in(folder, ["add", "."])
+        let _ = git_in(folder, ["update-index", "--chmod=+x", "hooks/reference-transaction"])
+        let _ = git_in(folder, ["commit", "-qm", "two"])
+        std.sys.Fs.remove("$folder/hooks/reference-transaction")?
+        let _ = git_in(folder, ["checkout", "--", "."])
+        let _ = git_in(folder, ["config", "core.hooksPath", "$folder/hooks"])
+        let .Some(w) = GitWork.start(.Make { task: task_in(folder, "slow", "refs/heads/main") }) else { assert false; return }
+        let half_way = appears("$folder/.git/slow") && w.take() is .None
+        join_soon(w.stop())
+        assert half_way
+        assert !std.sys.Fs.exists("$folder-worktrees")? && git_in(folder, ["branch", "--list", "slow"]) == ""
+    }
+}
+
+test "a folder without a repository, or without a commit, says so" {
+    provide { std.sys.Host, std.sys.Threads.Live } {
+        let dir = std.r#test.TempDir.new()?
+        defer dir.close_quiet()
+        assert git_answer(.Look { folder: dir.path() }) is .Refused("This folder is not in a git repository.")
+        assert git_answer(.Look { folder: "${dir.path()}/gone" }) is .Refused("The folder of this pane is no longer there.")
+        let gone = "${dir.path().replace("\\", "/")}/gone"
+        assert git_answer(.Make { task: task_in(gone, "one", "refs/heads/main") }) is .Refused("The folder of the repository is no longer there.")
+        assert !std.sys.Fs.exists("$gone-worktrees")?
+        let _ = git_in(dir.path(), ["init", "-q"])
+        assert git_answer(.Look { folder: dir.path() }) is .Refused("This repository has no branch with a commit yet.")
+    }
+}

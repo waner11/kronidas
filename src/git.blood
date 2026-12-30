@@ -1,0 +1,211 @@
+/// Runs git in a thread: it reads the branches of a repository, and makes the branch and the worktree
+/// of a task. Nothing typed goes through a shell: each part is an argument of its own.
+namespace kronidas
+
+pub enum GitJob { Look { folder: str }, Make { task: NewTask } }
+
+pub enum GitAnswer {
+    Found(Repository)
+    /// The folder of the new worktree.
+    Made(str)
+    /// Why nothing was done.
+    Refused(str)
+    /// Why nothing was done, and what git had made and could not be taken away.
+    LeftBehind(str, str)
+}
+
+pub linear struct GitWork {
+    /// Nothing is sent on it: letting go of it says stop.
+    priv stop_asked: std.sync.Sink<()>
+    priv answers: std.sync.Channel<GitAnswer>
+    priv thread: std.sys.Thread<()>
+}
+
+/// Nothing when the system gives no thread.
+pub fn GitWork.start(move job: GitJob) -> Option<GitWork> needs { std.sys.Fs, std.sys.Process, std.sys.Clock, std.sys.Threads } {
+    let stopped = std.sync.Channel.unbounded<()>()
+    // Made before the thread starts: the channel closes when its last sink goes.
+    let stop_asked = stopped.sink()
+    let answers = std.sync.Channel.unbounded<GitAnswer>()
+    let answering = answers.sink()
+    match std.sys.Thread.spawn((move stopped, move answering, move job), { move ends => work(move ends.0, move ends.1, ends.2) }) {
+        .Ok(thread) => .Some(GitWork { stop_asked: move stop_asked, answers: move answers, thread: move thread }),
+        .Err(refused) => {
+            let std.sys.Thread.SpawnError { arg, .. } = move refused
+            std.sync.Channel.release(move arg.0)
+            std.sync.Sink.release(move arg.1)
+            std.sync.Sink.release(move stop_asked)
+            std.sync.Channel.release(move answers)
+            .None
+        }
+    }
+}
+
+/// The answer, once there is one. Never waits.
+pub fn GitWork.take(w: GitWork) -> Option<GitAnswer> {
+    if w.answers.try_recv() is .Ok(answer) { .Some(answer) } else { .None }
+}
+
+/// Ends git and gives the thread back, which first takes away what it had made. Join it once it has finished.
+pub fn GitWork.stop(move w: GitWork) -> std.sys.Thread<()> {
+    let GitWork { stop_asked, answers, thread } = move w
+    std.sync.Sink.release(move stop_asked)
+    std.sync.Channel.release(move answers)
+    thread
+}
+
+priv fn work(move stopped: std.sync.Channel<()>, move answers: std.sync.Sink<GitAnswer>, job: GitJob) needs { std.sys.Fs, std.sys.Process, std.sys.Clock } {
+    defer std.sync.Channel.release(move stopped)
+    defer std.sync.Sink.release(move answers)
+    let answer = match job {
+        .Look { folder } => look_at(folder, stopped),
+        .Make { task } => make_worktree(task, stopped),
+    }
+    let _ = answers.send(move answer)
+}
+
+struct Ran { ok: bool, out: str, err: str }
+
+priv const NO_GIT: str = "Kronidas did not find git on this computer."
+priv const STOPPED: str = "The task was stopped."
+
+/// Runs git to its end, or ends it when `stopped` closes. Fails with the reason when it could not run.
+priv fn run_git(folder: str, args: [str], stopped: Option<view std.sync.Channel<()>>) -> Ran needs { std.sys.Process } fails { Unmade } {
+    let cmd = std.sys.command("git")
+    for a in args { std.sys.arg(mut cmd, a) }
+    std.sys.in_dir(mut cmd, folder)
+    // Without a terminal to ask in, git fails instead of waiting for an answer.
+    let quiet = std.sys.SpawnOptions { stdin: .Null, stdout: .Capture, stderr: .Capture, own_group: true, reset_sigpipe: false }
+    let child = std.sys.spawn_io(cmd, quiet) catch {
+        std.sys.IoError { kind: .NotFound, .. } => fail Unmade { why: NO_GIT }
+        e => fail Unmade { why: "git did not start: ${e.kind.message()}" }
+    }
+    loop {
+        let ended = child.wait_within(50_000_000) catch { std.sys.IoError { .. } => .Some(std.sys.Exit.Unknown) }
+        if ended is .Some { break }
+        if stopped is .Some(s) && s.is_closed() {
+            std.sys.IoChild.abort(move child)
+            fail Unmade { why: STOPPED }
+        }
+    }
+    let output = std.sys.IoChild.close(move child) catch { e => fail Unmade { why: "git did not answer: ${e.kind.message()}" } }
+    Ran { ok: output.status is .Code { code: 0 }, out: output.stdout, err: output.stderr }
+}
+
+/// Why nothing was made.
+struct Unmade { why: str }
+
+/// What git says went wrong, on one line.
+priv fn reason(said: str) -> str {
+    let last = ""
+    for line in said.split("\n") {
+        let text = line.trim()
+        if text.starts_with("fatal: ") { return "git: ${text[7..text.len()]}" }
+        if !text.is_empty() { last = text.clone() }
+    }
+    if last.is_empty() { "git failed and did not say why." } else { "git: $last" }
+}
+
+priv fn look_at(folder: str, stopped: view std.sync.Channel<()>) -> GitAnswer needs { std.sys.Fs, std.sys.Process } {
+    if !is_there(folder) { return .Refused("The folder of this pane is no longer there.") }
+    let found = read_repository(folder, stopped) catch { Unmade { why } => return .Refused(why) }
+    .Found(move found)
+}
+
+priv fn read_repository(folder: str, stopped: view std.sync.Channel<()>) -> Repository needs { std.sys.Fs, std.sys.Process } fails { Unmade } {
+    let at = run_git(folder, ["rev-parse", "--path-format=absolute", "--git-common-dir", "--git-dir", "--show-toplevel"], .Some(stopped))?
+    if !at.ok {
+        if at.err.contains("not a git repository") { fail Unmade { why: "This folder is not in a git repository." } }
+        fail Unmade { why: reason(at.err) }
+    }
+    let places = at.out.trim().split("\n")
+    // An older git repeats the option it does not know.
+    if places.len() != 3 { fail Unmade { why: "A new task needs git 2.31 or newer." } }
+    let .Some(main) = main_folder(places[0].trim(), places[1].trim(), places[2].trim()) else { fail Unmade { why: "There is no room for a folder beside this repository." } }
+    let root = places[2].trim()
+    let head = run_git(root, ["symbolic-ref", "-q", "HEAD"], .Some(stopped))?
+    let refs = run_git(root, ["for-each-ref", "--format=%(refname) %(symref)", "refs/heads", "refs/remotes"], .Some(stopped))?
+    if !refs.ok { fail Unmade { why: reason(refs.err) } }
+    let branches = branches_from(refs.out, head.out.trim())
+    if branches.is_empty() { fail Unmade { why: "This repository has no branch with a commit yet." } }
+    let place = "$main-worktrees"
+    let folders: Vec<str> = []
+    let there = std.sys.Fs.list(place) catch { std.sys.IoError { .. } => [] }
+    for entry in there { folders.push(entry.name.clone()) }
+    // git still knows the worktrees whose folder a person deleted, and takes no new one there.
+    let known = run_git(root, ["worktree", "list", "--porcelain"], .Some(stopped))?
+    for line in known.out.split("\n") {
+        if line.trim().starts_with("worktree $place/") { folders.push(line.trim()[10 + place.len()..line.trim().len()].clone()) }
+    }
+    Repository { name: main[(main.rfind("/") ?? 0) + 1..main.len()].clone(), root, place, branches: move branches, folders: move folders }
+}
+
+/// Makes the folder, the branch and the worktree one after another, so that what fails takes away
+/// only what this task made.
+priv fn make_worktree(task: NewTask, stopped: view std.sync.Channel<()>) -> GitAnswer needs { std.sys.Fs, std.sys.Process, std.sys.Clock } {
+    if !is_there(task.root) { return .Refused("The folder of the repository is no longer there.") }
+    let path = "${task.place}/${task.folder}"
+    let had_place = std.sys.Fs.exists(task.place) catch { std.sys.IoError { .. } => false }
+    try {
+        std.sys.Fs.make_dir_all(task.place)?
+        std.sys.Fs.create_dir(path)?
+    } catch {
+        e => {
+            if !had_place { let _ = remove_empty(task.place) }
+            let why = if e.kind is .Exists { "There is already a folder \"${task.folder}\"." } else { "The folder of the task could not be made: ${e.kind.message()}" }
+            return .Refused(why)
+        }
+    }
+    let made_branch = false
+    let why = ""
+    try {
+        // Short, and not stopped half way: git could have made the branch without this knowing.
+        let branch = run_git(task.root, ["branch", "--no-track", task.branch.clone(), task.start.clone()], .None)?
+        if !branch.ok { fail Unmade { why: reason(branch.err) } }
+        made_branch = true
+        if stopped.is_closed() { fail Unmade { why: STOPPED } }
+        let tree = run_git(task.root, ["worktree", "add", path.clone(), task.branch.clone()], .Some(stopped))?
+        // The box has one line for this, and the whole path would push out what is wrong.
+        if !tree.ok { fail Unmade { why: reason(tree.err).replace(path, task.folder) } }
+        if stopped.is_closed() { fail Unmade { why: STOPPED } }
+        return .Made(path)
+    } catch { Unmade { why: said } => why = said }
+    let left = undo(task, path, made_branch)
+    if !had_place { let _ = remove_empty(task.place) }
+    if left.is_empty() { .Refused(why) } else { .LeftBehind(why, left) }
+}
+
+/// Takes away the worktree and the branch just made. Returns what could not be taken away.
+priv fn undo(task: NewTask, path: str, made_branch: bool) -> str needs { std.sys.Fs, std.sys.Process, std.sys.Clock } {
+    let left: Vec<str> = []
+    if made_branch {
+        // This task made the folder, and with this file in it git filled it.
+        let filled = std.sys.Fs.exists("$path/.git") catch { std.sys.IoError { .. } => false }
+        // Twice, because git locks a worktree while it makes it.
+        let _ = run_git(task.root, ["worktree", "remove", "--force", "--force", path.clone()], .None) catch { Unmade { .. } => Ran { ok: false, out: "", err: "" } }
+        // Windows deletes no file that a program holds, and lets go of those of one just ended after a
+        // moment. git forgets the worktree at its first try, so the rest is not for it to delete.
+        for turn in 0..10u64 {
+            if !is_there(path) { break }
+            if turn > 0 { std.sys.Clock.sleep(std.time.millis(200)) }
+            let _ = if filled { remove_all(path) } else { remove_empty(path) }
+        }
+        let gone = run_git(task.root, ["branch", "-D", task.branch.clone()], .None) catch { Unmade { .. } => Ran { ok: false, out: "", err: "" } }
+        if !gone.ok { left.push("the branch ${task.branch}") }
+    } else { let _ = remove_empty(path) }
+    if is_there(path) { left.push("the folder ${task.folder} in ${task.place[(task.place.rfind("/") ?? 0) + 1..task.place.len()]}") }
+    std.text.join(left, ", ")
+}
+
+priv fn is_there(path: str) -> bool needs { std.sys.Fs } { std.sys.Fs.exists(path) catch { std.sys.IoError { .. } => true } }
+
+priv fn remove_all(path: str) -> bool needs { std.sys.Fs } {
+    try { std.sys.Fs.remove_tree(path)? } catch { std.sys.IoError { .. } => return false }
+    true
+}
+
+/// Only an empty folder goes: anything in it was not made here.
+priv fn remove_empty(path: str) -> bool needs { std.sys.Fs } {
+    try { std.sys.Fs.remove(path)? } catch { std.sys.IoError { .. } => return false }
+    true
+}
