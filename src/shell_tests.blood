@@ -409,3 +409,44 @@ test "a finished state stays while the picture is behind the text" {
     plain.see()
     assert plain.reports.shown() is .None
 }
+
+/// What a program gets for `notches` sideways at a point of the pane, after the pane read `asked`.
+fn sideways(asked: str, notches: i32, mods: vt.KeyMods, x: f32, y: f32) -> str {
+    let state = ui.terminal.PaneState.new(24, 80, .Dark)
+    state.set_metrics(ui.terminal.CellMetrics { cell_w: 8.0, cell_h: 20.0, ascent: 15.0, descent: 5.0, pad_x: 4.0, pad_y: 2.0, scale_factor: 1.5 }, 14.0)
+    let reports = Reports.new()
+    let actions: Vec<ui.terminal.PaneAction> = []
+    hand_output(mut state, mut reports, std.bytes.of_str(asked), 0, mut actions)
+    actions = []
+    hand_sideways(mut state, notches, mods, x, y, 1, mut actions)
+    let out = ""
+    for a in actions { if a is .SendBytes(b) { out = "$out${std.text.from_utf8_lossy(b.view_of())}" } }
+    out
+}
+
+test "a notch sideways reaches a program that asked for the mouse as buttons 66 and 67" {
+    let (none, shift) = (vt.KeyMods {}, vt.KeyMods { shift: true })
+    for mode in ["1000", "1002", "1003"] {
+        let asked = "\x1b[?${mode}h\x1b[?1006h"
+        // The third column and the second row, counted from one.
+        assert sideways(asked, 1, none, 25.0, 30.0) == "\x1b[<66;3;2M" && sideways(asked, -1, none, 25.0, 30.0) == "\x1b[<67;3;2M"
+        assert sideways(asked, 1, shift, 25.0, 30.0) == "\x1b[<66;3;2M" && sideways(asked, -1, shift, 25.0, 30.0) == "\x1b[<67;3;2M"
+    }
+    let asked = "\x1b[?1000h\x1b[?1006h"
+    assert sideways(asked, -3, none, 25.0, 30.0) == std.text.repeat("\x1b[<67;3;2M", 3) && sideways(asked, 0, none, 25.0, 30.0) == ""
+    assert sideways(asked, 900, none, 25.0, 30.0) == std.text.repeat("\x1b[<66;3;2M", 16)
+    assert sideways(asked, 1, vt.KeyMods { ctrl: true }, 25.0, 30.0) == "\x1b[<82;3;2M"
+    // A point outside counts as the nearest cell.
+    assert sideways(asked, 1, none, -5.0, 9000.0) == "\x1b[<66;1;24M"
+    // Some programs ask for pixels and others for the oldest way of writing it.
+    assert sideways("\x1b[?1000h\x1b[?1016h", 1, none, 24.0, 32.0) == "\x1b[<66;30;45M"
+    assert sideways("\x1b[?1000h", 1, none, 25.0, 30.0) == "\x1b[Mb#\""
+}
+
+test "nothing goes sideways to a program that did not ask for the wheel" {
+    for asked in ["", "text", "\x1b[?1049h", "\x1b[?1049h\x1b[?1007h", "\x1b[?1006h", "\x1b[?9h", "\x1b[?1000h\x1b[?1000l"] {
+        assert sideways(asked, 2, vt.KeyMods {}, 25.0, 30.0) == "" && sideways(asked, -2, vt.KeyMods { shift: true }, 25.0, 30.0) == ""
+        assert !takes_wheel(pane_of(PaneId { raw: 1 }, asked).state)
+    }
+    for mode in ["1000", "1002", "1003"] { assert takes_wheel(pane_of(PaneId { raw: 1 }, "\x1b[?${mode}h").state) }
+}
