@@ -84,6 +84,7 @@ struct App {
     in_use: bool
     /// What each tab showed when the window was last drawn.
     states: Vec<Option<Status>>
+    round: Round
     presented: u64
     busy_at: u64
     title: str
@@ -203,6 +204,7 @@ fn run(folder: str) -> u8 needs { DesktopSys, std.sys.Env, std.sys.Fs, std.sys.S
         dirty: true
         in_use: false
         states: []
+        round: Round.new()
         presented: 0
         busy_at: std.sys.Clock.now()
         title: ""
@@ -698,6 +700,7 @@ fn App.command(mut app: App, c: Command) needs { std.sys.Env, std.sys.Fs, std.sy
             // A frame scrolls only to a newly selected tab, and this one may be selected yet out of view.
             app.shown = .None
         }
+        .NextAgent => { if app.round.next(app.model.stops(), focused) is .Some(pane) { app.command(.GoTo(.Pane(pane))) } }
         .SelectIndex(i) => { if i < app.model.ws.tabs.len() { app.model.ws.select(app.model.ws.tabs[i].id) } }
         .CycleTab(forward) => app.model.ws.cycle(forward)
         .CloseTab(id) => { for pane in app.model.ws.close_tab(id) { app.drop_pane(pane) } }
@@ -1303,6 +1306,7 @@ fn App.take_shortcut(mut app: App, key: i32, bits: u32) -> bool needs { std.sys.
     let held = (bits & ui.engine.MOD_REPEAT) != 0
     if c is .Paste && !held && is_ctrl_v(key, mods) { return app.paste_with_ctrl_v() }
     if !held || c is (.CycleTab(_) | .Focus(_) | .Zoom(_) | .StepBlock(_)) { app.command(c) }
+    if c is .NextAgent && !held { app.held.moved() }
     true
 }
 

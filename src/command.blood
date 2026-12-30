@@ -29,6 +29,8 @@ pub enum Command {
     Split(SplitDir)
     SplitTab(TabId, SplitDir)
     Focus(Side)
+    /// To the pane whose program needs the person most, then on to the others.
+    NextAgent
     Zoom(i32)
     /// To the command before (true) or after the selected one.
     StepBlock(bool)

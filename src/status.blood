@@ -1,4 +1,5 @@
-/// What the programs in a pane report about themselves, and which report matters most.
+/// What the programs in a pane report about themselves, which report matters most, and which pane to go
+/// to next.
 /// Only the state, the need of a wait, and the ids and name a program gives are kept: nothing else it
 /// writes.
 namespace kronidas
@@ -57,11 +58,18 @@ priv struct Report { id: str, status: Status, left: bool }
 /// In the order of their last update, the newest last.
 /// `app` is the last name a program gave itself. `old_title` is true from a new prompt until a title is
 /// set again, even the same one, because a program that is gone may have left it.
-pub struct Reports { priv all: Vec<Report>, priv app: str, priv old_title: bool }
+/// `turn` goes up each time a report changes what is shown.
+pub struct Reports { priv all: Vec<Report>, priv app: str, priv old_title: bool, priv turn: u64 }
 
-pub fn Reports.new() -> Reports { Reports { all: Vec<Report>.new(), app: "", old_title: false } }
+pub fn Reports.new() -> Reports { Reports { all: Vec<Report>.new(), app: "", old_title: false, turn: 0 } }
 
 pub fn Reports.take(mut r: Reports, state: vt.ProgramState, fields: Vec<vt.KittyKv>) {
+    let before = r.shown()
+    r.update(state, fields)
+    if r.shown() != before { r.turn += 1 }
+}
+
+fn Reports.update(mut r: Reports, state: vt.ProgramState, fields: Vec<vt.KittyKv>) {
     let id = ""
     for i in 0..fields.len() {
         if fields[i].key == "id" { id = fields[i].value.clone() }
@@ -118,4 +126,43 @@ pub fn Reports.shown(r: Reports) -> Option<Status> {
     let most: Option<Status> = .None
     for i in 0..r.all.len() { most = more_pressing(most, .Some(r.all[r.all.len() - 1 - i].status)) }
     most
+}
+
+/// What a pane needs the person for, if anything.
+pub fn Reports.stop(r: Reports, pane: PaneId) -> Option<Stop> {
+    let .Some(status) = r.shown() else { return .None }
+    if status is .Working { .None } else { .Some(Stop { pane, status, turn: r.turn }) }
+}
+
+/// A pane whose program needs the person, and why. A program can stop needing the person and ask the same
+/// again before anyone looks, and `turn` tells the two apart.
+@derive(Copy, Eq, Show)
+pub struct Stop { pane: PaneId, status: Status, turn: u64 }
+
+/// The stops already made while going from one to the next. A pane that waits still waits after a look,
+/// and one that is done no longer says so, so neither tells where to go on.
+pub struct Round { priv made: Vec<Stop> }
+
+pub fn Round.new() -> Round { Round { made: [] } }
+
+/// Where to go from `here`, the pane with the keyboard: waiting, then failed, then done, each in the
+/// order of `open`. After the last one it starts over.
+pub fn Round.next(mut r: Round, open: Vec<Stop>, here: PaneId) -> Option<PaneId> {
+    r.made.retain(|stop| open.contains(stop))
+    let ranked: Vec<Stop> = []
+    for status in [Status.Waiting(.Unsaid), Status.Failed, Status.Done] {
+        for stop in open { if stop.status.weight() == status.weight() { ranked.push(stop) } }
+    }
+    if ranked.is_empty() { return .None }
+    for stop in ranked { if stop.pane == here && !r.made.contains(stop) { r.made.push(stop) } }
+    for stop in ranked {
+        if r.made.contains(stop) { continue }
+        r.made.push(stop)
+        return .Some(stop.pane)
+    }
+    r.made.clear()
+    r.made.push(ranked[0])
+    if ranked[0].pane != here || ranked.len() == 1 { return .Some(ranked[0].pane) }
+    r.made.push(ranked[1])
+    .Some(ranked[1].pane)
 }
