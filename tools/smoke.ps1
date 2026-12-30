@@ -1,10 +1,10 @@
 # Checks that Kronidas prints its version and usage in PowerShell and cmd, then opens it, types a command
-# into it and closes it. Also checks that it uses the console and the Visual C++ runtime beside it, or
-# the ones already in the computer when there are none.
+# into it and closes it. Also checks that the program and its window have the logo, and that it uses the
+# console and the Visual C++ runtime beside it, or the ones already in the computer when there are none.
 # usage: tools/smoke.ps1 PROGRAM
 param([Parameter(Mandatory)][string]$Program)
 $ErrorActionPreference = 'Stop'
-Add-Type -Namespace Native -Name Window -MemberDefinition '[DllImport("user32.dll")] public static extern bool PostMessage(IntPtr window, uint message, IntPtr w, IntPtr l);'
+Add-Type -Namespace Native -Name Window -MemberDefinition '[DllImport("user32.dll")] public static extern bool PostMessage(IntPtr window, uint message, IntPtr w, IntPtr l); [DllImport("user32.dll")] public static extern IntPtr SendMessage(IntPtr window, uint message, IntPtr w, IntPtr l); [DllImport("shell32.dll", CharSet = CharSet.Unicode)] public static extern uint ExtractIconEx(string file, int index, IntPtr[] large, IntPtr[] small, uint count);'
 $Program = (Resolve-Path $Program).Path
 $work = Join-Path ([IO.Path]::GetTempPath()) "kronidas-smoke-$PID"
 New-Item -ItemType Directory $work | Out-Null
@@ -100,10 +100,14 @@ try {
     $bytes = [IO.File]::ReadAllBytes($Program)
     $subsystem = [BitConverter]::ToUInt16($bytes, [BitConverter]::ToInt32($bytes, 0x3C) + 24 + 68)
     if ($subsystem -ne 2) { throw "expected a window program (subsystem 2), found subsystem $subsystem" }
+    if ([Native.Window]::ExtractIconEx($Program, -1, $null, $null, 0) -eq 0) { throw 'the program has no icon' }
     $kronidas = Start-Process $Program -ArgumentList "`"$work`"" -PassThru -RedirectStandardError "$work\log.txt"
     $null = $kronidas.Handle # or the exit code is lost
-    for ($i = 0; $i -lt 300 -and !$kronidas.HasExited -and !$kronidas.MainWindowHandle; $i++) { Start-Sleep -Milliseconds 100; $kronidas.Refresh() }
-    if ($kronidas.HasExited -or !$kronidas.MainWindowHandle) { throw 'no window' }
+    for ($i = 0; $i -lt 300 -and !$kronidas.HasExited -and $kronidas.MainWindowHandle -eq 0; $i++) { Start-Sleep -Milliseconds 100; $kronidas.Refresh() }
+    if ($kronidas.HasExited -or $kronidas.MainWindowHandle -eq 0) { throw 'no window' }
+    foreach ($size in 0, 1) { # small and big
+        if ([Native.Window]::SendMessage($kronidas.MainWindowHandle, 0x7F, $size, 0) -eq 0) { throw 'the window has no icon' }
+    }
     Start-Sleep 3
     foreach ($c in 'echo typed> done.txt'.ToCharArray()) { [void][Native.Window]::PostMessage($kronidas.MainWindowHandle, 0x102, [int]$c, 1); Start-Sleep -Milliseconds 20 }
     [void][Native.Window]::PostMessage($kronidas.MainWindowHandle, 0x100, 13, 0x1C0001)

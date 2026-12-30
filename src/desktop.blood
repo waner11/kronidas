@@ -8,6 +8,7 @@ extern service DesktopSys {
     @target(os = "windows") fn drive_type(root: std.ffi.CStr) -> u32 = "GetDriveTypeA";
     @target(os = "windows") fn flash_taskbar() = "kronidas_flash_taskbar";
     @target(os = "windows") fn stop_flashing() = "kronidas_stop_flashing";
+    @target(os = "windows") fn set_icon() = "kronidas_set_icon";
 }
 
 /// On Wayland a program asks the desktop for a title bar. GNOME never gives one, and Blood cannot
@@ -25,6 +26,7 @@ pub fn open_window(w: f32, h: f32, dark: bool) -> ui.Window needs { std.sys.Env,
     let sh = open_here(w, h, dark)
     // Programs started in the terminal still need it.
     if x11 { set_wayland(wayland) }
+    if std.os.target() is .Windows && sh.is_open() { DesktopSys.set_icon() }
     if sh.is_open() || !x11 { sh } else { open_here(w, h, dark) }
 }
 

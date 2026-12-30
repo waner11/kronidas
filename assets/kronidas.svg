@@ -1,0 +1,10 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256">
+  <title>Kronidas</title>
+  <linearGradient id="tile" x2="0" y2="1">
+    <stop stop-color="#2ba390"/>
+    <stop offset="1" stop-color="#0e6f62"/>
+  </linearGradient>
+  <rect width="256" height="256" rx="56" fill="url(#tile)"/>
+  <path fill="#fff" d="M48 48H80V208H48z"/>
+  <polygon fill="#fff" points="160,40 218,40 166,104 216,104 108,218 138,144 94,144"/>
+</svg>
