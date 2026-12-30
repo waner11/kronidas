@@ -311,6 +311,24 @@ pub fn Tab.panes(t: Tab) -> Vec<PaneId> {
     move out
 }
 
+/// Every pane in the order of the strip, folded groups too, and in each tab from left to right and
+/// from top to bottom.
+pub fn Workspace.panes_as_seen(ws: Workspace) -> Vec<PaneId> {
+    let out: Vec<PaneId> = []
+    for t in 0..ws.tabs.len() { add_leaves(ws.tabs[t].nodes, ws.tabs[t].root, mut out) }
+    move out
+}
+
+fn add_leaves(nodes: Vec<Node>, at: u64, mut into: Vec<PaneId>) {
+    match nodes[at] {
+        .Leaf { pane } => into.push(pane),
+        .Split { first, second, .. } => {
+            add_leaves(nodes, first, mut into)
+            add_leaves(nodes, second, mut into)
+        }
+    }
+}
+
 /// Takes a leaf out, gives its room to its sibling and drops the two unused cells.
 fn Tab.remove_leaf(mut t: Tab, pane: PaneId) {
     let .Some(leaf) = t.leaf_index(pane) else { return }

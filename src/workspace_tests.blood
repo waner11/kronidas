@@ -506,3 +506,20 @@ test "every place is listed in the order of the strip, folded or not" {
     assert all_entries(ws) == all
     assert strip_entries(ws) == [.Tab(ids[0]), .Group(g), .Tab(ids[3])]
 }
+
+test "the panes come in the order of the strip and as they are seen in each tab" {
+    let (ws, ids) = four_tabs()
+    let .Some(g) = ws.group_tab(ids[1]) else { fail NotFound {} }
+    ws.set_group(ids[2], .Some(g))
+    let first = ws.tabs[0].focused
+    let a = ws.tabs[1].focused
+    let .Some(b) = ws.split(a, .Row) else { fail NotFound {} }
+    // Splitting the same pane again puts the new one between both.
+    let .Some(c) = ws.split(a, .Column) else { fail NotFound {} }
+    let all = [first, a, c, b, ws.tabs[2].focused, ws.tabs[3].focused]
+    assert ws.panes_as_seen() == all
+    assert ws.tabs[1].panes() != [a, c, b]
+
+    ws.groups[0].collapsed = true
+    assert ws.panes_as_seen() == all
+}

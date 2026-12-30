@@ -119,3 +119,39 @@ pub fn Reports.shown(r: Reports) -> Option<Status> {
     for i in 0..r.all.len() { most = more_pressing(most, .Some(r.all[r.all.len() - 1 - i].status)) }
     most
 }
+
+/// A pane whose program needs the person, and why.
+@derive(Copy, Eq, Show)
+pub struct Stop { pane: PaneId, status: Status }
+
+/// The stops already made while going from one to the next. A pane that waits still waits after a look,
+/// and one that is done no longer says so, so neither tells where to go on.
+pub struct Round { priv made: Vec<Stop> }
+
+pub fn Round.new() -> Round { Round { made: [] } }
+
+pub fn Round.is_empty(r: Round) -> bool { r.made.is_empty() }
+
+/// Forgets each stop that is over, so that its pane counts again when it needs the person again.
+pub fn Round.keep(mut r: Round, open: Vec<Stop>) { r.made.retain(|stop| open.contains(stop)) }
+
+/// Where to go from `here`, the pane with the keyboard: waiting, then failed, then done, each in the
+/// order of `open`. After the last one it starts over.
+pub fn Round.next(mut r: Round, open: Vec<Stop>, here: PaneId) -> Option<PaneId> {
+    let ranked: Vec<Stop> = []
+    for status in [Status.Waiting(.Unsaid), Status.Failed, Status.Done] {
+        for stop in open { if stop.status.weight() == status.weight() { ranked.push(stop) } }
+    }
+    if ranked.is_empty() { return .None }
+    for stop in ranked { if stop.pane == here && !r.made.contains(stop) { r.made.push(stop) } }
+    for stop in ranked {
+        if r.made.contains(stop) { continue }
+        r.made.push(stop)
+        return .Some(stop.pane)
+    }
+    r.made.clear()
+    r.made.push(ranked[0])
+    if ranked[0].pane != here || ranked.len() == 1 { return .Some(ranked[0].pane) }
+    r.made.push(ranked[1])
+    .Some(ranked[1].pane)
+}

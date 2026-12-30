@@ -254,3 +254,88 @@ test "a title from before the newest prompt says nothing" {
     for title in ["✳ Claude Code", "◐ Claude Code", "◑ Claude Code"] { assert r.claude_code(title) }
     assert !r.claude_code("vim")
 }
+
+priv fn stop(pane: u64, status: Status) -> Stop { Stop { pane: PaneId { raw: pane }, status } }
+
+/// The panes that this many presses go to, each from where the one before ended.
+priv fn presses(mut r: Round, open: Vec<Stop>, from: u64, times: u64) -> Vec<u64> {
+    let out: Vec<u64> = []
+    let here = PaneId { raw: from }
+    for _i in 0..times {
+        if r.next(open, here) is .Some(pane) {
+            here = pane
+            out.push(pane.raw)
+        }
+    }
+    move out
+}
+
+test "the next agent is one that waits, then one that failed, then one that is done" {
+    let open: Vec<Stop> = [stop(1, .Done), stop(2, .Failed), stop(3, .Waiting(.Question)), stop(4, .Done), stop(5, .Failed), stop(6, .Waiting(.Permission))]
+    let r = Round.new()
+    assert presses(mut r, open, 9, 6) == [3, 6, 2, 5, 1, 4]
+}
+
+test "going to the next agent comes round, also while all of them still wait" {
+    let open: Vec<Stop> = [stop(1, .Waiting(.Question)), stop(2, .Waiting(.Question)), stop(3, .Waiting(.Question))]
+    let r = Round.new()
+    assert presses(mut r, open, 9, 9) == [1, 2, 3, 1, 2, 3, 1, 2, 3]
+    // Wherever the person went by hand after the last one.
+    for (here, then) in [(1u64, [2u64, 3, 1]), (2, [1, 2, 3]), (3, [1, 2, 3]), (9, [1, 2, 3])] {
+        let again = Round.new()
+        assert presses(mut again, open, 9, 3) == [1, 2, 3]
+        assert presses(mut again, open, here, 3) == then
+    }
+}
+
+test "a done agent that was seen does not send the person back to the start" {
+    let (waits, a, b) = (stop(1, .Waiting(.Question)), stop(2, .Done), stop(3, .Done))
+    let r = Round.new()
+    assert r.next([waits, a, b], PaneId { raw: 9 }) == .Some(waits.pane)
+    assert r.next([waits, a, b], waits.pane) == .Some(a.pane)
+    assert r.next([waits, b], a.pane) == .Some(b.pane)
+    assert r.next([waits], b.pane) == .Some(waits.pane)
+}
+
+test "the pane the person is in is passed over, unless it is the only one" {
+    let (a, b) = (stop(1, .Waiting(.Question)), stop(2, .Failed))
+    let r = Round.new()
+    assert r.next([a, b], a.pane) == .Some(b.pane)
+    let alone = Round.new()
+    assert presses(mut alone, [a], a.pane.raw, 2) == [1, 1]
+}
+
+test "a stop counts even when the person went elsewhere by hand" {
+    let open: Vec<Stop> = [stop(1, .Waiting(.Question)), stop(2, .Waiting(.Question))]
+    let r = Round.new()
+    assert r.next(open, PaneId { raw: 9 }) == .Some(open[0].pane)
+    assert r.next(open, PaneId { raw: 9 }) == .Some(open[1].pane)
+}
+
+test "an agent that needs the person again counts again" {
+    let (a, b) = (stop(1, .Waiting(.Question)), stop(2, .Failed))
+    let other = PaneId { raw: 9 }
+    let r = Round.new()
+    assert r.is_empty() && r.next([a, b], other) == .Some(a.pane) && !r.is_empty()
+    // It worked for a while, and then asks the same.
+    r.keep([b])
+    assert r.is_empty() && r.next([a, b], other) == .Some(a.pane)
+    // It asks for something else.
+    assert r.next([stop(1, .Waiting(.Permission)), b], other) == .Some(a.pane)
+    // Nothing changed, so the next one follows.
+    r.keep([stop(1, .Waiting(.Permission)), b])
+    assert r.next([stop(1, .Waiting(.Permission)), b], other) == .Some(b.pane)
+}
+
+test "one that starts to wait goes before the failed that are left" {
+    let (a, b, c) = (stop(1, .Failed), stop(2, .Failed), stop(3, .Waiting(.Question)))
+    let r = Round.new()
+    assert r.next([a, b], PaneId { raw: 9 }) == .Some(a.pane)
+    assert r.next([a, b, c], a.pane) == .Some(c.pane)
+    assert r.next([a, b, c], c.pane) == .Some(b.pane)
+}
+
+test "with no agent that needs the person there is nowhere to go" {
+    let r = Round.new()
+    assert r.next([], PaneId { raw: 1 }) is .None && r.is_empty()
+}
