@@ -1,11 +1,11 @@
-# Trama
+# Kronidas
 
 A light terminal with vertical and horizontal tabs, tab groups and split panes, written in
 [Blood](https://blood-lang.org/).
 
-*Trama* is Spanish for the weft: the threads that cross the warp to make cloth.
+*Kronidas* is a Greek name for Zeus, "son of Cronus". Say it KRO-ni-das, like Leonidas.
 
-![Trama with grouped vertical tabs and split panes](docs/trama.png)
+![Kronidas with grouped vertical tabs and split panes](docs/kronidas.png)
 
 > **Status: 0.1, early.** It runs on Windows x64 and on Linux x86-64, under X11 and Wayland. Linux
 > has only been tried on Ubuntu 24.04 in a container without a graphics card. The Blood code compiles
@@ -42,7 +42,7 @@ There is no settings screen.
 
 With one PowerShell tab open on Windows, next to Warp on the same laptop:
 
-| | Trama | Warp |
+| | Kronidas | Warp |
 |---|---:|---:|
 | Memory | **94 MB** | 423 MB |
 | CPU while idle, of one core | **0.36 %** | 1.06 % |
@@ -55,17 +55,17 @@ With one PowerShell tab open on Windows, next to Warp on the same laptop:
 
 There are no releases yet, but every change is built and tested on GitHub. Open the latest green run of
 [Build](https://github.com/waner11/trama/actions/workflows/build.yml?query=branch%3Amain+is%3Asuccess)
-and take `trama-windows-x64.zip` or `trama-linux-x64.tar.gz` from *Artifacts*. GitHub asks you to sign
-in for that and keeps them for 90 days.
+and take `kronidas-windows-x64.zip` or `kronidas-linux-x64.tar.gz` from *Artifacts*. GitHub asks you to
+sign in for that and keeps them for 90 days.
 
-- Windows: unpack it and start `trama.exe`. It is not signed, so Windows may warn before it runs. If
+- Windows: unpack it and start `kronidas.exe`. It is not signed, so Windows may warn before it runs. If
   it asks for `VCRUNTIME140.dll`, install Microsoft's
   [Visual C++ runtime](https://aka.ms/vs/17/release/vc_redist.x64.exe). Keep `conpty.dll` and
   `OpenConsole.exe` beside it: they are Microsoft's newer console. Without them long output is slower,
   Shift+Enter in Claude Code sends the message instead of adding a line, and Claude Code does not
-  report its state to Trama, though Codex still does.
+  report its state to Kronidas, though Codex still does.
 - Linux: it is built on Ubuntu 24.04 and needs a system about as new, a monospaced font and a Vulkan
-  driver (`mesa-vulkan-drivers` on Ubuntu). Keep `libwgpu_native.so` beside `trama`.
+  driver (`mesa-vulkan-drivers` on Ubuntu). Keep `libwgpu_native.so` beside `kronidas`.
 
 ## Use
 
@@ -102,8 +102,8 @@ Once you type, it also lists files under the folder of the pane you are in, afte
 groups. Choosing one writes its path where you are typing, with the quotes needed by the shell the
 pane was opened with, and does not press Enter, which is handy for giving a file to an AI agent. What
 `.gitignore` leaves out does not show, unless the pane is in a folder that is itself left out. It stops
-at 200 files; type more to narrow it. It finds no files in WSL, in a shell Trama does not know, or in a
-network folder without a drive letter, such as `\\server\share`.
+at 200 files; type more to narrow it. It finds no files in WSL, in a shell Kronidas does not know, or in
+a network folder without a drive letter, such as `\\server\share`.
 
 Under the text of the search, *All*, *Tabs*, *Files* and *Sessions* choose what it looks for. Click
 one, or go through them with Tab and Shift+Tab while you type. What you typed stays, and *Tabs* lists
@@ -111,11 +111,11 @@ groups too. The search opens with *All* every time.
 
 The search also lists your Claude Code and Codex sessions together, newest first, up to 1,000, by
 title and folder, and each row says which agent it is from. Choosing one opens a new tab in its
-folder with your usual shell and runs `claude --resume` or `codex resume` there. If Trama already
-resumed it and it still runs, it goes to that tab. One you started by hand, or from another Trama
+folder with your usual shell and runs `claude --resume` or `codex resume` there. If Kronidas already
+resumed it and it still runs, it goes to that tab. One you started by hand, or from another Kronidas
 window, is opened again in a new tab. One whose folder is gone, or on Windows is on the network, is
 not resumed, nor is any when your shell goes to another folder as it starts. A notice says why. In
-WSL, `sh` and shells Trama does not know, a session counts as running until its shell ends. With WSL
+WSL, `sh` and shells Kronidas does not know, a session counts as running until its shell ends. With WSL
 as your usual shell, neither agent finds the sessions kept on Windows. Sessions of Codex's subagents
 and archived ones are not listed. A Claude Code conversation that you brought into Codex shows twice,
 once for each agent, because each can go on with its own copy.
@@ -129,16 +129,16 @@ Claude Code keeps what you type while it is still working as an attachment, so t
 either. Only *All* and *Sessions* do this. It starts over when you change the text, and stops when you
 close the box or choose something.
 
-When you open the search, Trama reads the start and the end of the newest Claude Code session files
+When you open the search, Kronidas reads the start and the end of the newest Claude Code session files
 in `~/.claude/projects`, or in `projects` in the folder `CLAUDE_CONFIG_DIR` names, for each title and
 folder and, without a title, the last message. Of Codex, it reads its list of names,
 `session_index.jsonl`, and the start of the newest session files in `~/.codex/sessions`, packed ones
 too, for each title and folder and, without a name, the first message. When `CODEX_HOME` names a
-folder, Trama looks there instead of in `~/.codex`. Looking for words in conversations reads more:
+folder, Kronidas looks there instead of in `~/.codex`. Looking for words in conversations reads more:
 the files of the listed sessions that the title and folder leave out, in pieces and, if need be, to
-the end, again each time it looks. Trama keeps no index of them and writes nothing of what was said to
+the end, again each time it looks. Kronidas keeps no index of them and writes nothing of what was said to
 disk. It stops reading sessions while only tabs or files are searched, and files are looked for only
-with *All* or *Files*. All of it stays on this computer: Trama sends none of it and writes no title or
+with *All* or *Files*. All of it stays on this computer: Kronidas sends none of it and writes no title or
 id to any file. Your shell can keep the command, with the id, in its own history, and the new tab's
 folder is remembered like that of any tab. Neither agent's session files are a public format, so a new
 version of one can leave its sessions out of the list.
@@ -151,7 +151,7 @@ waiting, then failed, then done, then working. The mark for done goes once you h
 screen in the window you are using; the others stay while the program reports them. When the shell
 shows a new prompt, what a program that ended was doing goes away, and what it finished or failed
 stays until you look. Only what a program reports counts, with an open protocol,
-[OSC 7501](https://www.superlogical.com/rex/docs/build/program-status). Trama does not guess, so a
+[OSC 7501](https://www.superlogical.com/rex/docs/build/program-status). Kronidas does not guess, so a
 program that reports nothing has no mark. In shells that do not mark their commands, such as WSL,
 `sh` and shells reached over SSH, the state of a program that was killed stays until another report or
 the end of the shell.
@@ -163,20 +163,20 @@ make a group or open the settings. Right-click a command to copy parts of it. Wi
 and no text selected, Copy takes the command and its output; Escape lets go of it.
 
 On Windows, Ctrl+V pastes as well as Ctrl+Shift+V. With a picture copied and no text, either one
-attaches it in Claude Code, which takes pictures with Alt+V there: Trama sends that key when the
+attaches it in Claude Code, which takes pictures with Alt+V there: Kronidas sends that key when the
 pane's title starts with Claude Code's mark. With `CLAUDE_CODE_DISABLE_TERMINAL_TITLE` set there is
 no mark, so press Alt+V yourself. In any other program, Ctrl+V goes to the program when there is no
 text to paste.
 
 Several lines go in at once where the program can tell a paste from typing, as Claude Code and bash
-can. In PowerShell and Command Prompt every line would run, so Trama asks first.
+can. In PowerShell and Command Prompt every line would run, so Kronidas asks first.
 
-`trama FOLDER` adds a tab in that folder. `TRAMA_SHELL` names the shell to start first,
+`kronidas FOLDER` adds a tab in that folder. `KRONIDAS_SHELL` names the shell to start first,
 ahead of the one in the settings.
 
 ## Settings
 
-They live in `trama/settings.toml`, in `%APPDATA%` on Windows and in `$XDG_CONFIG_HOME` or `~/.config`
+They live in `kronidas/settings.toml`, in `%APPDATA%` on Windows and in `$XDG_CONFIG_HOME` or `~/.config`
 elsewhere. Open it with the gear and, if there is none, it is made for you with every setting listed
 and switched off. For example:
 
@@ -199,7 +199,7 @@ rename_tab = []               # no shortcut
 ```
 
 - Changes apply about a second after you save, except the shell, which is for new tabs.
-- A setting Trama cannot use keeps its usual value, and a notice in the corner says which one and why.
+- A setting Kronidas cannot use keeps its usual value, and a notice in the corner says which one and why.
   If the file cannot be read as TOML at all, the settings in use stay.
 - A shortcut needs Ctrl, Alt or Cmd, unless it is a function key, or Shift with a key such as Insert.
   Giving it to one action takes it from any other.
@@ -212,7 +212,7 @@ rename_tab = []               # no shortcut
 
 ## How command blocks work
 
-The shell marks where each command starts and ends (OSC 133). Trama adds what is needed when it starts
+The shell marks where each command starts and ends (OSC 133). Kronidas adds what is needed when it starts
 PowerShell, bash, zsh, fish, Command Prompt or Git Bash, after your own start-up files and without
 changing them. WSL, sh and shells reached over SSH have no blocks unless they send the marks themselves.
 
@@ -222,16 +222,16 @@ changing them. WSL, sh and shells reached over SSH have no blocks unless they se
 
 ## What is remembered
 
-One file, `trama/session.json`, in `%LOCALAPPDATA%` on Windows and in `$XDG_STATE_HOME` or
+One file, `kronidas/session.json`, in `%LOCALAPPDATA%` on Windows and in `$XDG_STATE_HOME` or
 `~/.local/state` elsewhere. It holds tab and group names, folders, shell names and the window's
 look. It never holds what was on the screen or what you typed, and running programs do not come
 back. It does not hold the state of programs either. Delete it to start over.
 
-The `trama/shell` folder beside it holds the start-up files Trama hands to bash and zsh. It writes them
-again when they are missing or changed.
+The `kronidas/shell` folder beside it holds the start-up files Kronidas hands to bash and zsh. It writes
+them again when they are missing or changed.
 
 The first window keeps the session. Others opened beside it start clean and are not remembered. A
-file Trama cannot understand is kept next to it as `session.json.unreadable`.
+file Kronidas cannot understand is kept next to it as `session.json.unreadable`.
 
 ## Build
 
@@ -253,13 +253,13 @@ Then, on any system:
 ```sh
 blood pkg fetch
 blood test
-blood build --release trama.main -o trama      # trama.exe on Windows
+blood build --release kronidas.main -o kronidas      # kronidas.exe on Windows
 ```
 
 On Windows the result works by itself. To print long output as fast as the download does, take
 `runtimes/win-x64/native/conpty.dll` and `build/native/runtimes/x64/OpenConsole.exe` from
 [Microsoft.Windows.Console.ConPTY 1.25.261218001](https://www.nuget.org/packages/Microsoft.Windows.Console.ConPTY/1.25.261218001),
-which is a zip file, and put both beside `trama.exe`.
+which is a zip file, and put both beside `kronidas.exe`.
 
 Blood is pre-alpha and changes without notice, so `package.blood` pins the exact version.
 
@@ -293,7 +293,7 @@ Blood is pre-alpha and changes without notice, so `package.blood` pins the exact
 | `src/view.blood` | Drawing |
 | `src/main.blood` | The window, its input, and the loop that feeds the panes |
 | `src/conpty.c` | Choosing between Microsoft's newer console and the one in Windows |
-| `src/console.c` | Printing the version and usage in the Windows console Trama was started from |
+| `src/console.c` | Printing the version and usage in the Windows console Kronidas was started from |
 
 ## License
 

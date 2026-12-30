@@ -1,5 +1,5 @@
 /// Groups each command with what it printed, from the marks shells leave in the text (OSC 133).
-namespace trama
+namespace kronidas
 
 /// A prompt, the command typed at it and its output. Rows count from the oldest line kept, so they
 /// change as old lines are dropped; `id` does not.

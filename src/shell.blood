@@ -1,7 +1,7 @@
 /// Which shells this computer has, and how to start each one inside a pane.
-namespace trama
+namespace kronidas
 
-/// What Trama knows how to ask to mark its commands and report its folder.
+/// What Kronidas knows how to ask to mark its commands and report its folder.
 @derive(Copy, Eq, Show)
 pub enum ShellKind { PowerShell, Bash, Zsh, Fish, Sh, CommandPrompt, Other }
 
@@ -13,16 +13,18 @@ pub struct Shell {
     pub login: bool
 }
 
-priv const HOOK_ENV: str = "TRAMA_SHELL_HOOK"
+priv const HOOK_ENV: str = "KRONIDAS_SHELL_HOOK"
+priv const LOGIN_ENV: str = "KRONIDAS_LOGIN"
+priv const ZDOTDIR_ENV: str = "KRONIDAS_ZDOTDIR"
 /// Runs the hook from the environment: no file on disk, and no execution policy to loosen.
-priv const POWER_SHELL_START: str = ". ([scriptblock]::Create($$env:TRAMA_SHELL_HOOK)); Remove-Item Env:TRAMA_SHELL_HOOK"
-priv const FISH_START: str = "printf '%s' \"$$TRAMA_SHELL_HOOK\" | source; set -e TRAMA_SHELL_HOOK"
+priv const POWER_SHELL_START: str = ". ([scriptblock]::Create($$env:KRONIDAS_SHELL_HOOK)); Remove-Item Env:KRONIDAS_SHELL_HOOK"
+priv const FISH_START: str = "printf '%s' \"$$KRONIDAS_SHELL_HOOK\" | source; set -e KRONIDAS_SHELL_HOOK"
 
-/// Installed shells, the one to start first. `TRAMA_SHELL` names a program to put ahead of all;
+/// Installed shells, the one to start first. `KRONIDAS_SHELL` names a program to put ahead of all;
 /// without it, `wanted` is a name from the list or a program. False when `wanted` is not there.
 pub fn find_shells(wanted: str) -> (Vec<Shell>, bool) needs { std.sys.Env, std.sys.Fs } {
     let all = installed_shells()
-    let own = std.sys.Env.var("TRAMA_SHELL") ?? ""
+    let own = std.sys.Env.var("KRONIDAS_SHELL") ?? ""
     let out: Vec<Shell> = []
     if !own.is_empty() { out.push(shell_for(own)) } else if !wanted.is_empty() {
         for i in 0..all.len() {
@@ -73,7 +75,7 @@ pub fn start_folder(folder: str, home: str) -> str needs { std.sys.Fs } {
 /// `hooks` is the folder `write_hooks` filled, or empty to leave bash and zsh as they are. `more` goes
 /// into the environment too.
 pub fn Shell.start(shell: Shell, cwd: str, size: vt.GridSize, hooks: str, more: [(str, str)]) -> ui.terminal.LocalSession needs { std.sys.Env, pty.PtySys, std.os.Libc } fails { std.sys.IoError } {
-    let env: Vec<(str, str)> = [("TERM_PROGRAM", "Trama"), ("TERM_PROGRAM_VERSION", VERSION)]
+    let env: Vec<(str, str)> = [("TERM_PROGRAM", "Kronidas"), ("TERM_PROGRAM_VERSION", VERSION)]
     for (name, value) in more { env.push((name.clone(), value.clone())) }
     let args: Vec<str> = if std.os.target() is .Windows && !shell.login { [] } else if shell.login { ["-l", "-i"] } else { ["-i"] }
     match shell.kind {
@@ -88,12 +90,12 @@ pub fn Shell.start(shell: Shell, cwd: str, size: vt.GridSize, hooks: str, more: 
         .Bash => {
             if !hooks.is_empty() {
                 args = ["--rcfile", "$hooks/bashrc", "-i"]
-                env.push(("TRAMA_LOGIN", if shell.login { "1" } else { "" }))
+                env.push((LOGIN_ENV, if shell.login { "1" } else { "" }))
             }
         }
         .Zsh => {
             if !hooks.is_empty() {
-                env.push(("TRAMA_ZDOTDIR", std.sys.Env.var("ZDOTDIR") ?? ""))
+                env.push((ZDOTDIR_ENV, std.sys.Env.var("ZDOTDIR") ?? ""))
                 env.push(("ZDOTDIR", "$hooks/zsh"))
             }
         }
@@ -264,37 +266,37 @@ pub fn marked_prompt(own: str) -> str {
 }
 
 /// Bash only takes a start-up file, so this one reads the user's own files first.
-priv const BASH_START: str = r##"# Written by Trama, which starts bash with this file. Changes are lost.
-if [ "${TRAMA_LOGIN:-}" = 1 ]; then
-    unset TRAMA_LOGIN
+priv const BASH_START: str = r##"# Written by Kronidas, which starts bash with this file. Changes are lost.
+if [ "${KRONIDAS_LOGIN:-}" = 1 ]; then
+    unset KRONIDAS_LOGIN
     [ -r /etc/profile ] && . /etc/profile
     if [ -r ~/.bash_profile ]; then . ~/.bash_profile
     elif [ -r ~/.bash_login ]; then . ~/.bash_login
     elif [ -r ~/.profile ]; then . ~/.profile
     fi
 else
-    unset TRAMA_LOGIN
+    unset KRONIDAS_LOGIN
     [ -r ~/.bashrc ] && . ~/.bashrc
 fi
 "##
 
 /// Zsh reads this instead of the user's file. It puts everything back, reads that file and adds the
 /// hook at the first prompt, once the user's own set-up is complete.
-priv const ZSH_START: str = r##"# Written by Trama, which starts zsh with this folder. Changes are lost.
-if [[ -n "${TRAMA_ZDOTDIR:-}" ]]; then export ZDOTDIR="$TRAMA_ZDOTDIR"; else unset ZDOTDIR; fi
-unset TRAMA_ZDOTDIR
+priv const ZSH_START: str = r##"# Written by Kronidas, which starts zsh with this folder. Changes are lost.
+if [[ -n "${KRONIDAS_ZDOTDIR:-}" ]]; then export ZDOTDIR="$KRONIDAS_ZDOTDIR"; else unset ZDOTDIR; fi
+unset KRONIDAS_ZDOTDIR
 [[ -r "${ZDOTDIR:-$HOME}/.zshenv" ]] && source "${ZDOTDIR:-$HOME}/.zshenv"
 [[ -o interactive ]] || return 0
 typeset -ga precmd_functions
-precmd_functions+=(__trama_start)
-__trama_start() {
-precmd_functions=(${precmd_functions:#__trama_start})
-unfunction __trama_start
-__trama_hook
-unfunction __trama_hook
+precmd_functions+=(__kronidas_start)
+__kronidas_start() {
+precmd_functions=(${precmd_functions:#__kronidas_start})
+unfunction __kronidas_start
+__kronidas_hook
+unfunction __kronidas_hook
 __blood_term_precmd
 }
-__trama_hook() {
+__kronidas_hook() {
 "##
 
 /// Writes the start-up files bash and zsh need into `dir`. False when that cannot be done.
@@ -315,7 +317,7 @@ fn write_if_changed(path: str, text: str) needs { std.sys.Fs } fails { std.sys.I
     if old != text { std.sys.Fs.write(path, std.bytes.of_str(text))? }
 }
 
-/// Trama's child processes, on Linux. Comparing the list before and after a shell starts finds the
+/// Kronidas's child processes, on Linux. Comparing the list before and after a shell starts finds the
 /// shell, which the terminal session does not name.
 pub fn children() -> Vec<str> needs { std.sys.Fs } {
     let out: Vec<str> = []

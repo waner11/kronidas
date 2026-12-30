@@ -1,6 +1,6 @@
 /// The program: one window, and a loop in one thread that moves bytes between shells and panes. Only
 /// files and the sessions of agents are looked for in others.
-namespace trama
+namespace kronidas
 
 pub const VERSION: str = "0.1.0"
 
@@ -121,11 +121,11 @@ pub fn main() -> u8 {
     } {
         let args = std.os.args()
         if args.len() > 0 && args[0] == "--version" {
-            say("trama $VERSION")
+            say("kronidas $VERSION")
             return 0
         }
         if args.len() > 0 && args[0].starts_with("-") {
-            say("trama $VERSION\n\nusage: trama [FOLDER]\n\nTRAMA_SHELL names the shell to start instead of the usual one.\nSettings: ${settings_file()}")
+            say("kronidas $VERSION\n\nusage: kronidas [FOLDER]\n\nKRONIDAS_SHELL names the shell to start instead of the usual one.\nSettings: ${settings_file()}")
             return if args[0] == "--help" { 0 } else { 2 }
         }
         std.sys.Process.ignore_sigpipe()
@@ -136,11 +136,11 @@ pub fn main() -> u8 {
 /// Empty when the system names no folder for settings.
 fn settings_file() -> str needs { std.sys.Env } {
     let .Some(dir) = std.sys.config_dir() else { return "" }
-    if std.os.target() is .Windows { "$dir\\trama\\settings.toml" } else { std.path.join(dir, "trama/settings.toml") }
+    if std.os.target() is .Windows { "$dir\\kronidas\\settings.toml" } else { std.path.join(dir, "kronidas/settings.toml") }
 }
 
 extern service ConsoleSys {
-    @target(os = "windows") fn use_parent_console() -> i32 = "trama_use_parent_console";
+    @target(os = "windows") fn use_parent_console() -> i32 = "kronidas_use_parent_console";
 }
 
 fn say(text: str) needs { std.sys.Stdio, ConsoleSys } {
@@ -150,7 +150,7 @@ fn say(text: str) needs { std.sys.Stdio, ConsoleSys } {
 
 fn run(folder: str) -> u8 needs { DesktopSys, std.sys.Env, std.sys.Fs, std.sys.Stdio, std.sys.Process, std.sys.Clock, std.sys.Threads, std.os.Libc, pty.PtySys, ui.WindowHost } {
     let state_dir = std.sys.state_dir()
-    let hooks = std.path.join(state_dir ?? "", "trama/shell").replace("\\", "/")
+    let hooks = std.path.join(state_dir ?? "", "kronidas/shell").replace("\\", "/")
     if state_dir is .None || !write_hooks(hooks) { hooks = "" }
     let (store, lock) = Store.open(state_dir)
     let saved = store.load() ?? Session {}
@@ -161,7 +161,7 @@ fn run(folder: str) -> u8 needs { DesktopSys, std.sys.Env, std.sys.Fs, std.sys.S
     let settings = try { Settings.parse(settings_text, mac)? } catch { Unreadable { why } => Settings { problems: [why], ..Settings.usual(mac) } }
     let sh = open_window(w, h, settings.dark)
     if !sh.is_open() {
-        std.sys.Stdio.eprintln("trama: could not open a window")
+        std.sys.Stdio.eprintln("kronidas: could not open a window")
         drop_lock(move lock)
         return 1
     }
@@ -1203,7 +1203,7 @@ fn is_alt_text(ev: ui.engine.HostEvent) -> bool {
     ev.kind == ui.engine.EV_TEXT && std.os.target() is .Linux && ui.terminal.mods_from_host_for(ev.mods, ui.terminal.HostPlatform.current()).alt
 }
 
-/// What an event types into Trama's own boxes; text still being composed adds nothing.
+/// What an event types into Kronidas's own boxes; text still being composed adds nothing.
 fn App.typed_text(app: App, ev: ui.engine.HostEvent) -> str needs { ui.WindowHost } {
     if is_alt_text(ev) { return "" }
     if ev.kind == ui.engine.EV_TEXT { if ev.b >= 32 && ev.b != 127 { std.text.from_scalar(ev.b.to_u32()) } else { "" } }
@@ -1598,7 +1598,7 @@ fn App.frame(mut app: App, now: u64) needs { std.sys.Env, std.sys.Fs, std.sys.Pr
             app.model.picker = .Some(move p)
         }
         app.fit_panes(now)
-        let title = "${app.model.tab_label(app.model.ws.tabs[app.model.ws.active])} - Trama"
+        let title = "${app.model.tab_label(app.model.ws.tabs[app.model.ws.active])} - Kronidas"
         if title != app.title {
             let _ = app.sh.set_title(title)
             app.title = title

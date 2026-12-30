@@ -1,4 +1,4 @@
-namespace trama
+namespace kronidas
 
 test "a name can only be typed for a tab or a group that is still open" {
     let ws = Workspace.new()

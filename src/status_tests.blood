@@ -1,4 +1,4 @@
-namespace trama
+namespace kronidas
 
 /// An empty `id` or `kind` leaves that field out, as a program does.
 priv fn report_fields(id: str, kind: str) -> Vec<vt.KittyKv> {

@@ -1,4 +1,4 @@
-# Builds and tests Trama on Windows and Linux, and keeps the results as downloads of the run.
+# Builds and tests Kronidas on Windows and Linux, and keeps the results as downloads of the run.
 # It publishes no release.
 name: Build
 
@@ -59,28 +59,28 @@ jobs:
       - run: blood pkg fetch
       - run: blood check
       - run: blood test
-      - run: blood build --release trama.main -o trama.exe
+      - run: blood build --release kronidas.main -o kronidas.exe
 
       - name: Package
         run: |
-          mkdir trama-windows-x64
-          cp trama.exe LICENSE THIRD_PARTY.md trama-windows-x64
-          cp "$RUNNER_TEMP/blood/THIRD-PARTY-NOTICES.md" trama-windows-x64/BLOOD-NOTICES.md
-          # Trama looks for these two beside itself, and uses the console in Windows without them.
-          cp "$RUNNER_TEMP/console/runtimes/win-x64/native/conpty.dll" trama-windows-x64
-          cp "$RUNNER_TEMP/console/build/native/runtimes/x64/OpenConsole.exe" trama-windows-x64
-          cp "$RUNNER_TEMP/console-notice.md" trama-windows-x64/CONSOLE-NOTICES.md
-          7z a -bso0 trama-windows-x64.zip trama-windows-x64
+          mkdir kronidas-windows-x64
+          cp kronidas.exe LICENSE THIRD_PARTY.md kronidas-windows-x64
+          cp "$RUNNER_TEMP/blood/THIRD-PARTY-NOTICES.md" kronidas-windows-x64/BLOOD-NOTICES.md
+          # Kronidas looks for these two beside itself, and uses the console in Windows without them.
+          cp "$RUNNER_TEMP/console/runtimes/win-x64/native/conpty.dll" kronidas-windows-x64
+          cp "$RUNNER_TEMP/console/build/native/runtimes/x64/OpenConsole.exe" kronidas-windows-x64
+          cp "$RUNNER_TEMP/console-notice.md" kronidas-windows-x64/CONSOLE-NOTICES.md
+          7z a -bso0 kronidas-windows-x64.zip kronidas-windows-x64
 
       - name: Use the window
         shell: pwsh
         run: |
-          tools/smoke.ps1 trama-windows-x64/trama.exe
-          tools/smoke.ps1 trama.exe # without Microsoft's console beside it
+          tools/smoke.ps1 kronidas-windows-x64/kronidas.exe
+          tools/smoke.ps1 kronidas.exe # without Microsoft's console beside it
 
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          path: trama-windows-x64.zip
+          path: kronidas-windows-x64.zip
           archive: false
           if-no-files-found: error
 
@@ -120,26 +120,26 @@ jobs:
       - run: blood pkg fetch
       - run: blood check
       - run: blood test
-      - run: blood build --release trama.main -o trama
+      - run: blood build --release kronidas.main -o kronidas
 
       - name: Package
         run: |
-          mkdir trama-linux-x64
-          cp trama LICENSE THIRD_PARTY.md trama-linux-x64
-          cp "$RUNNER_TEMP/blood/THIRD-PARTY-NOTICES.md" trama-linux-x64/BLOOD-NOTICES.md
-          # Trama looks for this library beside itself, so nobody has to install it.
-          cp /usr/local/lib/libwgpu_native.so trama-linux-x64
-          patchelf --set-rpath '$ORIGIN' trama-linux-x64/trama
-          tar -czf trama-linux-x64.tar.gz trama-linux-x64
+          mkdir kronidas-linux-x64
+          cp kronidas LICENSE THIRD_PARTY.md kronidas-linux-x64
+          cp "$RUNNER_TEMP/blood/THIRD-PARTY-NOTICES.md" kronidas-linux-x64/BLOOD-NOTICES.md
+          # Kronidas looks for this library beside itself, so nobody has to install it.
+          cp /usr/local/lib/libwgpu_native.so kronidas-linux-x64
+          patchelf --set-rpath '$ORIGIN' kronidas-linux-x64/kronidas
+          tar -czf kronidas-linux-x64.tar.gz kronidas-linux-x64
 
       - name: Use the window
         run: |
           sudo rm /usr/local/lib/libwgpu_native.so && sudo ldconfig
-          ldd trama-linux-x64/trama
-          tools/smoke.sh trama-linux-x64/trama
+          ldd kronidas-linux-x64/kronidas
+          tools/smoke.sh kronidas-linux-x64/kronidas
 
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          path: trama-linux-x64.tar.gz
+          path: kronidas-linux-x64.tar.gz
           archive: false
           if-no-files-found: error

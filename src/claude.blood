@@ -1,5 +1,5 @@
 /// Finds what Claude Code keeps on the disk: where its sessions are and what the file of each says.
-namespace trama
+namespace kronidas
 
 /// Where Claude Code keeps its files. `config` is what `CLAUDE_CONFIG_DIR` says.
 pub fn claude_folder(config: str, home: str) -> str {

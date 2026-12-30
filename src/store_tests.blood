@@ -1,13 +1,13 @@
-namespace trama
+namespace kronidas
 
 // The path is written the way settings_file writes it on each system.
 priv fn settings_in(root: str) -> str {
-    if std.os.target() is .Windows { "$root\\trama\\settings.toml" } else { "$root/trama/settings.toml" }
+    if std.os.target() is .Windows { "$root\\kronidas\\settings.toml" } else { "$root/kronidas/settings.toml" }
 }
 
 test "the settings file is made together with its folder" {
     provide { std.sys.SystemEnv, std.sys.SystemFs } {
-        let t = std.r#test.TempDir.with_prefix("trama")?
+        let t = std.r#test.TempDir.with_prefix("kronidas")?
         defer std.r#test.TempDir.close_quiet(move t)
         let path = settings_in(t.path())
         assert make_settings(path, "# new")
@@ -17,9 +17,9 @@ test "the settings file is made together with its folder" {
 
 test "the settings file is made in a folder that is already there" {
     provide { std.sys.SystemEnv, std.sys.SystemFs } {
-        let t = std.r#test.TempDir.with_prefix("trama")?
+        let t = std.r#test.TempDir.with_prefix("kronidas")?
         defer std.r#test.TempDir.close_quiet(move t)
-        std.sys.Fs.make_dir_all(t.join("trama")?)?
+        std.sys.Fs.make_dir_all(t.join("kronidas")?)?
         let path = settings_in(t.path())
         assert make_settings(path, "# new")
         assert std.sys.Fs.read_text(path)? == "# new"
@@ -28,9 +28,9 @@ test "the settings file is made in a folder that is already there" {
 
 test "a settings file that exists is left as it is" {
     provide { std.sys.SystemEnv, std.sys.SystemFs } {
-        let t = std.r#test.TempDir.with_prefix("trama")?
+        let t = std.r#test.TempDir.with_prefix("kronidas")?
         defer std.r#test.TempDir.close_quiet(move t)
-        std.sys.Fs.make_dir_all(t.join("trama")?)?
+        std.sys.Fs.make_dir_all(t.join("kronidas")?)?
         let path = settings_in(t.path())
         std.sys.Fs.write(path, std.bytes.of_str("# mine"))?
         assert make_settings(path, "# new")
@@ -40,12 +40,24 @@ test "a settings file that exists is left as it is" {
 
 test "no settings file is made where there is no room for its folder" {
     provide { std.sys.SystemEnv, std.sys.SystemFs } {
-        let t = std.r#test.TempDir.with_prefix("trama")?
+        let t = std.r#test.TempDir.with_prefix("kronidas")?
         defer std.r#test.TempDir.close_quiet(move t)
-        let file = t.join("trama")?
+        let file = t.join("kronidas")?
         std.sys.Fs.write(file, std.bytes.of_str("in the way"))?
         assert !make_settings(settings_in(t.path()), "# new")
         assert std.sys.Fs.read_text(file)? == "in the way"
         assert !make_settings("", "# new")
+    }
+}
+
+test "the session is kept in the folder of the program" {
+    provide { std.sys.SystemEnv, std.sys.SystemFs } {
+        let t = std.r#test.TempDir.with_prefix("kronidas")?
+        defer std.r#test.TempDir.close_quiet(move t)
+        let (store, lock) = Store.open(.Some(t.path()))
+        drop_lock(move lock)
+        assert store.writable
+        assert store.path.replace("\\", "/").ends_with("/kronidas/session.json")
+        assert std.sys.Fs.exists(t.join("kronidas/lock")?)?
     }
 }

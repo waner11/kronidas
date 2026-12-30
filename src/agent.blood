@@ -1,6 +1,6 @@
 /// What the sessions of any agent need: one search over them, the command that resumes one and the
 /// folder it needs. Their files are another program's, so a title is only shown and a folder only opened.
-namespace trama
+namespace kronidas
 
 @derive(Copy, Eq, Hash) pub enum Agent { Claude, Codex }
 

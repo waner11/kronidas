@@ -1,6 +1,6 @@
 /// Finds what Codex keeps on the disk: where its sessions are, their names and what the start of the
 /// file of each says.
-namespace trama
+namespace kronidas
 
 /// Where Codex keeps its files. `home_set` is what `CODEX_HOME` says.
 pub fn codex_folder(home_set: str, home: str) -> str {
@@ -8,7 +8,7 @@ pub fn codex_folder(home_set: str, home: str) -> str {
 }
 
 /// `home_set` in full, when it is a path that depends on where it is read. Codex reads it in the folder
-/// where a session is resumed, which is not the one Trama runs in.
+/// where a session is resumed, which is not the one Kronidas runs in.
 pub fn full_codex_home(home_set: str, windows: bool) -> Option<str> needs { std.sys.Fs } {
     if home_set.is_empty() || is_whole_path(home_set, windows) { return .None }
     let full = std.sys.Fs.resolve(home_set) catch { std.sys.IoError { .. } => { return .None } }

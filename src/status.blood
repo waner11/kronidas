@@ -1,6 +1,6 @@
 /// What the programs in a pane report about themselves, and which report matters most.
 /// Only the state and, for a wait, the need are kept: nothing else a program writes.
-namespace trama
+namespace kronidas
 
 @derive(Copy, Eq, Show)
 pub enum Need { Permission, Question, SignIn, Unsaid }

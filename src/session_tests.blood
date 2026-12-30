@@ -1,4 +1,4 @@
-namespace trama
+namespace kronidas
 
 priv fn model(ws: Workspace) -> Model {
     let waiting: Vec<Waiting> = []

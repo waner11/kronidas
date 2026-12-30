@@ -1,5 +1,5 @@
 name: Bug report
-description: Something in Trama does not work as it should
+description: Something in Kronidas does not work as it should
 labels: [bug]
 body:
   - type: markdown
@@ -29,8 +29,8 @@ body:
   - type: input
     id: version
     attributes:
-      label: Trama version
-      description: What `trama --version` prints. If you built it yourself, add the commit.
+      label: Kronidas version
+      description: What `kronidas --version` prints. If you built it yourself, add the commit.
       placeholder: 0.1.0 (d34d80a)
     validations:
       required: true

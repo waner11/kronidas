@@ -1,7 +1,7 @@
 /// What a person chose in `settings.toml`: colors, font, shell and shortcuts. This file only reads
 /// text; `store.blood` finds the file. A setting that makes no sense keeps its usual value and is
 /// reported in `problems`, so one mistake never costs the rest.
-namespace trama
+namespace kronidas
 
 pub struct Settings {
     pub theme: ui.terminal.Theme
@@ -185,7 +185,7 @@ fn Settings.read_keys(mut s: Settings, v: toml.Value, mac: bool) {
     s.keys = move own
 }
 
-priv const TEMPLATE: str = r##"# Trama settings. Changes apply when this file is saved.
+priv const TEMPLATE: str = r##"# Kronidas settings. Changes apply when this file is saved.
 # A line that starts with # is off: delete the # to use it.
 
 # "dark" or "light".

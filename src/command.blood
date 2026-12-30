@@ -1,5 +1,5 @@
 /// Everything the user can ask for, whichever way they ask: a click, a menu or a shortcut.
-namespace trama
+namespace kronidas
 
 @derive(Copy, Eq, Show)
 pub enum Command {

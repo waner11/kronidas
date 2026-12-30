@@ -1,6 +1,6 @@
 /// The window's contents as plain data: groups of tabs, and each tab's tree of split panes.
 /// Nothing here draws, reads a clock or talks to a shell, so every rule is tested directly.
-namespace trama
+namespace kronidas
 
 @derive(Copy, Eq, Hash, Show) pub struct TabId { pub raw: u64 }
 @derive(Copy, Eq, Hash, Show) pub struct GroupId { pub raw: u64 }

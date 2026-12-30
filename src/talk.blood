@@ -1,6 +1,6 @@
 /// Finds words in the conversation of a session. Its file can have gigabytes that are no conversation,
 /// so it is read in pieces and only the line being read is kept.
-namespace trama
+namespace kronidas
 
 /// The longest line that is kept, without what its pictures hold. Longer ones hold what tools gave, and
 /// are passed over.

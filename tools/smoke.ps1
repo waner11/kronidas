@@ -1,4 +1,4 @@
-# Checks that Trama prints its version and usage in PowerShell and cmd, then opens it, types a command
+# Checks that Kronidas prints its version and usage in PowerShell and cmd, then opens it, types a command
 # into it and closes it. Also checks that it uses the console beside it, or the one in Windows when
 # there is none.
 # usage: tools/smoke.ps1 PROGRAM
@@ -6,17 +6,17 @@ param([Parameter(Mandatory)][string]$Program)
 $ErrorActionPreference = 'Stop'
 Add-Type -Namespace Native -Name Window -MemberDefinition '[DllImport("user32.dll")] public static extern bool PostMessage(IntPtr window, uint message, IntPtr w, IntPtr l);'
 $Program = (Resolve-Path $Program).Path
-$work = Join-Path ([IO.Path]::GetTempPath()) "trama-smoke-$PID"
+$work = Join-Path ([IO.Path]::GetTempPath()) "kronidas-smoke-$PID"
 New-Item -ItemType Directory $work | Out-Null
-$before = $env:APPDATA, $env:LOCALAPPDATA, $env:TRAMA_SHELL
-$trama = $null
+$before = $env:APPDATA, $env:LOCALAPPDATA, $env:KRONIDAS_SHELL
+$kronidas = $null
 $consoles = @()
-# Runs in a PowerShell with a console of its own, so it can read back what Trama printed on the screen.
+# Runs in a PowerShell with a console of its own, so it can read back what Kronidas printed on the screen.
 $inConsole = @'
 param([string]$Program, [string]$Result)
 $ErrorActionPreference = 'Stop'
-$version = 'trama \d'
-$usage = 'usage: trama \[FOLDER\]'
+$version = 'kronidas \d'
+$usage = 'usage: kronidas \[FOLDER\]'
 $piped = "$Result.piped"
 $file = "$Result.file"
 $shell = "PowerShell $($PSVersionTable.PSVersion)"
@@ -79,7 +79,7 @@ if (!$failed) { $failed = 'ok' }
 Set-Content -Path $Result -Value $failed
 '@
 try {
-    $env:APPDATA = "$work\config"; $env:LOCALAPPDATA = "$work\state"; $env:TRAMA_SHELL = 'cmd.exe'
+    $env:APPDATA = "$work\config"; $env:LOCALAPPDATA = "$work\state"; $env:KRONIDAS_SHELL = 'cmd.exe'
     Set-Content -Path "$work\console.ps1" -Value $inConsole
     $results = "$work\powershell.txt", "$work\pwsh.txt"
     foreach ($i in 0, 1) {
@@ -100,30 +100,30 @@ try {
     $bytes = [IO.File]::ReadAllBytes($Program)
     $subsystem = [BitConverter]::ToUInt16($bytes, [BitConverter]::ToInt32($bytes, 0x3C) + 24 + 68)
     if ($subsystem -ne 2) { throw "expected a window program (subsystem 2), found subsystem $subsystem" }
-    $trama = Start-Process $Program -ArgumentList "`"$work`"" -PassThru -RedirectStandardError "$work\log.txt"
-    $null = $trama.Handle # or the exit code is lost
-    for ($i = 0; $i -lt 300 -and !$trama.HasExited -and !$trama.MainWindowHandle; $i++) { Start-Sleep -Milliseconds 100; $trama.Refresh() }
-    if ($trama.HasExited -or !$trama.MainWindowHandle) { throw 'no window' }
+    $kronidas = Start-Process $Program -ArgumentList "`"$work`"" -PassThru -RedirectStandardError "$work\log.txt"
+    $null = $kronidas.Handle # or the exit code is lost
+    for ($i = 0; $i -lt 300 -and !$kronidas.HasExited -and !$kronidas.MainWindowHandle; $i++) { Start-Sleep -Milliseconds 100; $kronidas.Refresh() }
+    if ($kronidas.HasExited -or !$kronidas.MainWindowHandle) { throw 'no window' }
     Start-Sleep 3
-    foreach ($c in 'echo typed> done.txt'.ToCharArray()) { [void][Native.Window]::PostMessage($trama.MainWindowHandle, 0x102, [int]$c, 1); Start-Sleep -Milliseconds 20 }
-    [void][Native.Window]::PostMessage($trama.MainWindowHandle, 0x100, 13, 0x1C0001)
+    foreach ($c in 'echo typed> done.txt'.ToCharArray()) { [void][Native.Window]::PostMessage($kronidas.MainWindowHandle, 0x102, [int]$c, 1); Start-Sleep -Milliseconds 20 }
+    [void][Native.Window]::PostMessage($kronidas.MainWindowHandle, 0x100, 13, 0x1C0001)
     for ($i = 0; $i -lt 100 -and !(Test-Path "$work\done.txt"); $i++) { Start-Sleep -Milliseconds 100 }
     if (!(Test-Path "$work\done.txt")) { throw 'the shell did not get the command' }
     $console = if (Test-Path (Join-Path (Split-Path $Program) 'conpty.dll')) { 'OpenConsole.exe' } else { 'conhost.exe' }
-    $children = (Get-CimInstance Win32_Process -Filter "ParentProcessId=$($trama.Id)").Name
+    $children = (Get-CimInstance Win32_Process -Filter "ParentProcessId=$($kronidas.Id)").Name
     if ($children -notcontains $console) { throw "expected $console, found $children" }
-    [void]$trama.CloseMainWindow()
-    if (!$trama.WaitForExit(10000)) { throw 'it did not close' }
-    if ($trama.ExitCode) { throw "it ended with code $($trama.ExitCode)" }
+    [void]$kronidas.CloseMainWindow()
+    if (!$kronidas.WaitForExit(10000)) { throw 'it did not close' }
+    if ($kronidas.ExitCode) { throw "it ended with code $($kronidas.ExitCode)" }
     "ok: the version and usage printed in PowerShell and cmd; the window opened, ran a command in $console and closed"
 } catch {
     "FAILED: $_"
     if (Test-Path "$work\log.txt") { Get-Content "$work\log.txt" }
     exit 1
 } finally {
-    if ($trama -and !$trama.HasExited) { $trama.Kill() }
+    if ($kronidas -and !$kronidas.HasExited) { $kronidas.Kill() }
     foreach ($p in $consoles) { if (!$p.HasExited) { $p.Kill() } }
-    $env:APPDATA, $env:LOCALAPPDATA, $env:TRAMA_SHELL = $before
+    $env:APPDATA, $env:LOCALAPPDATA, $env:KRONIDAS_SHELL = $before
     Start-Sleep -Milliseconds 500 # the shell lets go of the folder
     Remove-Item -Recurse -Force $work -ErrorAction SilentlyContinue
 }

@@ -1,4 +1,4 @@
-namespace trama
+namespace kronidas
 
 priv const CODEX_HEAD: str = r#"{"timestamp":"t","type":"session_meta","payload":{"id":"x","cwd":"/w","source":"cli"}}"#
 

@@ -1,5 +1,5 @@
 /// Where the prompt is, what it says and how much room the screen leaves, so it can be drawn low.
-namespace trama
+namespace kronidas
 
 /// How many rows the screen can be drawn lower. Nothing when rows start at the top.
 pub fn free_rows(t: vt.Terminal, s: vt.Snapshot, low: bool, pictures: u64, fits: u64) -> Option<u64> {

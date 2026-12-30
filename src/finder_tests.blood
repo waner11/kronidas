@@ -1,4 +1,4 @@
-namespace trama
+namespace kronidas
 
 /// What the thread answers, up to the end of ask `number`, or to 10 s without any answer.
 priv fn answers_until(f: Finder, number: u64) -> Vec<FileAnswer> {

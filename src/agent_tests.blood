@@ -1,4 +1,4 @@
-namespace trama
+namespace kronidas
 
 /// The invented id that ends in `n`, which is from 0 to 9.
 priv fn made_id(n: u64) -> str { "0b9c1f52-7a3e-4d18-9c60-5f2e8a1b7d3$n" }

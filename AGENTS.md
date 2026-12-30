@@ -1,10 +1,10 @@
-# Trama
+# Kronidas
 
 A terminal written in Blood 0.0.24 (pinned in `package.blood`). Read `README.md` for what each file
 does.
 
 - Before finishing: `blood test`, `blood check`, `blood lint`, then
-  `blood build --release trama.main -o trama.exe` and use the window. Tests do not cover drawing or
+  `blood build --release kronidas.main -o kronidas.exe` and use the window. Tests do not cover drawing or
   real shells.
 - `.github/workflows/build.yml` repeats the check, tests and release build on Windows and Linux, then
   `tools/smoke.*` opens the packaged program and runs a command in it. Lint is left out because its
@@ -33,8 +33,8 @@ does.
   by name, never run from the file. Never save terminal output. Change `SESSION_VERSION` when old
   files would be misread.
 - `settings.toml` belongs to the person: make it when they ask and there is none, never write to one that
-  exists. A bad value keeps its usual one and adds to `problems`; it never stops Trama or the other
-  settings. A new action needs only a line in `actions`, which also feeds the file Trama makes and
+  exists. A bad value keeps its usual one and adds to `problems`; it never stops Kronidas or the other
+  settings. A new action needs only a line in `actions`, which also feeds the file Kronidas makes and
   the command palette.
 - When trying the window, point `LOCALAPPDATA` and `APPDATA` (or `XDG_STATE_HOME` and
   `XDG_CONFIG_HOME`) at scratch folders so your own session and settings are left alone. A program

@@ -1,4 +1,4 @@
-namespace trama
+namespace kronidas
 
 test "a path's last part works for every system" {
     assert file_name("C:\\Users\\me\\code") == "code"
@@ -27,6 +27,18 @@ test "a program's name says which kind of shell it is" {
 
 test "the PowerShell hook suits old versions of PSReadLine" {
     assert power_shell_hook().contains("Where-Object { $$_.Key -eq 'Enter' }") && !power_shell_hook().contains("Handler -Key Enter -E")
+}
+
+test "PowerShell and fish read the hook from the variable it is put in" {
+    assert POWER_SHELL_START.contains("$$env:$HOOK_ENV)") && POWER_SHELL_START.ends_with("Env:$HOOK_ENV")
+    assert FISH_START.contains("\"$$$HOOK_ENV\"") && FISH_START.ends_with("set -e $HOOK_ENV")
+}
+
+test "bash and zsh read their start-up variables under the names they are given" {
+    assert BASH_START.contains("if [ \"$${$LOGIN_ENV:-}\" = 1 ]; then\n    unset $LOGIN_ENV\n")
+    assert BASH_START.contains("else\n    unset $LOGIN_ENV\n")
+    assert ZSH_START.contains("if [[ -n \"$${$ZDOTDIR_ENV:-}\" ]]; then export ZDOTDIR=\"$$$ZDOTDIR_ENV\";")
+    assert ZSH_START.contains("\nunset $ZDOTDIR_ENV\n")
 }
 
 test "Command Prompt keeps its own prompt between the marks" {

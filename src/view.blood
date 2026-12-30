@@ -1,5 +1,5 @@
 /// Draws a `Model`. Positions come from `layout.blood`; this file only decides how things look.
-namespace trama
+namespace kronidas
 
 pub struct Pane {
     pub id: PaneId
@@ -357,7 +357,7 @@ fn draw_strip(m: Model, p: Palette, mut v: ui.View<Command>) {
     fill(mut v, "strip_edge", 0, edge, p.line, 0.0)
     if m.strip == .Vertical && name_rect(m.side_w) is .Some(at) {
         place(mut v, "brand", 0, at, ui.StyleId.none()) { mut v =>
-            line(mut v, "name", "Trama", 13.0, ui.FACE_SEMIBOLD, p.muted, at.w, HEAD_H)
+            line(mut v, "name", "Kronidas", 13.0, ui.FACE_SEMIBOLD, p.muted, at.w, HEAD_H)
         }
     }
     let slots = m.slots()

@@ -1,4 +1,4 @@
-namespace trama
+namespace kronidas
 
 priv fn usual_picker() -> Picker { Picker.new(false, usual_keys(false)) }
 

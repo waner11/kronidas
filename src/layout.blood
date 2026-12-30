@@ -1,6 +1,6 @@
 /// Where everything goes, in points: split panes, their dividers, and the tab strip in both
 /// orientations. Drawing and pointer hits read the same rectangles, so they cannot disagree.
-namespace trama
+namespace kronidas
 
 @derive(Copy, Eq, Show)
 pub struct Rect { pub x: f32, pub y: f32, pub w: f32, pub h: f32 }
@@ -156,8 +156,9 @@ pub fn content_rect(strip: Strip, side_w: f32, w: f32, h: f32) -> Rect {
 /// buttons leave no room for the whole word.
 pub fn name_rect(side_w: f32) -> Option<Rect> {
     let room = side_w - 8.0 - TOOLS.to_f32() * (BUTTON + 2.0) - 14.0
-    // "Trama" is about 36 points wide at the size `draw_strip` gives it, plus 6 of air. Keep them in step.
-    if room < 42.0 { return .None }
+    // "Kronidas" takes up to 65 points at the size `draw_strip` gives it, with DejaVu Sans on Linux,
+    // and there are 6 of air. Change this limit and the word in `draw_strip` together.
+    if room < 71.0 { return .None }
     .Some(Rect { x: 14.0, y: 0.0, w: std.f32.min(80.0, room), h: HEAD_H })
 }
 

@@ -1,4 +1,4 @@
-namespace trama
+namespace kronidas
 
 /// What is written for `path`, or `—` when it is not listed.
 priv fn written(path: str, kind: ShellKind) -> str { typed_path(path, kind) ?? "—" }
