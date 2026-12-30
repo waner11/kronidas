@@ -1,0 +1,22 @@
+/// What a paste adds to a name being typed or to the text of a box, which have one line.
+namespace kronidas
+
+/// The most bytes one paste adds, enough for a long path.
+priv const PASTE_MOST: u64 = 1000
+
+/// `copied` on one line, without control characters and cut between two letters when it is long.
+pub fn pasted_text(copied: str) -> str {
+    let out = ""
+    let at: u64 = 0
+    while at < copied.len() {
+        // A letter with its accents, a joined emoji, or both characters of a Windows line break.
+        let end = std.text.next_grapheme(copied, at)
+        let c = std.text.scalar_at(copied, at)
+        let breaks = (c >= 9 && c <= 13) || c == 0x85 || c == 0x2028 || c == 0x2029
+        let adds = if breaks { " " } else if is_hidden(c) { "" } else { copied[at..end].clone() }
+        if out.len() + adds.len() > PASTE_MOST { break }
+        out.push(adds)
+        at = end
+    }
+    out
+}

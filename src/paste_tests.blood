@@ -1,0 +1,51 @@
+namespace kronidas
+
+test "a paste is one line" {
+    assert pasted_text("a\tb") == "a b"
+    assert pasted_text("a\nb") == "a b"
+    assert pasted_text("a\rb") == "a b"
+    assert pasted_text("a\r\nb") == "a b"
+    let breaks: [u32] = [11, 12, 0x85, 0x2028, 0x2029]
+    for c in breaks { assert pasted_text("a${std.text.from_scalar(c)}b") == "a b" }
+    assert pasted_text("a\n\nb") == "a  b"
+    assert pasted_text("WI 42\r\n") == "WI 42 "
+    let dropped: [u32] = [0, 7, 27, 127, 0x9B, 0x202E, 0xFFFD]
+    for c in dropped { assert pasted_text("a${std.text.from_scalar(c)}b") == "ab" }
+    for kept in ["a  b", "ñ", "日本", "ctrl+v"] { assert pasted_text(kept) == kept }
+}
+
+test "a long paste is cut between letters" {
+    assert pasted_text(std.text.repeat("a", 1200)) == std.text.repeat("a", 1000)
+    let two = std.text.from_scalar(0xE9)
+    assert pasted_text(std.text.repeat(two, 600)) == std.text.repeat(two, 500)
+    let most_of = std.text.repeat("a", 999)
+    assert pasted_text("$most_of$two") == most_of
+
+    let joiner = std.text.from_scalar(0x200D)
+    let man = std.text.from_scalar(0x1F468)
+    let woman = std.text.from_scalar(0x1F469)
+    let girl = std.text.from_scalar(0x1F467)
+    let family = "$man$joiner$woman$joiner$girl"
+    let before_family = std.text.repeat("a", 990)
+    assert pasted_text("$before_family${family}b") == before_family
+
+    // One letter of three bytes: an e and the accent that joins it.
+    let accent = std.text.from_scalar(0x301)
+    let joined = "e$accent"
+    let no_room = std.text.repeat("a", 998)
+    assert pasted_text("$no_room$joined") == no_room
+    let room = std.text.repeat("a", 997)
+    assert pasted_text("$room$joined") == "$room$joined"
+
+    // Two bytes in the text, but only one as a space.
+    assert pasted_text("$most_of\r\nb") == "$most_of "
+    let full = std.text.repeat("a", 1000)
+    assert pasted_text("$full\nb") == full
+    assert pasted_text("$full${std.text.from_scalar(7)}b") == full
+    assert pasted_text("xa${std.text.repeat(accent, 600)}b") == "x"
+}
+
+test "nothing worth pasting gives nothing" {
+    assert pasted_text("") == ""
+    assert pasted_text("${std.text.from_scalar(7)}${std.text.from_scalar(27)}") == ""
+}
