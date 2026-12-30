@@ -30,6 +30,7 @@ A light terminal with vertical and horizontal tabs, tab groups and split panes, 
 - A mark on each tab whose program says that it works, waits for you, is done or failed, as Claude
   Code and Codex do. Neither has been seen doing so on Linux yet.
 - One shortcut goes to the next agent that needs you, in any tab.
+- On Windows, the taskbar button flashes when an agent needs you while you use another program.
 - New tabs and panes open in the folder you are in. WSL, and plain sh outside Linux, do not report it.
 - Your tabs, groups, panes, folders, text size and layout come back when you reopen it. Each shell
   starts when you first look at its tab, so remembered tabs cost next to nothing.
@@ -164,6 +165,12 @@ Press it again for the next one; after the last it starts over, and only then co
 left without an answer. It opens the group if it is folded and types nothing in the pane. When none
 needs you, it does nothing.
 
+On Windows, the taskbar button and the title bar of Kronidas flash when a program starts to wait for you,
+fails or finishes while you use another program. They go on until you come back to the window, which never
+comes to the front by itself, and there is no sound. A program that reports the same state again does not
+ask again. `agent_attention = false` in the settings turns this off. On Linux and macOS nothing flashes,
+because Blood gives no way to ask for attention there.
+
 The button beside **+** makes a new group with a new tab in it; type its name and press Enter. Rest
 the pointer on a button to see what it does. The gear beside the buttons at the top opens the
 settings. Right-click a tab or a group for everything else, and right-click **+** to pick a shell,
@@ -205,6 +212,7 @@ font = "Consolas"             # any monospaced font you have installed
 font_size = 15
 shell = "Git Bash"            # a name from the + menu, or a program
 prompt = "top"                # or "bottom", where it stays without this
+agent_attention = false       # the taskbar button does not flash when an agent needs you
 
 [colors]                      # these go over the theme
 background = "#fdf6e3"
@@ -311,10 +319,11 @@ Blood is pre-alpha and changes without notice, so `package.blood` pins the exact
 | `src/prompt.blood` | Whether a prompt waits, whether it shows the folder, and how low the rows of a pane go |
 | `src/session.blood` | What is remembered, and checking it when it is read back |
 | `src/store.blood` | The session and settings files, and which window may write the session |
-| `src/desktop.blood` | Opening the window where a Linux desktop gives it a title bar, how far Windows scrolls for a notch of the wheel or a tilt of it, and which drives are on the network |
+| `src/desktop.blood` | Opening the window where a Linux desktop gives it a title bar, how far Windows scrolls for a notch of the wheel or a tilt of it, which drives are on the network, and asking for your attention |
 | `src/view.blood` | Drawing |
 | `src/main.blood` | The window, its input, and the loop that feeds the panes |
 | `src/conpty.c` | Choosing between Microsoft's newer console and the one in Windows |
+| `src/taskbar.c` | Flashing the button on the Windows taskbar |
 | `src/console.c` | Printing the version and usage in the Windows console Kronidas was started from |
 
 ## License
