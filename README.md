@@ -55,10 +55,9 @@ With one PowerShell tab open on Windows, next to Warp on the same laptop:
 
 ## Try it
 
-There are no releases yet, but every change is built and tested on GitHub. Open the latest green run of
-[Build](https://github.com/waner11/kronidas/actions/workflows/build.yml?query=branch%3Amain+is%3Asuccess)
-and take `kronidas-windows-x64.zip` or `kronidas-linux-x64.tar.gz` from *Artifacts*. GitHub asks you to
-sign in for that and keeps them for 90 days.
+Download the [latest release](https://github.com/waner11/kronidas/releases/latest): take
+`kronidas-windows-x64.zip` or `kronidas-linux-x64.tar.gz` from *Assets*. Its page says what works, what
+does not yet and what you need.
 
 - Windows: unpack it and start `kronidas.exe`. It is not signed, so Windows may warn the first time:
   choose **More info**, then **Run anyway**. Smart App Control in Windows 11, where it is on, can block
@@ -70,11 +69,15 @@ sign in for that and keeps them for 90 days.
 - Linux: it is built on Ubuntu 24.04 and needs a system about as new, a monospaced font and a Vulkan
   driver (`mesa-vulkan-drivers` on Ubuntu). Keep `libwgpu_native.so` beside `kronidas`.
 
+To try what is not in a release yet, open the latest green run of
+[Build](https://github.com/waner11/kronidas/actions/workflows/build.yml?query=branch%3Amain+is%3Asuccess)
+and take the same files from *Artifacts*. GitHub asks you to sign in for that and keeps them for 90 days.
+
 ### Check a download
 
-`SHA256SUMS.txt`, among the *Artifacts* of the same run, has the SHA-256 sum of both packages. It tells
-you whether what you downloaded is the file that was published, and does not take the warning of Windows
-away. Put it in the folder of your download, which can be one package or both, and check there.
+`SHA256SUMS.txt`, beside the packages in the same release or Build run, has the SHA-256 sum of both. It
+tells you whether what you downloaded is the file that was published, and does not take the warning of
+Windows away. Put it in the folder of your download, which can be one package or both, and check there.
 
 On Windows, in PowerShell, this prints the line of the package, or nothing if the file is not the same:
 
