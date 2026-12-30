@@ -53,7 +53,9 @@ priv fn need_of(fields: Vec<vt.KittyKv>) -> Need {
 pub const REPORTS_MOST: u64 = 64
 
 /// `left` is true once a new prompt showed that the program which reported it is gone.
-priv struct Report { id: str, status: Status, left: bool }
+/// `seen` is true once the person looked at what was done. It no longer shows then, and stays only to tell
+/// the same report sent again from a new one. `fresh` is true until `news` has told of the report.
+priv struct Report { id: str, status: Status, left: bool, seen: bool, fresh: bool }
 
 /// In the order of their last update, the newest last.
 /// `app` is the last name a program gave itself. `old_title` is true from a new prompt until a title is
@@ -91,13 +93,35 @@ fn Reports.update(mut r: Reports, state: vt.ProgramState, fields: Vec<vt.KittyKv
         .Waiting => Status.Waiting(need_of(fields)),
         .Failed => Status.Failed,
     }
+    // To wait for something else is still to wait.
+    let fresh = !(status is .Working)
+    for report in r.all { if report.id == id && !report.left && report.status.weight() == status.weight() { fresh = report.fresh } }
     r.all.retain(|report| report.id != id)
-    r.all.push(Report { id, status, left: false })
-    if r.all.len() > REPORTS_MOST { let _ = r.all.try_remove(0) }
+    r.all.push(Report { id, status, left: false, seen: false, fresh })
+    if r.all.len() > REPORTS_MOST {
+        let out: u64 = 0
+        for i in 0..r.all.len() {
+            if r.all[i].seen {
+                out = i
+                break
+            }
+        }
+        let _ = r.all.try_remove(out)
+    }
+}
+
+/// Whether a program began to wait, failed or finished since the last call, and still says so.
+pub fn Reports.news(mut r: Reports) -> bool {
+    let any = false
+    for i in 0..r.all.len() {
+        if r.all[i].fresh { any = true }
+        r.all[i].fresh = false
+    }
+    any
 }
 
 pub fn Reports.prompt(mut r: Reports) {
-    r.all.retain(|report| report.status is .Done || report.status is .Failed)
+    r.all.retain(|report| !report.seen && (report.status is .Done || report.status is .Failed))
     for i in 0..r.all.len() { r.all[i].left = true }
     r.app = ""
     r.old_title = true
@@ -113,7 +137,8 @@ pub fn Reports.claude_code(r: Reports, title: str) -> bool {
 }
 
 pub fn Reports.seen(mut r: Reports) {
-    r.all.retain(|report| !(report.status is .Done || (report.status is .Failed && report.left)))
+    r.all.retain(|report| !report.left)
+    for i in 0..r.all.len() { if r.all[i].status is .Done { r.all[i].seen = true } }
 }
 
 pub fn Reports.clear(mut r: Reports) {
@@ -124,7 +149,10 @@ pub fn Reports.clear(mut r: Reports) {
 /// Of two alike, the newest counts.
 pub fn Reports.shown(r: Reports) -> Option<Status> {
     let most: Option<Status> = .None
-    for i in 0..r.all.len() { most = more_pressing(most, .Some(r.all[r.all.len() - 1 - i].status)) }
+    for i in 0..r.all.len() {
+        let at = r.all.len() - 1 - i
+        if !r.all[at].seen { most = more_pressing(most, .Some(r.all[at].status)) }
+    }
     most
 }
 

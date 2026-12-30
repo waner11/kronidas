@@ -344,3 +344,122 @@ test "with no agent that needs the person there is nowhere to go" {
     let r = Round.new()
     assert r.next([], PaneId { raw: 1 }) is .None
 }
+
+/// Whether each of these states, reported one after another under one id, is news.
+priv fn told_of(states: Vec<vt.ProgramState>) -> Vec<bool> {
+    let r = Reports.new()
+    let out: Vec<bool> = []
+    for state in states {
+        take_report(mut r, state, "a", "")
+        out.push(r.news())
+    }
+    move out
+}
+
+test "a program that begins to wait, fails or finishes is news, and one that works is not" {
+    assert told_of([.Waiting]) == [true] && told_of([.Failed]) == [true] && told_of([.Done]) == [true]
+    assert told_of([.Working]) == [false] && told_of([.Idle]) == [false] && told_of([.Clear]) == [false]
+    assert told_of([.Working, .Waiting, .Working, .Done]) == [false, true, false, true]
+    assert told_of([.Waiting, .Failed, .Done]) == [true, true, true]
+    let none = Reports.new()
+    assert !none.news()
+}
+
+test "the same state reported again is not news" {
+    for state in [vt.ProgramState.Waiting, .Failed, .Done] {
+        assert told_of([state, state, state]) == [true, false, false]
+        assert told_of([state, .Working, state]) == [true, false, true]
+        assert told_of([state, .Idle, state]) == [true, false, true]
+        assert told_of([state, .Clear, state]) == [true, false, true]
+    }
+    let r = Reports.new()
+    take_report(mut r, .Waiting, "a", "permission")
+    assert r.news()
+    take_report(mut r, .Waiting, "a", "question")
+    assert !r.news() && r.shown() == .Some(.Waiting(.Question))
+}
+
+test "what was seen and is reported again is not news" {
+    for state in [vt.ProgramState.Waiting, .Failed, .Done] {
+        let r = Reports.new()
+        take_report(mut r, state, "a", "")
+        assert r.news()
+        r.seen()
+        take_report(mut r, state, "a", "")
+        assert !r.news()
+        // The mark comes back all the same.
+        assert r.shown() is .Some(_)
+    }
+}
+
+test "the same state from the next program is news" {
+    for state in [vt.ProgramState.Waiting, .Failed, .Done] {
+        for looked in [false, true] {
+            let r = Reports.new()
+            take_report(mut r, state, "a", "")
+            assert r.news()
+            if looked { r.seen() }
+            r.prompt()
+            assert !r.news()
+            take_report(mut r, state, "a", "")
+            assert r.news()
+        }
+        // So it is from another one in the same pane.
+        let r = Reports.new()
+        take_report(mut r, state, "a", "")
+        assert r.news()
+        take_report(mut r, state, "b", "")
+        assert r.news()
+        take_report(mut r, state, "b", "")
+        assert !r.news()
+        // Two at once are told of together.
+        take_report(mut r, state, "c", "")
+        take_report(mut r, state, "d", "")
+        assert r.news() && !r.news()
+    }
+}
+
+test "only what still holds is news" {
+    let r = Reports.new()
+    take_report(mut r, .Waiting, "a", "")
+    take_report(mut r, .Working, "a", "")
+    assert !r.news()
+    take_report(mut r, .Waiting, "a", "")
+    r.prompt()
+    assert !r.news()
+    // A program can finish and end before anyone asks.
+    take_report(mut r, .Done, "a", "")
+    r.prompt()
+    assert r.news() && !r.news()
+    take_report(mut r, .Failed, "a", "")
+    take_report(mut r, .Failed, "a", "")
+    assert r.news() && !r.news()
+}
+
+test "an older report that shows again is not news" {
+    let r = Reports.new()
+    take_report(mut r, .Done, "a", "")
+    take_report(mut r, .Waiting, "b", "")
+    assert r.news()
+    take_report(mut r, .Working, "b", "")
+    assert r.shown() == .Some(.Done) && !r.news()
+    // One that finishes while another waits is news.
+    take_report(mut r, .Waiting, "b", "")
+    assert r.news()
+    take_report(mut r, .Failed, "c", "")
+    assert r.shown() == .Some(.Waiting(.Unsaid)) && r.news()
+}
+
+test "what was seen makes room first" {
+    let r = Reports.new()
+    take_report(mut r, .Waiting, "first", "")
+    take_report(mut r, .Done, "done", "")
+    take_report(mut r, .Done, "done too", "")
+    r.seen()
+    for i in 0..62u64 { take_report(mut r, .Working, "$i", "") }
+    assert r.all.len() == 64 && r.all[0].id == "first" && r.all[1].id == "done too"
+    take_report(mut r, .Working, "one more", "")
+    assert r.all.len() == 64 && r.all[0].id == "first" && r.all[1].id == "0"
+    take_report(mut r, .Working, "and another", "")
+    assert r.all.len() == 64 && r.all[0].id == "0"
+}
