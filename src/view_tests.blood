@@ -129,3 +129,26 @@ test "each state has a shape and a color of its own" {
         for i in 0..2u64 { assert same[i].rect == bars[i].rect && same[i].radius == bars[i].radius && same[i].ring == bars[i].ring }
     }
 }
+
+test "the stops are the panes that wait, failed or are done, folded or not" {
+    let ws = Workspace.new()
+    let a = ws.tabs[0].focused
+    let (tab, b) = ws.add_tab(.None)
+    let .Some(c) = ws.split(b, .Row) else { fail NotFound {} }
+    let (_, works) = ws.add_tab(.None)
+    let (_, quiet) = ws.add_tab(.None)
+    // As a tab of the last window that nobody has opened yet.
+    let _ = ws.add_tab(.None)
+    let .Some(g) = ws.group_tab(tab) else { fail NotFound {} }
+    ws.select(ws.tabs[0].id)
+    ws.toggle_group(g)
+    let m = shown_panes(ws, [(works, ranked_report(0)), (c, ranked_report(3)), (b, ranked_report(1)), (a, ranked_report(2)), (quiet, "hi")])
+    let stops = [Stop { pane: a, status: .Failed }, Stop { pane: b, status: .Done }, Stop { pane: c, status: .Waiting(.Question) }]
+    assert m.stops() == stops
+
+    // What the command does: the rule, and then the usual way to a pane.
+    let r = Round.new()
+    assert r.next(m.stops(), a) == .Some(c)
+    m.ws.go_to(.Pane(c))
+    assert m.ws.focused_pane() == .Some(c) && !m.ws.groups[0].collapsed
+}

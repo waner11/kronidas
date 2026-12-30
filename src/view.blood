@@ -134,6 +134,16 @@ pub fn Model.tab_state(m: Model, t: u64) -> Option<Status> {
     out
 }
 
+/// The panes whose program needs the person, in the order of the strip.
+pub fn Model.stops(m: Model) -> Vec<Stop> {
+    let out: Vec<Stop> = []
+    for pane in m.ws.panes_as_seen() {
+        let .Some(i) = m.pane(pane) else { continue }
+        if m.panes[i].reports.shown() is .Some(status) && status != .Working { out.push(Stop { pane, status }) }
+    }
+    move out
+}
+
 pub fn Model.group_state(m: Model, id: GroupId) -> Option<Status> {
     let out: Option<Status> = .None
     for t in 0..m.ws.tabs.len() {
