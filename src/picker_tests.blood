@@ -1248,3 +1248,9 @@ test "a key that moved to another pane keeps its release and its repeats" {
     held.press(key_of('a'), .None)
     assert held.repeats(.None) && !held.release(key_of('a'))
 }
+
+test "the next agent has a shortcut and the palette lists it" {
+    assert shortcut(key_of('a'), vt.KeyMods { ctrl: true, shift: true }, usual_keys(false)) == .Some(.NextAgent)
+    assert shortcut(key_of('a'), vt.KeyMods { super_key: true, shift: true }, usual_keys(true)) == .Some(.NextAgent)
+    assert labels(typed("agent")) == "Go to the next agent that needs you"
+}

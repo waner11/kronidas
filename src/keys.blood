@@ -46,6 +46,7 @@ pub fn actions(mac: bool) -> Vec<Action> {
         action("focus_right", "Go to the pane on the right", .Focus(.Right), "alt+right", "cmd+alt+right", mac)
         action("focus_up", "Go to the pane above", .Focus(.Up), "alt+up", "cmd+alt+up", mac)
         action("focus_down", "Go to the pane below", .Focus(.Down), "alt+down", "cmd+alt+down", mac)
+        action("next_agent", "Go to the next agent that needs you", .NextAgent, "ctrl+shift+a", "cmd+shift+a", mac)
         action("new_group", "New group with tab", .GroupActive, "ctrl+shift+g", "cmd+g", mac)
         action("rename_tab", "Rename tab", .RenameActive, "ctrl+shift+r", "cmd+r", mac)
         action("toggle_sidebar", "Sidebar or top bar", .ToggleStrip, "ctrl+shift+b", "cmd+b", mac)
