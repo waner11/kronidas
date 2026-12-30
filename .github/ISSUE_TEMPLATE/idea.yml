@@ -1,5 +1,5 @@
 name: Idea
-description: Suggest something new or a change to how Trama works
+description: Suggest something new or a change to how Kronidas works
 labels: [enhancement]
 body:
   - type: textarea
@@ -13,7 +13,7 @@ body:
   - type: textarea
     id: idea
     attributes:
-      label: What would you like Trama to do?
+      label: What would you like Kronidas to do?
     validations:
       required: true
 

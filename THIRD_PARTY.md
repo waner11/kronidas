@@ -1,6 +1,6 @@
 # Third-party notices
 
-Trama is built on [Blood](https://blood-lang.org/) and links its standard library and its `ui`,
+Kronidas is built on [Blood](https://blood-lang.org/) and links its standard library and its `ui`,
 `ui.terminal`, `ui.tokens`, `vt`, `pty`, `toml` and `walk` packages. The font lookup and cell
 measuring in `src/main.blood` are adapted from Blood's `bterm` app. Blood's license:
 
@@ -57,10 +57,10 @@ SOFTWARE.
 
 The Windows download also carries `conpty.dll` and `OpenConsole.exe` from
 [Microsoft.Windows.Console.ConPTY](https://www.nuget.org/packages/Microsoft.Windows.Console.ConPTY)
-1.25.261218001, unchanged, and `trama.exe` is linked with `vendor/conpty/conpty.lib` from the same package.
-They are part of [Windows Terminal](https://github.com/microsoft/terminal) v1.25.3521.0. What Microsoft
-used from others is listed in its `NOTICE.md`, which the download has as `CONSOLE-NOTICES.md`. Its MIT
-license:
+1.25.261218001, unchanged, and `kronidas.exe` is linked with `vendor/conpty/conpty.lib` from the same
+package. They are part of [Windows Terminal](https://github.com/microsoft/terminal) v1.25.3521.0. What
+Microsoft used from others is listed in its `NOTICE.md`, which the download has as `CONSOLE-NOTICES.md`.
+Its MIT license:
 
 ```text
 Copyright (c) Microsoft Corporation. All rights reserved.
