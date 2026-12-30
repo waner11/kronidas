@@ -513,3 +513,37 @@ pub fn Rows.point(r: Rows, y: f32, held: bool) -> Option<f32> {
     // The folder line counts as the row below it.
     if y >= edge - r.cell { .Some(std.f32.max(y, edge)) } else { .Some(std.f32.max(y, PAD_Y) + r.cell) }
 }
+
+// The box of a new task.
+
+pub const TASK_W: f32 = 480.0
+pub const TASK_HEAD: f32 = 38.0
+pub const TASK_FIELD: f32 = 32.0
+pub const TASK_ROW: f32 = 26.0
+/// The most branches shown at once.
+pub const TASK_MOST: u64 = 6
+/// Two lines: where the worktree goes, and what is wrong.
+pub const TASK_FOOT: f32 = 56.0
+
+/// How many rows of the open list fit, at least one, of `found` branches.
+pub fn task_rows(h: f32, found: u64) -> u64 {
+    let fit = std.f32.floor((h - PICKER_Y - TASK_HEAD - TASK_FIELD * 4.0 - TASK_FOOT - 8.0) / TASK_ROW)
+    std.num.min(found, std.num.min(TASK_MOST, std.f32.max(1.0, fit).to_u64()))
+}
+
+/// The box with `rows` branches on screen.
+pub fn task_rect(w: f32, rows: u64) -> Rect {
+    let wide = std.f32.min(TASK_W, w - 24.0)
+    Rect { x: (w - wide) / 2.0, y: PICKER_Y, w: wide, h: TASK_HEAD + TASK_FIELD * 4.0 + rows.to_f32() * TASK_ROW + TASK_FOOT }
+}
+
+/// Field `i` inside the box. The list of branches opens under the second one and pushes the rest down.
+pub fn task_field_rect(i: u64, rows: u64, width: f32) -> Rect {
+    let list = if i > 1 { rows.to_f32() * TASK_ROW } else { 0.0 }
+    Rect { x: 8.0, y: TASK_HEAD + i.to_f32() * TASK_FIELD + list, w: width - 16.0, h: TASK_FIELD }
+}
+
+/// Row `i` of the open list, counted from the first one on screen.
+pub fn task_row_rect(i: u64, width: f32) -> Rect {
+    Rect { x: 104.0, y: TASK_HEAD + 2.0 * TASK_FIELD + i.to_f32() * TASK_ROW, w: width - 112.0, h: TASK_ROW }
+}

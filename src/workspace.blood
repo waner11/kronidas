@@ -189,6 +189,41 @@ pub fn Workspace.group_tab(mut ws: Workspace, tab: TabId) -> Option<GroupId> {
     .Some(id)
 }
 
+/// Opens the tab of a task made from tab `from`, at the end of the group of that tab. Without one, both
+/// go to the group called `repository`, which is made if there is none. The tab takes the keyboard only
+/// with `shown`; otherwise what a person sees stays as it was.
+pub fn Workspace.add_task(mut ws: Workspace, from: TabId, name: str, repository: str, shown: bool) -> (TabId, PaneId) {
+    let (keep, folded) = (ws.active_id(), ws.folded_groups())
+    let home: Option<GroupId> = if ws.tab_index(from) is .Some(i) { ws.tabs[i].group } else { .None }
+    if home is .None {
+        for i in 0..ws.groups.len() { if home is .None && ws.groups[i].name == repository { home = .Some(ws.groups[i].id) } }
+        if home is .Some { ws.set_group(from, home) }
+        else if ws.group_tab(from) is .Some(made) {
+            ws.name_group(made, repository)
+            home = .Some(made)
+        }
+    }
+    let (tab, pane) = ws.add_tab(home)
+    // The tab it came from was closed meanwhile.
+    if home is .None && ws.group_tab(tab) is .Some(made) { ws.name_group(made, repository) }
+    if ws.tab_index(tab) is .Some(i) { ws.tabs[i].name = name.clone() }
+    if !shown {
+        if keep is .Some(id) { ws.select(id) }
+        for i in 0..ws.groups.len() { if folded.contains(ws.groups[i].id) { ws.groups[i].collapsed = true } }
+    }
+    (tab, pane)
+}
+
+fn Workspace.name_group(mut ws: Workspace, group: GroupId, name: str) {
+    if ws.group_index(group) is .Some(i) { ws.groups[i].name = name.clone() }
+}
+
+fn Workspace.folded_groups(ws: Workspace) -> Vec<GroupId> {
+    let out: Vec<GroupId> = []
+    for i in 0..ws.groups.len() { if ws.groups[i].collapsed { out.push(ws.groups[i].id) } }
+    move out
+}
+
 /// The first colour no open group uses, so neighbours are easy to tell apart.
 fn Workspace.free_color(ws: Workspace) -> u64 {
     for c in 0..GROUP_COLORS {

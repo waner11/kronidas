@@ -523,3 +523,48 @@ test "the panes come in the order of the strip and as they are seen in each tab"
     ws.groups[0].collapsed = true
     assert ws.panes_as_seen() == all
 }
+
+test "a task opens at the end of the group of the tab it came from" {
+    let (ws, ids) = four_tabs()
+    let .Some(g) = ws.group_tab(ids[0]) else { fail NotFound {} }
+    ws.set_group(ids[1], .Some(g))
+    let (made, pane) = ws.add_task(ids[0], "Fix it", "app", true)
+    assert order(ws) == [ids[0].raw, ids[1].raw, made.raw, ids[2].raw, ids[3].raw]
+    assert ws.tabs[2].name == "Fix it" && ws.tabs[2].group == .Some(g) && ws.focused_pane() == .Some(pane)
+    assert ws.groups.len() == 1 && ws.groups[0].name == ""
+}
+
+test "a task from a tab without a group makes one with the name of the repository, once" {
+    let (ws, ids) = four_tabs()
+    let (first, _) = ws.add_task(ids[1], "one", "app", true)
+    assert ws.groups.len() == 1 && ws.groups[0].name == "app"
+    assert order(ws) == [ids[0].raw, ids[1].raw, first.raw, ids[2].raw, ids[3].raw]
+    // Another tab of the repository joins them.
+    let (second, _) = ws.add_task(ids[3], "two", "app", true)
+    assert ws.groups.len() == 1 && ws.group_size(ws.groups[0].id) == 4
+    assert order(ws) == [ids[0].raw, ids[1].raw, first.raw, ids[3].raw, second.raw, ids[2].raw]
+    let _ = ws.add_task(ids[0], "three", "other", true)
+    assert ws.groups.len() == 2 && ws.groups[1].name == "other" && ws.groups[1].color != ws.groups[0].color
+}
+
+test "a task whose first tab was closed still gets its group" {
+    let (ws, ids) = four_tabs()
+    let _ = ws.close_tab(ids[1])
+    let (made, _) = ws.add_task(ids[1], "one", "app", true)
+    assert ws.groups.len() == 1 && ws.groups[0].name == "app" && ws.group_size(ws.groups[0].id) == 1
+    assert ws.tabs[ws.active].id == made
+    // The group is there now, and the next one goes in it.
+    let _ = ws.add_task(ids[1], "two", "app", true)
+    assert ws.groups.len() == 1 && ws.group_size(ws.groups[0].id) == 2
+}
+
+test "a task that ends while a person does something else changes only the strip" {
+    let (ws, ids) = four_tabs()
+    let .Some(g) = ws.group_tab(ids[0]) else { fail NotFound {} }
+    ws.select(ids[2])
+    ws.toggle_group(g)
+    let _ = ws.add_task(ids[0], "one", "app", false)
+    assert ws.tabs[ws.active].id == ids[2] && ws.groups[0].collapsed && ws.group_size(g) == 2
+    let _ = ws.add_task(ids[3], "two", "app", false)
+    assert ws.tabs[ws.active].id == ids[2]
+}

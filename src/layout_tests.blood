@@ -243,3 +243,18 @@ test "a notch is the same turn however far Windows is set to scroll for it" {
         assert wheel.turn(usual_turn(-sent, lines, 740.0)) == -1
     }
 }
+
+test "the box of a new task fits the window, and its list pushes the fields after it down" {
+    assert task_rows(740.0, 3) == 3 && task_rows(740.0, 50) == TASK_MOST && task_rows(740.0, 0) == 0
+    assert task_rows(200.0, 50) == 1
+    for (w, h) in [(1180.0f32, 740.0f32), (420.0, 400.0)] {
+        let rows = task_rows(h, 50)
+        let r = task_rect(w, rows)
+        assert r.x >= 0.0 && r.x + r.w <= w && r.y + r.h <= h
+        let (start, branch, folder) = (task_field_rect(1, rows, r.w), task_field_rect(2, rows, r.w), task_field_rect(3, rows, r.w))
+        assert task_row_rect(0, r.w).y == start.y + start.h
+        let last = task_row_rect(rows - 1, r.w)
+        assert last.y + last.h == branch.y && last.x + last.w <= r.w
+        assert folder.y + folder.h == r.h - TASK_FOOT
+    }
+}
