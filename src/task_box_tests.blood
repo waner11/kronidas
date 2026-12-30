@@ -173,7 +173,7 @@ test "the box says when the branch it starts with is not the one of the settings
     let missing = box_with("trunk")
     assert missing.start_text() == "dev" && missing.note == "There is no branch \"trunk\" here, the one in your settings."
     let loose = TaskBox.new(TabId { raw: 1 }, "")
-    loose.ready(Repository { name: "app", root: "/w/app", place: "/w/app-worktrees", branches: branches_from(REFS, ""), folders: [] })
+    loose.ready(Repository { name: "app", root: "/w/app", place: "/w/app-worktrees", branches: branches_from(REFS, ""), used: [], folders: [] })
     loose.write("fix")
     assert loose.start_text() == "" && loose.note == "This folder is not on a branch with a commit."
     assert press(mut loose, ui.engine.HOST_KEY_ENTER) is .Stay && loose.said == "Choose the branch to start from."

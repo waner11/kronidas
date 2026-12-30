@@ -236,7 +236,7 @@ folder: it is never typed in the shell or run.
 - *Start from* has the current branch, or the one in the `task_branch` setting when the repository has
   it. With neither, as on a detached `HEAD`, you choose one. Type to find another, and choose it with
   the arrows and Enter or a click. The branches of this computer come first, then those known only from
-  a remote, such as `origin/development`.
+  a remote, such as `origin/development`. The setting needs that whole name too.
 - Kronidas does not fetch or pull, so a branch can be behind the server. When that matters, update it
   first: with `git pull` while you are on it, or with `git fetch` for one known only from a remote.
 - The folder is `<repository>-worktrees/<name>`, beside the repository. The tab joins the group of the

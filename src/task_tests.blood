@@ -3,7 +3,7 @@ namespace kronidas
 priv const REFS: str = "refs/heads/dev \nrefs/heads/feature/login \nrefs/heads/main \nrefs/remotes/origin/HEAD refs/remotes/origin/dev\nrefs/remotes/origin/dev \nrefs/remotes/origin/feature/pay \nrefs/remotes/origin/maintenance \n"
 
 priv fn repository_with(refs: str, folders: [str]) -> Repository {
-    Repository { name: "app", root: "/w/app", place: "/w/app-worktrees", branches: branches_from(refs, "refs/heads/dev"), folders: folders.to_vec() }
+    Repository { name: "app", root: "/w/app", place: "/w/app-worktrees", branches: branches_from(refs, "refs/heads/dev"), used: [], folders: folders.to_vec() }
 }
 
 priv fn names_of(branches: Vec<Branch>, rows: Vec<u64>) -> Vec<str> {
@@ -39,6 +39,14 @@ test "a name that is taken gets a number" {
         assert free_name(name, { n => far.has_remote_branch(n) }) == free
         assert far.branch_problem(name) == ""
     }
+}
+
+test "the name of a branch in use without a commit is taken" {
+    let r = Repository { used: ["Next"], ..repository_with(REFS, []) }
+    assert r.branch_problem("next") == "There is already a branch \"next\"." && r.branch_problem("next/x") != ""
+    assert free_name("next", { name => r.has_branch(name) }) == "next-2"
+    // There is nothing in it to start from.
+    assert branches_with(r.branches, "next").is_empty()
 }
 
 test "a branch typed by hand is refused when git would refuse it" {

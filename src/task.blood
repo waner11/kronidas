@@ -23,6 +23,8 @@ pub struct Repository {
     pub place: str
     /// Those on this computer, then those known only from a remote.
     pub branches: Vec<Branch>
+    /// The branches its worktrees are on. One without a commit yet is only here.
+    pub used: Vec<str>
     /// The names in `place` that cannot be used, those of worktrees whose folder is gone too.
     pub folders: Vec<str>
 }
@@ -94,6 +96,7 @@ pub fn branches_clash(a: str, b: str) -> bool {
 
 pub fn Repository.has_branch(r: Repository, name: str) -> bool {
     for b in r.branches { if b.full.starts_with("refs/heads/") && branches_clash(b.name, name) { return true } }
+    for used in r.used { if branches_clash(used, name) { return true } }
     false
 }
 

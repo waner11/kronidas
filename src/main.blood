@@ -296,6 +296,10 @@ fn run(folder: str) -> u8 needs { DesktopSys, std.sys.Env, std.sys.Fs, std.sys.S
         app.frame(std.sys.Clock.now())
         if app.unsaved is .Some(since) && std.sys.Clock.now() - since > SAVE_AFTER { app.save() }
     }
+    // First, so that no task ends while the rest closes. What git was still making goes away before the
+    // program ends.
+    let unfinished = std.mem.replace(mut app.making, [])
+    for m in move unfinished { app.leaving.push(Making.stop(move m)) }
     app.save()
     for r in move app.running {
         let Running { session, .. } = move r
@@ -309,7 +313,7 @@ fn run(folder: str) -> u8 needs { DesktopSys, std.sys.Env, std.sys.Fs, std.sys.S
     if move app.sessions is .Some(f) { std.sys.Thread.join(f.stop()) }
     if move app.talks is .Some(f) { std.sys.Thread.join(f.stop()) }
     if move app.looking is .Some(w) { std.sys.Thread.join(w.stop()) }
-    // What git was still making goes away before the program ends.
+    // Empty since the window closed, but the compiler wants every worktree accounted for.
     for m in move app.making { app.leaving.push(Making.stop(move m)) }
     for thread in move app.leaving { std.sys.Thread.join(move thread) }
     0
