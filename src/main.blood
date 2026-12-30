@@ -1192,23 +1192,43 @@ fn App.scene_input(mut app: App, ev: ui.engine.HostEvent) needs { std.sys.Env, s
 
 /// Text goes to the name being typed, to the box or to the shell.
 fn App.text(mut app: App, ev: ui.engine.HostEvent) needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Clock, std.os.Libc, pty.PtySys, ui.WindowHost } {
-    if app.model.rename is .Some(r) {
+    if is_alt_text(ev) && app.paste_typed(ev.b, ev.mods) { return }
+    if app.model.rename is .Some || app.model.picker is .Some {
         let text = app.typed_text(ev)
-        app.model.rename = .Some(Rename { target: r.target, text: "${r.text}$text" })
-        app.dirty = true
-    } else if app.model.picker is .Some {
-        let text = app.typed_text(ev)
-        if !text.is_empty() {
-            let open = std.mem.replace(mut app.model.picker, .None)
-            if open is .Some(p) {
-                p.write(text)
-                app.model.picker = .Some(move p)
-            }
-            app.dirty = true
-        }
+        app.write_typed(text)
     } else if !is_alt_text(ev) || !app.take_shortcut(ev.b, ev.mods) {
         app.to_focused(ev)
     }
+}
+
+/// Adds to the end of the name being typed or of the text in the open box.
+fn App.write_typed(mut app: App, text: str) {
+    if text.is_empty() { return }
+    if app.model.rename is .Some(r) {
+        app.model.rename = .Some(Rename { target: r.target, text: "${r.text}$text" })
+    } else {
+        let open = std.mem.replace(mut app.model.picker, .None)
+        if open is .Some(p) {
+            p.write(text)
+            app.model.picker = .Some(move p)
+        }
+    }
+    app.dirty = true
+}
+
+/// Pastes into the name being typed or the open box. False when there is neither or the key does not
+/// paste there. Otherwise the key is taken, even with nothing to paste, so the shell never gets it.
+fn App.paste_typed(mut app: App, key: i32, bits: u32) -> bool needs { ui.WindowHost } {
+    if app.model.rename is .None && app.model.picker is .None { return false }
+    let mods = ui.terminal.mods_from_host_for(bits, ui.terminal.HostPlatform.current())
+    if !pastes_in_box(key, mods, app.settings.keys, app.mac) { return false }
+    // Held down, the key pastes once.
+    if (bits & ui.engine.MOD_REPEAT) == 0 {
+        let copied = app.sh.clipboard_read() ?? ""
+        let text = pasted_text(copied)
+        app.write_typed(text)
+    }
+    true
 }
 
 /// Linux sends Alt with a letter as text, though it types nothing.
@@ -1274,6 +1294,7 @@ fn App.to_focused(mut app: App, ev: ui.engine.HostEvent) needs { std.sys.Env, st
 }
 
 fn App.key(mut app: App, ev: ui.engine.HostEvent) needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Clock, std.os.Libc, pty.PtySys, ui.WindowHost } {
+    if app.paste_typed(ev.a, ev.mods) { return }
     if app.model.rename is .Some(r) {
         if ev.a == ui.engine.HOST_KEY_ENTER { app.finish_rename() }
         else if ev.a == ui.engine.HOST_KEY_ESCAPE { app.model.rename = .None }
