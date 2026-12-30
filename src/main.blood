@@ -80,6 +80,10 @@ struct App {
     x: f32
     y: f32
     dirty: bool
+    /// Whether the window has the keyboard, so the person is looking at it.
+    in_use: bool
+    /// What each tab showed when the window was last drawn.
+    states: Vec<Option<Status>>
     presented: u64
     busy_at: u64
     title: str
@@ -197,6 +201,8 @@ fn run(folder: str) -> u8 needs { DesktopSys, std.sys.Env, std.sys.Fs, std.sys.S
         x: 0.0
         y: 0.0
         dirty: true
+        in_use: false
+        states: []
         presented: 0
         busy_at: std.sys.Clock.now()
         title: ""
@@ -451,7 +457,7 @@ fn App.start_pane(mut app: App, id: PaneId, shell: u64, folder: str, more: [(str
             state.feed(std.bytes.of_str("Could not start ${app.shells[which].program}.\r\nPress Enter to close this pane."), now, mut ignored)
         }
     }
-    app.model.panes.push(Pane { id, state: move state, title: app.shells[which].name.clone(), cwd, shell: app.shells[which].name.clone(), kind: app.shells[which].kind, ended, selected: .None, asked: .None, drop: .None, loose: .None, told: .None, line: .None })
+    app.model.panes.push(Pane { id, state: move state, title: app.shells[which].name.clone(), cwd, shell: app.shells[which].name.clone(), kind: app.shells[which].kind, ended, selected: .None, asked: .None, drop: .None, loose: .None, told: .None, line: .None, reports: Reports.new() })
     app.dirty = true
     app.busy_at = now
 }
@@ -526,7 +532,7 @@ fn App.pump(mut app: App, now: u64) needs { std.sys.Env, std.sys.Fs, std.sys.Pro
         if buffer.len() > 0 {
             app.busy_at = now
             let actions: Vec<ui.terminal.PaneAction> = []
-            if app.model.pane(id) is .Some(p) { hand_output(mut app.model.panes[p].state, buffer.view_of(), now, mut actions) }
+            if app.model.pane(id) is .Some(p) { hand_output(mut app.model.panes[p].state, mut app.model.panes[p].reports, buffer.view_of(), now, mut actions) }
             app.perform(id, move actions, false)
             app.look_up_folder(i, id)
         }
@@ -560,6 +566,7 @@ fn App.shell_ended(mut app: App, id: PaneId, status: pty.ExitStatus, now: u64) n
     if early && !status.is_success() && app.model.pane(id) is .Some(p) {
         let ignored: Vec<ui.terminal.PaneAction> = []
         app.model.panes[p].ended = true
+        app.model.panes[p].reports.clear()
         app.model.panes[p].state.feed(std.bytes.of_str("\r\n[The shell ended with code ${status.code() ?? 1}. Press Enter to close this pane.]"), now, mut ignored)
         return
     }
@@ -1127,6 +1134,7 @@ fn App.event(mut app: App, ev: ui.engine.HostEvent) needs { DesktopSys, std.sys.
         }
         app.scene_input(ev)
     } else if kind == ui.engine.EV_FOCUS || kind == ui.engine.EV_BLUR {
+        app.in_use = kind == ui.engine.EV_FOCUS
         app.drag = .None
         app.model.drop = .None
         app.scene_input(ev)
@@ -1557,6 +1565,12 @@ fn App.place_rows(mut app: App, p: u64, r: Rect, now: u64) {
     app.model.panes[p].state.metrics.pad_y = app.model.panes[p].rows().pad()
 }
 
+/// A finished state goes once the person has had its pane on screen.
+fn App.see(mut app: App, l: TabLayout) {
+    if !app.in_use { return }
+    for i in 0..l.panes.len() { if app.model.pane(l.panes[i].pane) is .Some(p) { app.model.panes[p].see() } }
+}
+
 fn App.frame(mut app: App, now: u64) needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Clock, std.os.Libc, pty.PtySys, ui.WindowHost } {
     if app.model.ws.tabs.len() == 0 { return }
     if app.dirty {
@@ -1599,10 +1613,15 @@ fn App.frame(mut app: App, now: u64) needs { std.sys.Env, std.sys.Fs, std.sys.Pr
         if app.model.panes[p].state.dirty { changed = true }
         if app.model.panes[p].settles_at() is .Some(due) && due <= now { changed = true }
     }
-    if !changed && !app.sh.has_pending_submit() && !app.scene.wants_frame() { return }
     if !app.dirty && app.presented > 0 && now - app.presented < 8 * MS { return }
+    // Only now is it sure that what the panes hold is drawn, or was already.
+    app.see(l)
+    let states: Vec<Option<Status>> = []
+    for t in 0..app.model.ws.tabs.len() { states.push(app.model.tab_state(t)) }
+    if !changed && states == app.states && !app.sh.has_pending_submit() && !app.scene.wants_frame() { return }
     for i in 0..l.panes.len() { if app.model.pane(l.panes[i].pane) is .Some(p) { app.place_rows(p, l.panes[i].rect, now) } }
     app.dirty = false
+    app.states = move states
     for i in 0..l.panes.len() { if app.model.pane(l.panes[i].pane) is .Some(p) { app.model.panes[p].state.dirty = false } }
     app.scene.invalidate()
     let kind = app.scene.step_host_with(app.model, mut app.sh, draw)

@@ -72,3 +72,13 @@ test "panes made after reopening never reuse an id" {
     let (_, pane) = o.ws.add_tab(.None)
     assert pane != old && o.ws.tabs[0].id != o.ws.tabs[1].id
 }
+
+test "what a program reports is never saved" {
+    let ws = Workspace.new()
+    let id = ws.tabs[0].focused
+    let (quiet, asking) = (with_panes(ws, []), with_panes(ws, []))
+    quiet.panes.push(pane_of(id, "hi"))
+    asking.panes.push(pane_of(id, "hi${report("state=blocked:kind=permission:msg=d29tYmF0")}"))
+    assert quiet.panes[0].reports.shown() is .None && asking.panes[0].reports.shown() == .Some(.Waiting(.Permission))
+    assert std.json.encode(Session.of(asking, 1.0)) == std.json.encode(Session.of(quiet, 1.0))
+}

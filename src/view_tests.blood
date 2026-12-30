@@ -12,3 +12,120 @@ test "a name can only be typed for a tab or a group that is still open" {
     assert !RenameTarget.Tab(tab).is_open(ws) && !RenameTarget.Group(g).is_open(ws)
     assert RenameTarget.Tab(first).is_open(ws)
 }
+
+/// A window where each of these panes runs and has printed what stands beside it.
+priv fn shown_panes(ws: Workspace, said: Vec<(PaneId, str)>) -> Model {
+    let m = with_panes(ws, [])
+    for i in 0..said.len() { m.panes.push(pane_of(said[i].0, said[i].1.clone())) }
+    move m
+}
+
+/// From the least pressing to the most.
+priv fn ranked_report(rank: u64) -> str {
+    report(if rank == 0 { "state=working" } else if rank == 1 { "state=done" } else if rank == 2 { "state=error" } else { "state=blocked:kind=question" })
+}
+
+priv fn ranked_status(rank: u64) -> Status {
+    if rank == 0 { .Working } else if rank == 1 { .Done } else if rank == 2 { .Failed } else { .Waiting(.Question) }
+}
+
+test "a tab shows the most pressing state of its panes" {
+    let ws = Workspace.new()
+    let a = ws.tabs[0].focused
+    let .Some(b) = ws.split(a, .Row) else { fail NotFound {} }
+    // Another tab, which must not count for the first.
+    let (_, other) = ws.add_tab(.None)
+    for x in 0..4u64 {
+        for y in 0..4u64 {
+            let m = shown_panes(ws, [(a, ranked_report(x)), (b, ranked_report(y)), (other, report("state=blocked:kind=auth"))])
+            assert m.tab_state(0) == .Some(ranked_status(std.num.max(x, y)))
+            assert m.tab_state(1) == .Some(.Waiting(.SignIn))
+        }
+    }
+    let asks = report("state=blocked:kind=question")
+    let permit = report("state=blocked:kind=permission")
+    assert shown_panes(ws, [(a, asks.clone()), (b, permit.clone())]).tab_state(0) == .Some(.Waiting(.Question))
+    assert shown_panes(ws, [(a, permit), (b, asks)]).tab_state(0) == .Some(.Waiting(.Permission))
+    // The order of the panes in the window does not matter, only that in the tab.
+    assert shown_panes(ws, [(b, report("state=blocked:kind=permission")), (a, report("state=blocked:kind=question"))]).tab_state(0) == .Some(.Waiting(.Question))
+    assert shown_panes(ws, [(a, ""), (b, report("state=working"))]).tab_state(0) == .Some(.Working)
+    assert shown_panes(ws, [(a, report("state=working")), (b, "")]).tab_state(0) == .Some(.Working)
+    assert shown_panes(ws, [(a, ""), (b, "")]).tab_state(0) is .None
+    let unstarted = with_panes(ws, [Waiting { id: a, folder: "/work", shell: "bash" }, Waiting { id: b, folder: "/work", shell: "bash" }])
+    assert unstarted.tab_state(0) is .None
+}
+
+test "a folded group shows the most pressing state of its tabs" {
+    let ws = Workspace.new()
+    let outside = ws.tabs[0].focused
+    let (one, a) = ws.add_tab(.None)
+    let .Some(g) = ws.group_tab(one) else { fail NotFound {} }
+    let (_, b) = ws.add_tab(.Some(g))
+    ws.toggle_group(g)
+    let out = report("state=blocked:kind=auth")
+    for x in 0..4u64 {
+        for y in 0..4u64 {
+            let m = shown_panes(ws, [(outside, out.clone()), (a, ranked_report(x)), (b, ranked_report(y))])
+            assert m.group_state(g) == .Some(ranked_status(std.num.max(x, y)))
+        }
+    }
+    let asks = report("state=blocked:kind=question")
+    let permit = report("state=blocked:kind=permission")
+    assert shown_panes(ws, [(outside, out.clone()), (a, asks.clone()), (b, permit.clone())]).group_state(g) == .Some(.Waiting(.Question))
+    assert shown_panes(ws, [(outside, out.clone()), (a, permit), (b, asks)]).group_state(g) == .Some(.Waiting(.Permission))
+    assert shown_panes(ws, [(outside, out.clone()), (a, ""), (b, report("state=working"))]).group_state(g) == .Some(.Working)
+    assert shown_panes(ws, [(outside, out), (a, ""), (b, "")]).group_state(g) is .None
+}
+
+test "the second line says the state before the panes and the title" {
+    let ws = Workspace.new()
+    let a = ws.tabs[0].focused
+    let one = shown_panes(ws, [(a, "")])
+    one.panes[0].title = "claude"
+    assert one.tab_note(0) == "claude"
+    let working = shown_panes(ws, [(a, report("state=working"))])
+    working.panes[0].title = "claude"
+    assert working.tab_note(0) == "Working · claude"
+
+    let .Some(b) = ws.split(a, .Row) else { fail NotFound {} }
+    let two = shown_panes(ws, [(a, ""), (b, "")])
+    two.panes[1].title = "claude"
+    assert two.tab_note(0) == "2 panes · claude"
+    // The state is that of the pane without the focus, the title that of the one with it.
+    let asking = shown_panes(ws, [(a, report("state=blocked:kind=question")), (b, "")])
+    asking.panes[1].title = "claude"
+    assert asking.tab_note(0) == "Has a question · 2 panes · claude"
+}
+
+test "each state has a shape and a color of its own" {
+    for dark in [true, false] {
+        let settings = Settings.usual(false)
+        settings.dark = dark
+        let p = palette(settings)
+        let working = ui.Color.from_rgb(if dark { 0x6FA8F5 } else { 0x1F64BD }, 1.0)
+        let waiting = ui.Color.from_rgb(if dark { 0xE7B65C } else { 0x996600 }, 1.0)
+        let done = ui.Color.from_rgb(if dark { 0x7FCB72 } else { 0x2F7942 }, 1.0)
+        let failed = ui.Color.from_rgb(if dark { 0xE5787F } else { 0xC4334A }, 1.0)
+        assert p.of_status(.Working) == working && p.of_status(.Done) == done && p.of_status(.Failed) == failed
+        for need in [Need.Permission, Need.Question, Need.SignIn, Need.Unsaid] { assert p.of_status(.Waiting(need)) == waiting }
+        assert working != waiting && working != done && working != failed && waiting != done && waiting != failed && done != failed
+    }
+
+    let ring = mark_bits(.Working)
+    assert ring.len() == 1 && ring[0].rect == Rect { x: 0.0, y: 0.0, w: 10.0, h: 10.0 } && ring[0].radius == 5.0 && ring[0].ring
+    let disc = mark_bits(.Done)
+    assert disc.len() == 1 && disc[0].rect == Rect { x: 0.0, y: 0.0, w: 10.0, h: 10.0 } && disc[0].radius == 5.0 && !disc[0].ring
+    let bars = mark_bits(.Waiting(.Unsaid))
+    assert bars.len() == 2
+    assert bars[0].rect == Rect { x: 1.0, y: 0.0, w: 3.0, h: 10.0 } && bars[0].radius == 1.0 && !bars[0].ring
+    assert bars[1].rect == Rect { x: 6.0, y: 0.0, w: 3.0, h: 10.0 } && bars[1].radius == 1.0 && !bars[1].ring
+    let bang = mark_bits(.Failed)
+    assert bang.len() == 2
+    assert bang[0].rect == Rect { x: 3.5, y: 0.0, w: 3.0, h: 6.0 } && bang[0].radius == 1.0 && !bang[0].ring
+    assert bang[1].rect == Rect { x: 3.5, y: 7.0, w: 3.0, h: 3.0 } && bang[1].radius == 1.5 && !bang[1].ring
+    for need in [Need.Permission, Need.Question, Need.SignIn] {
+        let same = mark_bits(.Waiting(need))
+        assert same.len() == 2
+        for i in 0..2u64 { assert same[i].rect == bars[i].rect && same[i].radius == bars[i].radius && same[i].ring == bars[i].ring }
+    }
+}

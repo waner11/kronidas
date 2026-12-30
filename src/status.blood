@@ -1,0 +1,100 @@
+/// What the programs in a pane report about themselves, and which report matters most.
+/// Only the state and, for a wait, the need are kept: nothing else a program writes.
+namespace trama
+
+@derive(Copy, Eq, Show)
+pub enum Need { Permission, Question, SignIn, Unsaid }
+
+@derive(Copy, Eq, Show)
+pub enum Status { Working, Done, Failed, Waiting(Need) }
+
+fn Status.weight(s: Status) -> u64 {
+    match s {
+        .Waiting(_) => 4,
+        .Failed => 3,
+        .Done => 2,
+        .Working => 1,
+    }
+}
+
+/// `a` when both weigh the same.
+pub fn more_pressing(a: Option<Status>, b: Option<Status>) -> Option<Status> {
+    let .Some(x) = a else { return b }
+    let .Some(y) = b else { return a }
+    if y.weight() > x.weight() { b } else { a }
+}
+
+pub fn Status.words(s: Status) -> str {
+    match s {
+        .Working => "Working",
+        .Done => "Done",
+        .Failed => "Failed",
+        .Waiting(need) => match need {
+            .Permission => "Needs permission",
+            .Question => "Has a question",
+            .SignIn => "Needs you to sign in",
+            .Unsaid => "Waiting for you",
+        },
+    }
+}
+
+priv fn need_of(fields: Vec<vt.KittyKv>) -> Need {
+    for i in 0..fields.len() {
+        if fields[i].key != "kind" { continue }
+        if fields[i].value == "permission" { return .Permission }
+        if fields[i].value == "question" { return .Question }
+        if fields[i].value == "auth" { return .SignIn }
+    }
+    .Unsaid
+}
+
+pub const REPORTS_MOST: u64 = 64
+
+/// `left` is true once a new prompt showed that the program which reported it is gone.
+priv struct Report { id: str, status: Status, left: bool }
+
+/// In the order of their last update, the newest last.
+pub struct Reports { priv all: Vec<Report> }
+
+pub fn Reports.new() -> Reports { Reports { all: Vec<Report>.new() } }
+
+pub fn Reports.take(mut r: Reports, state: vt.ProgramState, fields: Vec<vt.KittyKv>) {
+    let id = ""
+    for i in 0..fields.len() { if fields[i].key == "id" { id = fields[i].value.clone() } }
+    let status = match state {
+        .Idle => {
+            r.all.retain(|report| report.id != id)
+            return
+        }
+        .Clear => {
+            let under = "$id/"
+            r.all.retain(|report| id != "" && report.id != id && !std.text.starts_with(report.id, under))
+            return
+        }
+        .Working => Status.Working,
+        .Done => Status.Done,
+        .Waiting => Status.Waiting(need_of(fields)),
+        .Failed => Status.Failed,
+    }
+    r.all.retain(|report| report.id != id)
+    r.all.push(Report { id, status, left: false })
+    if r.all.len() > REPORTS_MOST { let _ = r.all.try_remove(0) }
+}
+
+pub fn Reports.prompt(mut r: Reports) {
+    r.all.retain(|report| report.status is .Done || report.status is .Failed)
+    for i in 0..r.all.len() { r.all[i].left = true }
+}
+
+pub fn Reports.seen(mut r: Reports) {
+    r.all.retain(|report| !(report.status is .Done || (report.status is .Failed && report.left)))
+}
+
+pub fn Reports.clear(mut r: Reports) { r.all.clear() }
+
+/// Of two alike, the newest counts.
+pub fn Reports.shown(r: Reports) -> Option<Status> {
+    let most: Option<Status> = .None
+    for i in 0..r.all.len() { most = more_pressing(most, .Some(r.all[r.all.len() - 1 - i].status)) }
+    most
+}

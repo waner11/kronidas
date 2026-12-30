@@ -1,0 +1,197 @@
+namespace trama
+
+/// An empty `id` or `kind` leaves that field out, as a program does.
+priv fn report_fields(id: str, kind: str) -> Vec<vt.KittyKv> {
+    let fields = Vec<vt.KittyKv>.new()
+    fields.push(vt.KittyKv { key: "msg", value: "d29tYmF0" })
+    if id != "" { fields.push(vt.KittyKv { key: "id", value: id.clone() }) }
+    if kind != "" { fields.push(vt.KittyKv { key: "kind", value: kind.clone() }) }
+    fields
+}
+
+priv fn take_report(mut r: Reports, state: vt.ProgramState, id: str, kind: str) {
+    r.take(state, report_fields(id, kind))
+}
+
+priv fn state_of(s: Status) -> vt.ProgramState {
+    match s {
+        .Working => .Working,
+        .Done => .Done,
+        .Failed => .Failed,
+        .Waiting(_) => .Waiting,
+    }
+}
+
+priv fn shown_words(state: vt.ProgramState, kind: str) -> Option<str> {
+    let r = Reports.new()
+    take_report(mut r, state, "a", kind)
+    let .Some(s) = r.shown() else { return .None }
+    .Some(s.words())
+}
+
+test "the most pressing of several reports shows" {
+    // Most pressing first.
+    let order = [Status.Waiting(.Unsaid), .Failed, .Done, .Working]
+    for i in 0..4u64 {
+        for j in 0..4u64 {
+            let r = Reports.new()
+            take_report(mut r, state_of(order[i]), "a", "")
+            take_report(mut r, state_of(order[j]), "b", "")
+            let first = if i < j { i } else { j }
+            assert r.shown() == .Some(order[first])
+            assert more_pressing(.Some(order[i]), .Some(order[j])) == .Some(order[first])
+        }
+        assert more_pressing(.Some(order[i]), .None) == .Some(order[i])
+        assert more_pressing(.None, .Some(order[i])) == .Some(order[i])
+    }
+    assert more_pressing(.None, .None) is .None
+
+    // Of two alike, `more_pressing` keeps the first it was given.
+    let permission = Status.Waiting(.Permission)
+    let question = Status.Waiting(.Question)
+    assert more_pressing(.Some(permission), .Some(question)) == .Some(permission)
+    assert more_pressing(.Some(question), .Some(permission)) == .Some(question)
+
+    let r = Reports.new()
+    assert r.shown() is .None
+    take_report(mut r, .Waiting, "a", "permission")
+    take_report(mut r, .Waiting, "b", "question")
+    assert r.shown() == .Some(question)
+    take_report(mut r, .Waiting, "a", "permission")
+    assert r.shown() == .Some(permission)
+}
+
+test "a report replaces the one before it with the same id" {
+    let r = Reports.new()
+    take_report(mut r, .Waiting, "a", "permission")
+    take_report(mut r, .Waiting, "a", "")
+    assert r.shown() == .Some(.Waiting(.Unsaid))
+    assert r.all.len() == 1
+    take_report(mut r, .Working, "a", "")
+    assert r.shown() == .Some(.Working)
+    assert r.all.len() == 1
+
+    take_report(mut r, .Done, "", "")
+    assert r.shown() == .Some(.Done)
+    assert r.all.len() == 2
+    take_report(mut r, .Failed, "", "")
+    assert r.shown() == .Some(.Failed)
+    assert r.all.len() == 2
+    take_report(mut r, .Idle, "", "")
+    assert r.shown() == .Some(.Working)
+    assert r.all.len() == 1
+}
+
+test "clear takes a report and those under it" {
+    let r = Reports.new()
+    take_report(mut r, .Waiting, "build", "")
+    take_report(mut r, .Failed, "build/a", "")
+    take_report(mut r, .Working, "builder", "")
+    take_report(mut r, .Clear, "build", "")
+    assert r.shown() == .Some(.Working)
+    assert r.all.len() == 1 && r.all[0].id == "builder"
+
+    take_report(mut r, .Done, "", "")
+    take_report(mut r, .Failed, "build/a", "")
+    take_report(mut r, .Clear, "", "")
+    assert r.shown() is .None
+    assert r.all.len() == 0
+}
+
+test "idle takes only its own report" {
+    let r = Reports.new()
+    take_report(mut r, .Waiting, "build", "")
+    take_report(mut r, .Done, "build/a", "")
+    take_report(mut r, .Idle, "build", "")
+    assert r.shown() == .Some(.Done)
+    assert r.all.len() == 1 && r.all[0].id == "build/a"
+
+    take_report(mut r, .Working, "build", "")
+    take_report(mut r, .Failed, "", "")
+    take_report(mut r, .Idle, "", "")
+    assert r.shown() == .Some(.Done)
+    assert r.all.len() == 2 && r.all[0].id == "build/a" && r.all[1].id == "build"
+}
+
+test "a prompt takes what a program that is gone was doing" {
+    let r = Reports.new()
+    take_report(mut r, .Working, "a", "")
+    take_report(mut r, .Done, "b", "")
+    take_report(mut r, .Waiting, "c", "question")
+    take_report(mut r, .Failed, "d", "")
+    r.prompt()
+    assert r.all.len() == 2 && r.all[0].id == "b" && r.all[1].id == "d"
+    assert r.all[0].status == .Done && r.all[0].left
+    assert r.all[1].status == .Failed && r.all[1].left
+
+    r.clear()
+    assert r.all.len() == 0
+    assert r.shown() is .None
+}
+
+test "what was seen goes, but a failure stays while it is reported" {
+    let done = Reports.new()
+    take_report(mut done, .Done, "a", "")
+    done.seen()
+    assert done.shown() is .None
+    take_report(mut done, .Done, "a", "")
+    done.prompt()
+    assert done.shown() == .Some(.Done)
+    done.seen()
+    assert done.shown() is .None
+
+    let failed = Reports.new()
+    take_report(mut failed, .Failed, "a", "")
+    failed.seen()
+    assert failed.shown() == .Some(.Failed)
+    failed.prompt()
+    assert failed.shown() == .Some(.Failed)
+    failed.seen()
+    assert failed.shown() is .None
+
+    take_report(mut failed, .Failed, "a", "")
+    failed.prompt()
+    take_report(mut failed, .Failed, "a", "")
+    failed.seen()
+    assert failed.shown() == .Some(.Failed)
+
+    let busy = Reports.new()
+    take_report(mut busy, .Working, "a", "")
+    take_report(mut busy, .Waiting, "b", "auth")
+    busy.seen()
+    assert busy.all.len() == 2
+    assert busy.shown() == .Some(.Waiting(.SignIn))
+}
+
+test "the report updated longest ago makes room" {
+    assert REPORTS_MOST == 64
+    let r = Reports.new()
+    for i in 0..64u64 { take_report(mut r, .Working, "$i", "") }
+    assert r.all.len() == 64
+    take_report(mut r, .Done, "0", "")
+    assert r.all.len() == 64 && r.all[0].id == "1"
+    take_report(mut r, .Working, "one more", "")
+    assert r.all.len() == 64
+    // "1" is gone and "0" is there.
+    assert r.all[0].id == "2" && r.all[62].id == "0" && r.all[63].id == "one more"
+    assert r.shown() == .Some(.Done)
+
+    for i in 0..10000u64 { take_report(mut r, .Working, "$i", "") }
+    assert r.all.len() == 64
+    assert r.all[0].id == "9936" && r.all[63].id == "9999"
+}
+
+test "each state says what it needs" {
+    assert shown_words(.Waiting, "permission") == .Some("Needs permission")
+    assert shown_words(.Waiting, "question") == .Some("Has a question")
+    assert shown_words(.Waiting, "auth") == .Some("Needs you to sign in")
+    assert shown_words(.Waiting, "") == .Some("Waiting for you")
+    assert shown_words(.Waiting, "wombat") == .Some("Waiting for you")
+    for kind in ["", "permission", "wombat"] {
+        assert shown_words(.Failed, kind) == .Some("Failed")
+        assert shown_words(.Done, kind) == .Some("Done")
+        assert shown_words(.Working, kind) == .Some("Working")
+    }
+    assert shown_words(.Idle, "") is .None
+    assert Reports.new().shown() is .None
+}
