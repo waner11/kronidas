@@ -100,7 +100,12 @@ fn Reports.update(mut r: Reports, state: vt.ProgramState, fields: Vec<vt.KittyKv
     r.all.push(Report { id, status, left: false, seen: false, fresh })
     if r.all.len() > REPORTS_MOST {
         let out: u64 = 0
-        for i in 0..r.all.len() { if r.all[r.all.len() - 1 - i].seen { out = r.all.len() - 1 - i } }
+        for i in 0..r.all.len() {
+            if r.all[i].seen {
+                out = i
+                break
+            }
+        }
         let _ = r.all.try_remove(out)
     }
 }
