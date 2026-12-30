@@ -60,14 +60,33 @@ There are no releases yet, but every change is built and tested on GitHub. Open 
 and take `kronidas-windows-x64.zip` or `kronidas-linux-x64.tar.gz` from *Artifacts*. GitHub asks you to
 sign in for that and keeps them for 90 days.
 
-- Windows: unpack it and start `kronidas.exe`. It is not signed, so Windows may warn before it runs.
-  Keep the other files beside it. `vcruntime140.dll` is Microsoft's Visual C++ runtime, which Kronidas
-  needs to start, and is under [Microsoft's own terms](THIRD_PARTY.md). `conpty.dll` and `OpenConsole.exe`
-  are Microsoft's newer console. Without them long output is slower, Shift+Enter in Claude Code sends the
-  message instead of adding a line, and Claude Code does not report its state to Kronidas, though Codex
-  still does.
+- Windows: unpack it and start `kronidas.exe`. It is not signed, so Windows may warn the first time:
+  choose **More info**, then **Run anyway**. Smart App Control in Windows 11, where it is on, can block
+  it with no such choice. Keep the other files beside it. `vcruntime140.dll` is Microsoft's Visual C++
+  runtime, which Kronidas needs to start, and is under [Microsoft's own terms](THIRD_PARTY.md).
+  `conpty.dll` and `OpenConsole.exe` are Microsoft's newer console. Without them long output is slower,
+  Shift+Enter in Claude Code sends the message instead of adding a line, and Claude Code does not report
+  its state to Kronidas, though Codex still does.
 - Linux: it is built on Ubuntu 24.04 and needs a system about as new, a monospaced font and a Vulkan
   driver (`mesa-vulkan-drivers` on Ubuntu). Keep `libwgpu_native.so` beside `kronidas`.
+
+### Check a download
+
+`SHA256SUMS.txt`, among the *Artifacts* of the same run, has the SHA-256 sum of both packages. It tells
+you whether what you downloaded is the file that was published, and does not take the warning of Windows
+away. Put it in the folder of your download, which can be one package or both, and check there.
+
+On Windows, in PowerShell, this prints the line of the package, or nothing if the file is not the same:
+
+```powershell
+Select-String (Get-FileHash kronidas-windows-x64.zip).Hash SHA256SUMS.txt
+```
+
+On Linux, this says `OK` beside the name of each package that is there:
+
+```sh
+sha256sum -c --ignore-missing SHA256SUMS.txt
+```
 
 ## Use
 
