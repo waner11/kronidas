@@ -5,7 +5,7 @@ A light terminal with vertical and horizontal tabs, tab groups and split panes, 
 
 *Kronidas* is a Greek name for Zeus, "son of Cronus". Say it KRO-ni-das, like Leonidas.
 
-![Kronidas with grouped vertical tabs and split panes](docs/kronidas.png)
+![Kronidas with grouped tabs, split panes, command blocks and the state of each program](docs/kronidas.png)
 
 > **Status: 0.1, early.** It runs on Windows x64 and on Linux x86-64, under X11 and Wayland. Linux
 > has only been tried on Ubuntu 24.04 in a container without a graphics card. The Blood code compiles
@@ -224,6 +224,10 @@ copy = "ctrl+c"               # with nothing to copy it still stops the running 
 paste = "ctrl+shift+v"        # on Windows, leaves Ctrl+V to programs such as Vim
 rename_tab = []               # no shortcut
 ```
+
+The light theme, with its usual colors:
+
+![The same window with the light theme](docs/kronidas-light.png)
 
 - Changes apply about a second after you save, except the shell, which is for new tabs.
 - A setting Kronidas cannot use keeps its usual value, and a notice in the corner says which one and why.
