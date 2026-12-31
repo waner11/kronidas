@@ -1,9 +1,9 @@
-/// Which agents this computer has, and how a shell starts one with the task a person wrote. No letter of
-/// a task is ever in a command: it goes in a variable of the new shell, so no shell reads it. So does the
-/// path that was found, where the shell is a known one. A space goes before the task, or an agent would
-/// take one that starts with `-` for an option and one like `mcp` for a command. What the settings say is
-/// typed, between `"` where the shell is a known one: `own_agent` lets no sign through that a shell reads
-/// there.
+/// Which agents this computer has, and how a shell starts one with the task a person wrote, or with a
+/// session to open again. No letter of a task is ever in a command: it goes in a variable of the new
+/// shell, so no shell reads it. So does the path that was found, where the shell is a known one. A space
+/// goes before the task, or an agent would take one that starts with `-` for an option and one like `mcp`
+/// for a command. What the settings say is typed, between `"` where the shell is a known one: `own_agent`
+/// lets no sign through that a shell reads there.
 namespace kronidas
 
 /// An agent of this computer and the file that starts it.
@@ -145,7 +145,7 @@ pub struct AgentTask {
     pub unsent: str
 }
 
-/// What starts an agent in the shell of a new task. `unsent` says why it opens without the task, or is empty.
+/// What starts an agent in the shell of a new tab. `unsent` says why it opens without the task, or is empty.
 pub struct AgentStart {
     pub command: str
     pub env: Vec<(str, str)>
@@ -268,6 +268,25 @@ pub fn AgentStart.of(wanted: AgentTask, shell: Shell, windows: bool) -> AgentSta
     }
     if sent { env.push((TASK_ENV, handed_text(wanted.task, handing))) }
     AgentStart { command, env, unsent }
+}
+
+/// Why a session is not resumed.
+pub struct NotResumed { pub why: str }
+
+/// What opens the session `id` of `agent` again in a new tab with `shell`. `programs` are the agents of
+/// this computer.
+pub fn resume_start(agent: Agent, id: std.Uuid, programs: [AgentProgram], shell: Shell, windows: bool) -> AgentStart fails { NotResumed } {
+    // The file that was found is a program of Windows, and that shell is in Linux.
+    if shell.is_wsl() { fail NotResumed { why: not_from_wsl(.Known(agent)) } }
+    for program in programs {
+        if program.who != .Known(agent) { continue }
+        let why = cannot_start(program, shell, windows)
+        if !why.is_empty() { fail NotResumed { why } }
+        // The two words go as the options of an agent of the settings do.
+        let words = OwnAgent { name: agent.title(), program: agent.program(), options: agent.resume_words(id) }
+        return AgentStart.of(AgentTask { program: AgentProgram { own: .Some(words), ..program.clone() }, task: "", unsent: "" }, shell, windows)
+    }
+    fail NotResumed { why: not_offered(.Known(agent)) }
 }
 
 /// Why an agent of the settings never gets a task.

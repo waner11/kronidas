@@ -1,4 +1,4 @@
-/// What the sessions of any agent need: one search over them, the command that resumes one and the
+/// What the sessions of any agent need: one search over them, the words that resume one and the
 /// folder it needs. Their files are another program's, so a title is only shown and a folder only opened.
 namespace kronidas
 
@@ -67,14 +67,12 @@ pub struct AgentSession {
     pub path: str
 }
 
-/// Command Prompt runs a program of the folder it is in before an installed one, and that folder can
-/// hold a program of someone else. Windows has a setting against it, given to this command alone.
-pub fn resume_command(agent: Agent, id: std.Uuid, kind: ShellKind) -> str {
-    let command = match agent {
-        .Claude => "claude --resume ${id.text()}",
-        .Codex => "codex resume ${id.text()}",
+/// The two words that its program needs to open a session again.
+pub fn Agent.resume_words(a: Agent, id: std.Uuid) -> Vec<str> {
+    match a {
+        .Claude => ["--resume", id.text()],
+        .Codex => ["resume", id.text()],
     }
-    if kind is .CommandPrompt { "\"%ComSpec%\" /d /c \"set NoDefaultCurrentDirectoryInExePath=1&$command\"" } else { command }
 }
 
 /// The id that `text` is, whole and nothing else.

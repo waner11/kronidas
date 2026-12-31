@@ -152,12 +152,16 @@ groups too. The search opens with *All* every time.
 
 The search also lists your Claude Code and Codex sessions together, newest first, up to 1,000, by
 title and folder, and each row says which agent it is from. Choosing one opens a new tab in its
-folder with your usual shell and runs `claude --resume` or `codex resume` there. If Kronidas already
-resumed it and it still runs, it goes to that tab. One you started by hand, or from another Kronidas
-window, is opened again in a new tab. One whose folder is gone, or on Windows is on the network, is
-not resumed, nor is any when your shell goes to another folder as it starts. A notice says why. In
-WSL, `sh` and shells Kronidas does not know, a session counts as running until its shell ends. With WSL
-as your usual shell, neither agent finds the sessions kept on Windows. Sessions of Codex's subagents
+folder with your usual shell and starts the agent there with `--resume` or `resume` and the id of the
+session. As for [a new task](#starting-with-claude-code-or-codex), that is the file that Kronidas found,
+by its whole path, so an alias or a function called `claude` or `codex` does not count. If Kronidas
+already resumed the session and it still runs, it goes to that tab. One you started by hand, or from
+another Kronidas window, is opened again in a new tab. One whose folder is gone, or on Windows is on the
+network, is not resumed, nor is any when your shell goes to another folder as it starts. A session is
+not resumed either when Kronidas does not find the agent, when your usual shell is WSL, whose Linux
+cannot use the agent of Windows, or when the path cannot be typed safely in your usual shell, which is
+one Kronidas does not know or fish on Windows. No tab opens then. A notice says why. In `sh` and shells
+Kronidas does not know, a session counts as running until its shell ends. Sessions of Codex's subagents
 and archived ones are not listed. A Claude Code conversation that you brought into Codex shows twice,
 once for each agent, because each can go on with its own copy.
 
@@ -180,9 +184,11 @@ the files of the listed sessions that the title and folder leave out, in pieces 
 the end, again each time it looks. Kronidas keeps no index of them and writes nothing of what was said to
 disk. It stops reading sessions while only tabs or files are searched, and files are looked for only
 with *All* or *Files*. All of it stays on this computer: Kronidas sends none of it and writes no title or
-id to any file. Your shell can keep the command, with the id, in its own history, and the new tab's
-folder is remembered like that of any tab. Neither agent's session files are a public format, so a new
-version of one can leave its sessions out of the list.
+id to any file. Your shell can keep the command, with the id, in its own history. In a shell that
+Kronidas knows, other than fish on Windows, that command names a variable of its tab, so from a tab
+opened without an agent it does not resume the session. The new tab's folder is remembered like that of
+any tab. Neither agent's session files are a public format, so a new version of one can leave its
+sessions out of the list.
 
 The mark on a tab is a blue ring while its program works, two amber bars while it waits for you, a
 green disc when it is done and a red exclamation mark when it failed. In the sidebar, the second line
@@ -314,8 +320,8 @@ that of the agent.
 - PowerShell 7 needs to be 7.3 or newer. An older one splits a task at each `"`, and the agent can take
   a part of it for an option.
 - With an agent that is a `.cmd`, as npm installs it, or on Windows with a shell that cannot hand over a
-  text, `cmd /c name` in that tab no longer runs a program of the folder it is in, and needs `.\name`.
-  Command Prompt itself is as always.
+  text, `cmd /c name` in the tab of a task or a resumed session no longer runs a program of the folder
+  it is in, and needs `.\name`. Command Prompt itself is as always.
 
 Some texts cannot reach the agent as written. Then it opens without the task, which is not kept. The box
 says `Opens empty:` and why before you press Enter, and a notice says it again. That stays so when you
@@ -559,14 +565,14 @@ Blood is pre-alpha and changes without notice, so `package.blood` pins the exact
 | `src/task.blood` | The names of a new task, its branch and its folder, and the branch it starts from |
 | `src/task_box.blood` | The box of a new task: who starts it, its fields, its keys and what it says |
 | `src/own_agent.blood` | Reading an agent of the settings: its name and its command |
-| `src/task_agent.blood` | Which agents are installed, with those of the settings, the command that starts one with a task, and when a task is not sent |
+| `src/task_agent.blood` | Which agents are installed, with those of the settings, the command that starts one with a task or a session, and when a task is not sent |
 | `src/git.blood` | Runs git in a thread: reads a repository, makes a worktree or undoes one, says what deleting one would lose, deletes it and counts its changed files |
 | `src/worktree.blood` | Whether a folder is in a worktree, on which branch, and whether Kronidas made it |
 | `src/tree_watch.blood` | The thread that reads that for the folders of the panes |
 | `src/close_box.blood` | The box that asks about the folder of a worktree: what would be lost, its choices and keys |
 | `src/files.blood` | Which files the search lists, and how their paths are written for each shell |
 | `src/finder.blood` | The thread that looks for those files |
-| `src/agent.blood` | What the sessions of any agent need: finding the newest, the folder and the command that resumes one |
+| `src/agent.blood` | What the sessions of any agent need: finding the newest, the folder and the words that resume one |
 | `src/claude.blood` | Reading a Claude Code session |
 | `src/codex.blood` | Reading a Codex session, packed or not |
 | `src/talk.blood` | Looking for words in the conversation of a session |
