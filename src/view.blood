@@ -81,6 +81,8 @@ pub struct Model {
     pub picker: Option<Picker>
     /// The box of a new task. Never open together with the other one.
     pub task: Option<TaskBox>
+    /// Who starts a new task, as last chosen. Nothing is only the shell.
+    pub agent: Option<Agent>
     /// What was last read about the folders of the panes.
     pub trees: Vec<FolderTree>
     /// The box that asks about the folder of a worktree. Never open together with another one.
@@ -822,20 +824,23 @@ fn draw_picker(p: Picker, w: f32, h: f32, look: Palette, mut v: ui.View<Command>
 
 /// The row under the typed text that says what the search looks for, in the styles of the rows of the list.
 fn draw_kinds(kind: SearchKind, width: f32, other: ui.StyleId, chosen: ui.StyleId, look: Palette, mut v: ui.View<Command>) {
-    let font = ui.Font.sized(12.0, ui.FACE_REGULAR)
-    let ink = v.style(ui.Style { overlay: true, blocks_input: false, color: .Some(look.text), font })
-    let faint = v.style(ui.Style { overlay: true, blocks_input: false, color: .Some(look.muted), font })
     for i in 0..SEARCH_KINDS.len() {
         let one = SEARCH_KINDS[i]
         let r = kind_rect(i, width)
         place(mut v, "picker_kind", i, r, if one == kind { chosen } else { other }) { mut v =>
             v.on_click(.SearchOnly(one))
-            let title = one.title()
-            let taken = v.measure_text(title, font)
-            place(mut v, "title", 0, Rect { x: (r.w - taken) / 2.0, y: 0.0, w: taken, h: r.h }, ui.StyleId.none()) { mut v =>
-                v.row("text", ui.Box { h: .Fill, align: .Center }) { mut v => v.text("t", title, if one == kind { ink } else { faint }) }
-            }
+            centred_text(mut v, Rect { x: 0.0, y: 0.0, w: r.w, h: r.h }, one.title(), if one == kind { look.text } else { look.muted })
         }
+    }
+}
+
+/// The label of a button, in the middle of `r`.
+fn centred_text(mut v: ui.View<Command>, r: Rect, text: str, color: ui.Color) {
+    let font = ui.Font.sized(12.0, ui.FACE_REGULAR)
+    let ink = v.style(ui.Style { overlay: true, blocks_input: false, color: .Some(color), font })
+    let taken = v.measure_text(text, font)
+    place(mut v, "title", 0, Rect { x: r.x + (r.w - taken) / 2.0, y: r.y, w: taken, h: r.h }, ui.StyleId.none()) { mut v =>
+        v.row("text", ui.Box { h: .Fill, align: .Center }) { mut v => v.text("t", text, ink) }
     }
 }
 
@@ -877,43 +882,63 @@ fn draw_picker_head(p: Picker, found: u64, width: f32, look: Palette, mut v: ui.
     }
 }
 
-/// The box of a new task: four fields, the branches under the second one while it is looked for, and
-/// two lines that say where the worktree goes and what is wrong.
+/// The box of a new task: its fields, the branches while one is looked for, and two lines that say where
+/// the worktree goes and what is wrong.
 fn draw_task(b: TaskBox, w: f32, h: f32, look: Palette, mut v: ui.View<Command>) {
     let found = b.found()
-    let rows = task_rows(h, found.len())
-    let r = task_rect(w, rows)
+    let shape = b.shape(h)
+    let r = task_rect(w, shape)
     let shade = v.style(ui.Style { overlay: true })
     place(mut v, "task_away", 0, Rect { x: 0.0, y: 0.0, w, h }, shade) { mut _v => {} }
     let card = v.style(card_style(look))
     let field = v.style(ui.Style { overlay: true, blocks_input: false, radius: 6.0, hover_bg: .Some(look.raised) })
     let chosen_bg = ui.Color.with_alpha(look.accent, 0.22)
     let chosen = v.style(ui.Style { overlay: true, blocks_input: false, radius: 6.0, bg: .Some(chosen_bg), hover_bg: .Some(chosen_bg) })
+    // The choices have to be read on it, and the chosen one has the fill of the accent.
+    let ringed = v.style(ui.Style { overlay: true, blocks_input: false, radius: 6.0, border_w: 1.0, border: .Some(look.accent) })
     let free = b.refused.is_empty() && !b.making
     place(mut v, "task", 0, r, card) { mut v =>
         let title = if b.repo is .Some(repo) { "New task in ${repo.name}" } else { "New task" }
         task_text(mut v, "task_title", 0, Rect { x: 18.0, y: 0.0, w: r.w - 36.0, h: TASK_HEAD }, title, look.text, false)
-        for i in 0..4u64 {
-            let one = [TaskField.Name, .Start, .Branch, .Folder][i]
+        let fields = b.fields()
+        for i in 0..fields.len() {
+            let one = fields[i]
             let (label, value) = match one {
-                .Name => ("Task", b.name.clone()),
+                // Its buttons say it.
+                .Agent => ("Start with", ""),
+                .Task => ("Task", b.task.clone()),
+                .Name => ("Name", b.name()),
                 .Start => ("Start from", b.start_text()),
                 .Branch => ("Branch", b.branch()),
                 .Folder => ("Folder", b.folder()),
             }
             let here = free && b.field == one
-            let at = task_field_rect(i, rows, r.w)
-            place(mut v, "task_field", i, at, if here { chosen } else { field }) { mut v =>
+            let at = task_field_rect(i, shape, r.w)
+            place(mut v, "task_field", i, at, if !here { field } else if one == .Agent { ringed } else { chosen }) { mut v =>
                 v.on_click(.TaskField(one))
                 task_text(mut v, "label", 0, Rect { x: 10.0, y: 0.0, w: 80.0, h: at.h }, label, if here { look.text } else { look.muted }, false)
-                let shown = if here { "$value▏" } else { value }
-                task_text(mut v, "value", 0, Rect { x: 96.0, y: 0.0, w: at.w - 106.0, h: at.h }, shown, look.text, true)
+                if one == .Agent {
+                    let choices = b.choices()
+                    for k in 0..choices.len() {
+                        let choice = choices[k]
+                        let button = task_choice_rect(k, choices.len(), shape, r.w)
+                        let title = if choice is .Some(agent) { agent.title().clone() } else { "Only the shell" }
+                        let on = choice == b.agent
+                        place(mut v, "task_choice", k, Rect { x: button.x - at.x, y: button.y - at.y, ..button }, if on { chosen } else { field }) { mut v =>
+                            v.on_click(.TaskAgent(choice))
+                            centred_text(mut v, Rect { x: 0.0, y: 0.0, w: button.w, h: button.h }, title, if on { look.text } else { look.muted })
+                        }
+                    }
+                } else {
+                    let shown = if here { "$value▏" } else { value }
+                    task_text(mut v, "value", 0, Rect { x: 96.0, y: 0.0, w: at.w - 106.0, h: at.h }, shown, look.text, true)
+                }
             }
         }
         if b.repo is .Some(repo) {
-            for i in b.top..std.num.min(found.len(), b.top + rows) {
+            for i in b.top..std.num.min(found.len(), b.top + shape.rows) {
                 let branch = found[i]
-                let at = task_row_rect(i - b.top, r.w)
+                let at = task_row_rect(i - b.top, shape, r.w)
                 place(mut v, "task_branch", branch, at, if i == b.at { chosen } else { field }) { mut v =>
                     v.on_click(.TaskBranch(branch))
                     let note = if repo.branches[branch].current { "current" } else { "" }

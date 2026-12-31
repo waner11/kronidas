@@ -52,6 +52,8 @@ pub enum Command {
     SearchOnly(SearchKind)
     /// Opens the box of a new task.
     NewTask
+    /// Who starts the new task.
+    TaskAgent(Option<Agent>)
     /// Takes the keys to a field of that box.
     TaskField(TaskField)
     /// Chooses the branch a task starts from, by its place in the list of the repository.

@@ -55,7 +55,7 @@ priv fn git_answer(move job: GitJob) -> GitAnswer needs { std.sys.Fs, std.sys.Pr
 }
 
 priv fn task_in(folder: str, name: str, start: str) -> NewTask {
-    NewTask { from: TabId { raw: 1 }, name: name.clone(), repository: "app", root: folder.clone(), place: "$folder-worktrees", folder: name.clone(), branch: name.clone(), start: start.clone() }
+    NewTask { from: TabId { raw: 1 }, name: name.clone(), repository: "app", root: folder.clone(), place: "$folder-worktrees", folder: name.clone(), branch: name.clone(), start: start.clone(), agent: .None }
 }
 
 /// Starts a program that has `folder` as its current folder for some seconds, which Windows then keeps.

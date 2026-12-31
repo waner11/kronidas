@@ -55,6 +55,12 @@ does.
   and only as it was last shown. `--force` only when the box said that files, other repositories or
   submodules would be lost. On Windows the folder is first renamed and back, because git deletes part of
   a folder in use and then forgets it.
+- The text of a task goes only into `KRONIDAS_TASK`, never into what is typed, a notice, a log or
+  `session.json`, except for its first words, which are the name of the tab. `task_agent.blood` says where
+  it cannot be handed over. After touching its commands, or when a shell or an agent is upgraded, try
+  awkward texts from each shell, and `/help` and `exit` in both agents in their interactive mode.
+- An agent starts for a task only by Enter in the box, with no option added. On its own account
+  Kronidas never sends a key to a running one: only what the person types or pastes reaches it.
 - `session.json` is not trusted: `session.blood` checks every number and index, and shells are matched
   by name, never run from the file. Never save terminal output. Change `SESSION_VERSION` when old
   files would be misread.

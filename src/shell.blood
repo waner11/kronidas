@@ -13,6 +13,8 @@ pub struct Shell {
     pub login: bool
 }
 
+pub const TASK_ENV: str = "KRONIDAS_TASK"
+pub const AGENT_ENV: str = "KRONIDAS_AGENT"
 priv const HOOK_ENV: str = "KRONIDAS_SHELL_HOOK"
 priv const LOGIN_ENV: str = "KRONIDAS_LOGIN"
 priv const ZDOTDIR_ENV: str = "KRONIDAS_ZDOTDIR"
@@ -59,10 +61,33 @@ fn installed_shells() -> Vec<Shell> needs { std.sys.Env, std.sys.Fs } {
 /// The entry for a program the user named.
 pub fn shell_for(program: str) -> Shell {
     let base = file_name(program)
-    let lower = std.text.ascii_lower_str(base)
-    let bare = if lower.ends_with(".exe") { lower[0..lower.len() - 4].clone() } else { lower }
+    let bare = bare_name(program)
     let kind: ShellKind = if bare == "pwsh" || bare == "powershell" { .PowerShell } else if bare == "bash" { .Bash } else if bare == "zsh" { .Zsh } else if bare == "fish" { .Fish } else if bare == "sh" { .Sh } else if bare == "cmd" { .CommandPrompt } else { .Other }
     Shell { name: base, program: program.clone(), kind, login: std.os.target_os() == 1 }
+}
+
+/// The file name of a program in small letters, without `.exe`.
+priv fn bare_name(program: str) -> str {
+    let lower = std.text.ascii_lower_str(file_name(program))
+    if lower.ends_with(".exe") { lower[0..lower.len() - 4].clone() } else { lower }
+}
+
+/// Windows PowerShell hands texts to programs in another way than PowerShell 7.
+pub fn Shell.is_old_power_shell(s: Shell) -> bool { bare_name(s.program) == "powershell" }
+
+/// The menu can name that shell in its own way.
+pub fn Shell.is_wsl(s: Shell) -> bool { is_wsl(s.name) || is_wsl(s.program) }
+
+/// With delayed expansion turned on in the registry, Command Prompt would read a task's text itself.
+priv fn prompt_args(more: [(str, str)]) -> Vec<str> {
+    for (name, _) in more { if name == AGENT_ENV { return ["/v:off"] } }
+    []
+}
+
+/// The variables of a task that a new shell must not inherit.
+priv fn left_over(more: [(str, str)]) -> Vec<str> {
+    let names: Vec<str> = [TASK_ENV, AGENT_ENV]
+    names.filter { name => !more.any({ one => one.0 == name }) }
 }
 
 /// `folder` in full when it exists, and `home` when it is gone or was never there.
@@ -99,10 +124,14 @@ pub fn Shell.start(shell: Shell, cwd: str, size: vt.GridSize, hooks: str, more: 
                 env.push(("ZDOTDIR", "$hooks/zsh"))
             }
         }
-        .CommandPrompt => env.push(("PROMPT", marked_prompt(std.sys.Env.var("PROMPT") ?? "")))
+        .CommandPrompt => {
+            for a in prompt_args(more) { args.push(a.clone()) }
+            env.push(("PROMPT", marked_prompt(std.sys.Env.var("PROMPT") ?? "")))
+        }
         .Sh | .Other => {}
     }
-    ui.terminal.LocalSession.spawn_with_env(shell.program, args, cwd, size, env)?
+    // Kronidas can be started from the tab of a task, whose text is for that tab alone.
+    ui.terminal.LocalSession.spawn_with_env(shell.program, args, cwd, size, env, .None, left_over(more))?
 }
 
 /// Blood's hook asks for the Enter key in a way the PSReadLine that comes with Windows lacks, which

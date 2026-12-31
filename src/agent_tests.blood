@@ -22,6 +22,12 @@ priv fn titles_found(mut search: AgentSearch) -> Vec<str> needs { std.sys.Fs } {
     }
 }
 
+test "an agent is read back only from its own name" {
+    for agent in [Agent.Claude, Agent.Codex] { assert agent_named(agent.program()) == .Some(agent) }
+    assert Agent.Claude.program() == "claude" && Agent.Codex.program() == "codex"
+    for name in ["Claude", "claude.exe", "", "gemini"] { assert agent_named(name) is .None }
+}
+
 test "the command holds nothing but the id" {
     let kinds: [ShellKind] = [.PowerShell, .Bash, .Zsh, .Fish, .Sh, .Other]
     for (agent, command) in [

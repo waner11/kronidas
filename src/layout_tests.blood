@@ -245,17 +245,44 @@ test "a notch is the same turn however far Windows is set to scroll for it" {
 }
 
 test "the box of a new task fits the window, and its list pushes the fields after it down" {
-    assert task_rows(740.0, 3) == 3 && task_rows(740.0, 50) == TASK_MOST && task_rows(740.0, 0) == 0
-    assert task_rows(200.0, 50) == 1
-    for (w, h) in [(1180.0f32, 740.0f32), (420.0, 400.0)] {
-        let rows = task_rows(h, 50)
-        let r = task_rect(w, rows)
-        assert r.x >= 0.0 && r.x + r.w <= w && r.y + r.h <= h
-        let (start, branch, folder) = (task_field_rect(1, rows, r.w), task_field_rect(2, rows, r.w), task_field_rect(3, rows, r.w))
-        assert task_row_rect(0, r.w).y == start.y + start.h
-        let last = task_row_rect(rows - 1, r.w)
-        assert last.y + last.h == branch.y && last.x + last.w <= r.w
-        assert folder.y + folder.h == r.h - TASK_FOOT
+    assert task_shape(740.0, 5, 3).rows == 3 && task_shape(740.0, 6, 50).rows == TASK_MOST && task_shape(740.0, 6, 0).rows == 0
+    assert task_shape(200.0, 6, 50).rows == 1
+    assert task_shape(740.0, 5, 0).line == 32.0 && task_shape(740.0, 6, 50).line == 32.0
+    for fields in [5u64, 6] {
+        for (w, h) in [(1180.0f32, 740.0f32), (420.0, 400.0), (WINDOW_MIN_W, WINDOW_MIN_H)] {
+            // The fields stay where they are when the list opens.
+            assert task_shape(h, fields, 0).line == task_shape(h, fields, 50).line
+            for found in [0u64, 50] {
+                let s = task_shape(h, fields, found)
+                assert s.fields == fields
+                let r = task_rect(w, s)
+                assert r.x >= 0.0 && r.x + r.w <= w && r.y + r.h <= h
+                let below = TASK_HEAD
+                for i in 0..fields {
+                    let field = task_field_rect(i, s, r.w)
+                    assert field.y == below && field.h == s.line && field.x >= 0.0 && field.x + field.w <= r.w
+                    below = field.y + field.h
+                    if i != fields - 3 { continue }
+                    for k in 0..s.rows {
+                        let row = task_row_rect(k, s, r.w)
+                        assert row.y == below && row.h == TASK_ROW && row.x >= 0.0 && row.x + row.w <= r.w
+                        below = row.y + row.h
+                    }
+                }
+                assert below == r.h - TASK_FOOT
+                let first = task_field_rect(0, s, r.w)
+                for n in 1..4u64 {
+                    let right: f32 = 104.0
+                    for i in 0..n {
+                        let button = task_choice_rect(i, n, s, r.w)
+                        assert button.x >= right && button.w > 0.0
+                        assert button.y == first.y + 3.0 && button.h == first.h - 6.0
+                        right = button.x + button.w + 4.0
+                    }
+                    assert std.f32.abs(right - 4.0 - (r.w - 8.0)) < 0.01
+                }
+            }
+        }
     }
 }
 

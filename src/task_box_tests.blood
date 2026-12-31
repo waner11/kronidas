@@ -2,8 +2,23 @@ namespace kronidas
 
 priv const NO_MODS: vt.KeyMods = vt.KeyMods { shift: false, alt: false, ctrl: false, super_key: false }
 
+/// A box that git has not answered yet, with Command Prompt and no agents.
+priv fn unread_box(wanted: str) -> TaskBox { TaskBox.new(TabId { raw: 1 }, wanted, starters_with([], "cmd.exe"), .None) }
+
 priv fn box_with(wanted: str) -> TaskBox {
-    let b = TaskBox.new(TabId { raw: 1 }, wanted)
+    let b = unread_box(wanted)
+    b.ready(repository_with(REFS, ["old"]))
+    move b
+}
+
+priv fn starters_with(agents: [Agent], program: str) -> Starters {
+    let found: Vec<AgentProgram> = []
+    for agent in agents { found.push(AgentProgram { agent, path: "C:\\bin\\${agent.program()}.exe" }) }
+    Starters { agents: move found, shell: shell_for(program), windows: true }
+}
+
+priv fn box_for(agents: [Agent], last: Option<Agent>) -> TaskBox {
+    let b = TaskBox.new(TabId { raw: 1 }, "", starters_with(agents, "cmd.exe"), last)
     b.ready(repository_with(REFS, ["old"]))
     move b
 }
@@ -14,7 +29,7 @@ test "the names follow that of the task until they are changed by hand" {
     let b = box_with("")
     b.write("Fix it")
     assert b.branch() == "fix-it" && b.folder() == "fix-it"
-    b.name = "Old"
+    b.own_name = .Some("Old")
     assert b.branch() == "old-2" && b.folder() == "old-2"
     b.go_to(.Branch)
     b.write("/new one")
@@ -45,9 +60,9 @@ test "Enter makes the task that the box shows" {
     // Once is enough, and what it makes does not change under it.
     assert b.making && press(mut b, ui.engine.HOST_KEY_ENTER) is .Stay
     b.write("x")
-    assert b.name == "Fix it"
+    assert b.name() == "Fix it"
     b.failed("git: no room", "")
-    assert b.said == "git: no room" && b.name == "Fix it"
+    assert b.said == "git: no room" && b.name() == "Fix it"
     assert press(mut b, ui.engine.HOST_KEY_ENTER) is .Make(_)
 }
 
@@ -69,11 +84,11 @@ test "Enter makes nothing without a name, a branch or a good name for each, and 
         placed.write(folder)
         assert press(mut placed, ui.engine.HOST_KEY_ENTER) is .Stay && !placed.making && placed.said == why
     }
-    let early = TaskBox.new(TabId { raw: 1 }, "")
+    let early = unread_box("")
     early.write("fix")
     assert press(mut early, ui.engine.HOST_KEY_ENTER) is .Stay && early.said == "Kronidas is still reading the repository."
     early.ready(repository_with(REFS, []))
-    assert early.said == "" && early.name == "fix" && press(mut early, ui.engine.HOST_KEY_ENTER) is .Make(_)
+    assert early.said == "" && early.name() == "fix" && press(mut early, ui.engine.HOST_KEY_ENTER) is .Make(_)
 }
 
 test "typing in the first branch looks for another, and Enter takes it before it makes the task" {
@@ -102,7 +117,7 @@ test "the arrows move through the branches both ways and go round, from the one 
         assert press(mut b, key) is .Stay && b.at == at
     }
     // Typing goes to the likely branch instead, here below another that has the same letters.
-    let typing = TaskBox.new(TabId { raw: 1 }, "")
+    let typing = unread_box("")
     typing.ready(repository_with("refs/heads/domain \n$REFS", []))
     typing.go_to(.Start)
     typing.write("main")
@@ -111,7 +126,7 @@ test "the arrows move through the branches both ways and go round, from the one 
 
 test "a branch typed before the repository is read is looked for then" {
     for leaves in [false, true] {
-        let b = TaskBox.new(TabId { raw: 1 }, "")
+        let b = unread_box("")
         b.write("fix")
         b.go_to(.Start)
         b.write("main")
@@ -156,7 +171,7 @@ test "a repository read again after a failure gives new names and keeps the rest
     assert first.branch == "fix-it"
     b.failed("git: it is taken", "")
     b.ready(repository_with("refs/heads/a-new-one \n$REFS", ["fix-it"]))
-    assert b.said == "git: it is taken" && b.name == "Fix it" && b.start_text() == "main"
+    assert b.said == "git: it is taken" && b.name() == "Fix it" && b.start_text() == "main"
     let .Make(second) = press(mut b, ui.engine.HOST_KEY_ENTER) else { assert false; return }
     assert second.branch == "fix-it-2" && second.start == "refs/heads/main"
     // What is being looked for stays too, on the same row.
@@ -172,7 +187,7 @@ test "a repository read again after a failure gives new names and keeps the rest
 test "the box says when the branch it starts with is not the one of the settings" {
     let missing = box_with("trunk")
     assert missing.start_text() == "dev" && missing.note == "There is no branch \"trunk\" here, the one in your settings."
-    let loose = TaskBox.new(TabId { raw: 1 }, "")
+    let loose = unread_box("")
     loose.ready(Repository { name: "app", root: "/w/app", place: "/w/app-worktrees", branches: branches_from(REFS, ""), used: [], folders: [] })
     loose.write("fix")
     assert loose.start_text() == "" && loose.note == "This folder is not on a branch with a commit."
@@ -182,13 +197,18 @@ test "the box says when the branch it starts with is not the one of the settings
 test "Tab goes through the fields and back, and takes the branch being looked for" {
     let b = box_with("")
     let shift = vt.KeyMods { shift: true, ..NO_MODS }
-    for field in [TaskField.Start, .Branch, .Folder, .Name] {
+    for field in [TaskField.Start, .Branch, .Folder, .Agent, .Name] {
         assert press(mut b, ui.engine.HOST_KEY_TAB) is .Stay
         assert b.field == field
     }
-    for field in [TaskField.Folder, .Branch, .Start, .Name] {
+    for field in [TaskField.Agent, .Folder, .Branch, .Start, .Name] {
         assert b.key(ui.engine.HOST_KEY_TAB, shift, false) is .Stay
         assert b.field == field
+    }
+    let asked = box_for([.Claude], .Some(.Claude))
+    for field in [TaskField.Name, .Start, .Branch, .Folder, .Agent, .Task] {
+        assert press(mut asked, ui.engine.HOST_KEY_TAB) is .Stay
+        assert asked.field == field
     }
     b.go_to(.Start)
     b.write("mai")
@@ -197,10 +217,10 @@ test "Tab goes through the fields and back, and takes the branch being looked fo
 }
 
 test "a box that cannot make a task takes no text, and Enter or Escape closes it" {
-    let b = TaskBox.new(TabId { raw: 1 }, "")
+    let b = unread_box("")
     b.refused = "This folder is not in a git repository."
     b.write("rm")
-    assert b.name == "" && b.problem() == "This folder is not in a git repository."
+    assert b.name() == "" && b.problem() == "This folder is not in a git repository."
     assert b.key(ui.engine.HOST_KEY_ENTER, NO_MODS, true) is .Stay
     assert press(mut b, ui.engine.HOST_KEY_ENTER) is .Close
     assert press(mut b, ui.engine.HOST_KEY_ESCAPE) is .Close
@@ -227,7 +247,7 @@ test "the wheel and the arrows keep the chosen branch on screen" {
 }
 
 test "the lines under the fields say where the worktree goes and what is wrong" {
-    let early = TaskBox.new(TabId { raw: 1 }, "trunk")
+    let early = unread_box("trunk")
     assert early.lines().0 == "Reading the repository…"
     early.refused = "This folder is not in a git repository."
     assert early.lines().0 == "This folder is not in a git repository." && early.lines().1 == ""
@@ -243,4 +263,164 @@ test "the lines under the fields say where the worktree goes and what is wrong" 
     assert b.lines().1 == "Making the worktree. Escape closes this box and it goes on."
     b.failed("git: no room", "")
     assert b.lines().1 == "git: no room"
+}
+
+test "the box starts with the last agent when it is installed" {
+    let short: Vec<TaskField> = [.Agent, .Name, .Start, .Branch, .Folder]
+    let all: Vec<TaskField> = [.Agent, .Task, .Name, .Start, .Branch, .Folder]
+    let first = box_for([.Claude, .Codex], .None)
+    assert first.agent is .None && first.fields() == short && first.field == .Name && first.lines().1 == ""
+    assert first.choices() == [.Some(.Claude), .Some(.Codex), .None]
+    for agent in [Agent.Claude, .Codex] {
+        let again = box_for([.Claude, .Codex], .Some(agent))
+        assert again.agent == .Some(agent) && again.fields() == all && again.field == .Task && again.lines().1 == ""
+    }
+    for (there, gone, line) in [(Agent.Codex, Agent.Claude, "Claude Code was not found."), (.Claude, .Codex, "Codex was not found.")] {
+        let b = box_for([there], .Some(gone))
+        assert b.agent is .None && b.fields() == short && b.field == .Name && b.lines().1 == line
+        assert b.choices() == [.Some(there), .None]
+        b.choose_agent(.None)
+        assert b.lines().1 == ""
+    }
+    // The agents found are programs of Windows. The menu can name that shell in its own way.
+    let by_name = starters_with([.Claude, .Codex], "cmd.exe")
+    by_name.shell.name = "WSL"
+    let by_program = starters_with([.Claude, .Codex], "wsl.exe")
+    by_program.shell.name = "Linux"
+    for starters in [by_name, by_program] {
+        let b = TaskBox.new(TabId { raw: 1 }, "", starters, .Some(.Claude))
+        b.ready(repository_with(REFS, []))
+        assert b.choices() == [.None] && b.agent is .None && b.fields() == short && b.field == .Name
+        assert b.lines().1 == "Claude Code was not found."
+    }
+}
+
+test "a choice counts when the person made it" {
+    let kept = box_for([.Claude, .Codex], .Some(.Codex))
+    assert press(mut kept, ui.engine.HOST_KEY_ENTER) is .Make(_) && !kept.picked
+    // What git is making does not change any more.
+    kept.choose_agent(.Some(.Claude))
+    assert !kept.picked && kept.agent == .Some(.Codex)
+    let b = box_for([.Claude, .Codex], .Some(.Codex))
+    b.go_to(.Agent)
+    assert press(mut b, ui.engine.HOST_KEY_LEFT) is .Stay && b.picked && b.agent == .Some(.Claude)
+    assert press(mut b, ui.engine.HOST_KEY_RIGHT) is .Stay && b.picked && b.agent == .Some(.Codex)
+    let gone = box_for([.Codex], .Some(.Claude))
+    gone.choose_agent(.Some(.Claude))
+    assert !gone.picked && gone.agent is .None
+    assert press(mut gone, ui.engine.HOST_KEY_ENTER) is .Stay && gone.said == "Give the task a name."
+    gone.choose_agent(.None)
+    assert gone.picked && gone.agent is .None && gone.said == ""
+    // One choice is none, so what was remembered is not given up.
+    let alone = box_for([], .Some(.Claude))
+    alone.go_to(.Agent)
+    assert press(mut alone, ui.engine.HOST_KEY_SPACE) is .Stay && !alone.picked
+    let refused = box_for([.Claude], .None)
+    refused.refused = "This folder is not in a git repository."
+    refused.choose_agent(.Some(.Claude))
+    assert !refused.picked && refused.agent is .None
+}
+
+test "the name comes from the task until it is changed by hand" {
+    let b = box_for([.Claude, .Codex], .Some(.Claude))
+    assert b.name() == "Claude Code" && b.branch() == "claude-code" && b.folder() == "claude-code"
+    b.ready(repository_with(REFS, ["claude-code"]))
+    assert b.branch() == "claude-code-2" && b.folder() == "claude-code-2"
+    b.write("  ")
+    assert b.name() == "Claude Code"
+    b.choose_agent(.Some(.Codex))
+    assert b.name() == "Codex" && b.branch() == "codex"
+    b.write("Fix the login page of the shop and then")
+    assert b.name() == "Fix the login page of the shop and then"
+    b.write(" the rest of it")
+    assert b.name() == "Fix the login page of the shop and then" && b.branch() == "fix-the-login-page-of-the-shop-and-then"
+    assert press(mut b, ui.engine.HOST_KEY_BACKSPACE) is .Stay && b.task == "  Fix the login page of the shop and then the rest of i"
+    b.go_to(.Name)
+    b.write("!")
+    assert b.name() == "Fix the login page of the shop and then!"
+    b.go_to(.Task)
+    b.write("t")
+    assert b.name() == "Fix the login page of the shop and then!"
+    b.go_to(.Name)
+    while !b.name().is_empty() { let _ = press(mut b, ui.engine.HOST_KEY_BACKSPACE) }
+    assert b.branch() == "" && press(mut b, ui.engine.HOST_KEY_ENTER) is .Stay && b.said == "Give the task a name."
+    // With only the shell nothing gives a name but what is written, before or now.
+    let plain = box_for([.Claude], .None)
+    assert plain.name() == "" && press(mut plain, ui.engine.HOST_KEY_ENTER) is .Stay && plain.said == "Give the task a name."
+    plain.choose_agent(.Some(.Claude))
+    plain.go_to(.Task)
+    plain.write("Fix it")
+    plain.choose_agent(.None)
+    assert plain.field == .Name && plain.name() == "Fix it"
+    plain.write(" now")
+    assert plain.name() == "Fix it now" && plain.branch() == "fix-it-now"
+}
+
+test "Enter hands over the task and only the shell gets none" {
+    let text = "  Fix \"it\" & ${"a".repeat(16000)} "
+    let b = box_for([.Claude, .Codex], .Some(.Codex))
+    b.write(text)
+    let .Make(task) = press(mut b, ui.engine.HOST_KEY_ENTER) else { assert false; return }
+    assert task.name == "Fix \"it\" &" && task.branch == "fix-it"
+    let .Some(first) = task.agent else { assert false; return }
+    assert first.task == text && first.program.agent == .Codex && first.program.path == "C:\\bin\\codex.exe"
+    b.failed("git: no room", "")
+    let .Make(again) = press(mut b, ui.engine.HOST_KEY_ENTER) else { assert false; return }
+    let .Some(second) = again.agent else { assert false; return }
+    assert second.task == text
+    // An agent can also open and wait.
+    let waits = box_for([.Claude], .Some(.Claude))
+    let .Make(empty) = press(mut waits, ui.engine.HOST_KEY_ENTER) else { assert false; return }
+    let .Some(nothing) = empty.agent else { assert false; return }
+    assert empty.name == "Claude Code" && nothing.task == "" && nothing.program.agent == .Claude
+    let shell = box_for([.Claude], .Some(.Claude))
+    shell.write("Fix it")
+    shell.choose_agent(.None)
+    let .Make(plain) = press(mut shell, ui.engine.HOST_KEY_ENTER) else { assert false; return }
+    assert plain.name == "Fix it" && plain.agent is .None
+}
+
+test "the box says before Enter that the agent opens empty" {
+    let b = TaskBox.new(TabId { raw: 1 }, "trunk", starters_with([.Claude, .Codex], "cmd.exe"), .Some(.Claude))
+    b.ready(repository_with(REFS, []))
+    let note = "There is no branch \"trunk\" here, the one in your settings."
+    assert b.lines().1 == note
+    b.write("/help")
+    assert b.lines() == ("/w/app-worktrees/help", "Opens empty: Claude Code would run this as its own command.")
+    b.choose_agent(.Some(.Codex))
+    assert b.lines().1 == note
+    b.write(" ${"a".repeat(8000)}")
+    assert b.lines().1 == "Opens empty: The task is too long for cmd.exe."
+    b.go_to(.Branch)
+    b.write("/")
+    assert b.lines().1 == "\"help/\" cannot be the name of a branch."
+    let _ = press(mut b, ui.engine.HOST_KEY_BACKSPACE)
+    b.choose_agent(.None)
+    assert b.lines().1 == note
+}
+
+test "the keys of Start with" {
+    let b = box_for([.Claude, .Codex], .Some(.Claude))
+    // Everywhere else the arrows and the space are for what is written there.
+    for key in [ui.engine.HOST_KEY_LEFT, ui.engine.HOST_KEY_RIGHT, ui.engine.HOST_KEY_UP, ui.engine.HOST_KEY_DOWN, ui.engine.HOST_KEY_SPACE] { let _ = press(mut b, key) }
+    assert b.agent == .Some(.Claude) && b.task == " "
+    b.go_to(.Agent)
+    let forward: Vec<Option<Agent>> = [.Some(.Codex), .None, .Some(.Claude)]
+    for key in [ui.engine.HOST_KEY_RIGHT, ui.engine.HOST_KEY_DOWN, ui.engine.HOST_KEY_SPACE] {
+        for one in forward { assert press(mut b, key) is .Stay && b.agent == one && b.field == .Agent }
+    }
+    let back: Vec<Option<Agent>> = [.None, .Some(.Codex), .Some(.Claude)]
+    for key in [ui.engine.HOST_KEY_LEFT, ui.engine.HOST_KEY_UP] {
+        for one in back { assert press(mut b, key) is .Stay && b.agent == one && b.field == .Agent }
+    }
+    b.write("x")
+    let _ = press(mut b, ui.engine.HOST_KEY_BACKSPACE)
+    assert b.agent == .Some(.Claude) && b.task == " " && b.name() == "Claude Code"
+    assert b.key(ui.engine.HOST_KEY_ENTER, NO_MODS, true) is .Stay && !b.making
+    assert press(mut b, ui.engine.HOST_KEY_ENTER) is .Make(_)
+    // With one choice there is nothing to choose.
+    let alone = box_for([], .Some(.Claude))
+    alone.go_to(.Agent)
+    for key in [ui.engine.HOST_KEY_LEFT, ui.engine.HOST_KEY_RIGHT, ui.engine.HOST_KEY_SPACE] { let _ = press(mut alone, key) }
+    assert alone.agent is .None && alone.lines().1 == "Claude Code was not found."
 }

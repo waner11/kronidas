@@ -3,9 +3,17 @@
 namespace kronidas
 
 @derive(Copy, Eq, Show)
-pub enum TaskField { Name, Start, Branch, Folder }
+pub enum TaskField { Agent, Task, Name, Start, Branch, Folder }
 
 pub enum TaskAnswer { Stay, Close, Make(NewTask) }
+
+/// What the box can start: the agents of this computer, and the shell the tab will have if the settings
+/// do not change.
+pub struct Starters {
+    pub agents: Vec<AgentProgram>
+    pub shell: Shell
+    pub windows: bool
+}
 
 pub struct TaskBox {
     /// The tab the box was opened from.
@@ -17,7 +25,12 @@ pub struct TaskBox {
     /// Whether git makes the worktree now. Closing the box does not stop it.
     pub making: bool
     pub field: TaskField
-    pub name: str
+    /// Who starts the task. Nothing is only the shell.
+    pub agent: Option<Agent>
+    /// Whether the person chose it in this box.
+    pub picked: bool
+    /// What the agent has to do, as written.
+    pub task: str
     /// The branch it starts from, by its place in the list of the repository.
     pub start: Option<u64>
     /// What is typed to find another one, while the list is open.
@@ -30,16 +43,73 @@ pub struct TaskBox {
     /// Why the last Enter made nothing, or empty, and what git left behind then.
     pub said: str
     priv left: str
-    /// The names changed by hand. Until then they follow the name of the task.
+    /// The names changed by hand. Until then that of the task follows what is written for the agent, and
+    /// the other two follow that one.
+    priv own_name: Option<str>
     priv own_branch: Option<str>
     priv own_folder: Option<str>
     /// The branch the settings ask for, or empty.
     priv wanted: str
+    priv starters: Starters
+    /// The agent of the last task when it cannot start here, until the person chooses.
+    priv missing: Option<Agent>
     priv wheel: Wheel
 }
 
-pub fn TaskBox.new(from: TabId, wanted: str) -> TaskBox {
-    TaskBox { from, repo: .None, refused: "", making: false, field: .Name, name: "", start: .None, typed: .None, at: 0, top: 0, note: "", said: "", left: "", own_branch: .None, own_folder: .None, wanted: wanted.clone(), wheel: Wheel.new() }
+/// `last` is who started the last task.
+pub fn TaskBox.new(from: TabId, wanted: str, starters: Starters, last: Option<Agent>) -> TaskBox {
+    let own = starters.clone()
+    // The agents found are programs of Windows, and that shell is in Linux.
+    if own.shell.is_wsl() { own.agents = [] }
+    let there = own.agents.any { p => last == .Some(p.agent) }
+    let (agent, missing): (Option<Agent>, Option<Agent>) = if there { (last, .None) } else { (.None, last) }
+    let field: TaskField = if there { .Task } else { .Name }
+    TaskBox {
+        from, repo: .None, refused: "", making: false, field, agent, picked: false, task: "", start: .None, typed: .None, at: 0, top: 0, note: "", said: "", left: "",
+        own_name: .None, own_branch: .None, own_folder: .None, wanted: wanted.clone(), starters: move own, missing, wheel: Wheel.new(),
+    }
+}
+
+/// The fields in their order. Only an agent is told what to do.
+pub fn TaskBox.fields(b: TaskBox) -> Vec<TaskField> {
+    if b.agent is .Some { [.Agent, .Task, .Name, .Start, .Branch, .Folder] } else { [.Agent, .Name, .Start, .Branch, .Folder] }
+}
+
+/// Who can start the task. Nothing is only the shell.
+pub fn TaskBox.choices(b: TaskBox) -> Vec<Option<Agent>> {
+    let out: Vec<Option<Agent>> = []
+    for p in b.starters.agents { out.push(.Some(p.agent)) }
+    out.push(.None)
+    out
+}
+
+pub fn TaskBox.choose_agent(mut b: TaskBox, agent: Option<Agent>) {
+    if b.making || !b.refused.is_empty() || !b.choices().contains(agent) { return }
+    b.agent = agent
+    b.picked = true
+    b.missing = .None
+    b.said = ""
+    if b.field == .Task && agent is .None { b.field = .Name }
+}
+
+/// The choice before or after, going round at both ends.
+fn TaskBox.turn_choice(mut b: TaskBox, forward: bool) {
+    let all = b.choices()
+    let n = all.len()
+    // A key in the wrong place must not make Kronidas forget an agent that is missing now.
+    if n < 2 { return }
+    let at: u64 = 0
+    for i in 0..n { if all[i] == b.agent { at = i } }
+    b.choose_agent(all[(at + if forward { 1 } else { n - 1 }) % n])
+}
+
+/// The name of the task: the one given by hand, or the first words of what is written for the agent. It
+/// stays when the person changes to only the shell. An agent with nothing to do gives its own.
+pub fn TaskBox.name(b: TaskBox) -> str {
+    if b.own_name is .Some(own) { return own.clone() }
+    let short = short_name(b.task)
+    if !short.is_empty() { return short }
+    if b.agent is .Some(agent) { agent.title().clone() } else { "" }
 }
 
 /// Takes what git found. When it is read again after a failure, what was chosen and said stays.
@@ -84,7 +154,7 @@ fn TaskBox.search_again(mut b: TaskBox, row: str) {
 /// The names that follow that of the task: free as a branch, here and in the remotes, and as a folder,
 /// so both are the same.
 fn TaskBox.usual_name(b: TaskBox) -> str {
-    let slug = task_slug(b.name)
+    let slug = task_slug(b.name())
     let .Some(repo) = b.repo else { return slug }
     free_name(slug, { name => repo.has_branch(name) || repo.has_remote_branch(name) || repo.has_folder(name) })
 }
@@ -92,6 +162,9 @@ fn TaskBox.usual_name(b: TaskBox) -> str {
 pub fn TaskBox.branch(b: TaskBox) -> str { if b.own_branch is .Some(own) { own.clone() } else { b.usual_name() } }
 
 pub fn TaskBox.folder(b: TaskBox) -> str { if b.own_folder is .Some(own) { own.clone() } else { b.usual_name() } }
+
+/// How the box is laid out in a window `h` high.
+pub fn TaskBox.shape(b: TaskBox, h: f32) -> TaskShape { task_shape(h, b.fields().len(), b.found().len()) }
 
 /// The rows of the open list, by their places in the list of the repository.
 pub fn TaskBox.found(b: TaskBox) -> Vec<u64> {
@@ -111,7 +184,7 @@ pub fn TaskBox.problem(b: TaskBox) -> str {
     if !b.refused.is_empty() { return b.refused.clone() }
     let .Some(repo) = b.repo else { return "Kronidas is still reading the repository." }
     if b.typed is .Some(text) && b.found().is_empty() { return "There is no branch \"$text\"." }
-    if b.name.trim().is_empty() { return NO_NAME }
+    if b.name().trim().is_empty() { return NO_NAME }
     if b.start is .None { return "Choose the branch to start from." }
     let wrong = repo.branch_problem(b.branch())
     if wrong.is_empty() { repo.folder_problem(b.folder()) } else { wrong }
@@ -126,14 +199,26 @@ pub fn TaskBox.lines(b: TaskBox) -> (str, str) {
     if !b.said.is_empty() { return (if b.left.is_empty() { place } else { "Left behind: ${b.left}" }, b.said.clone()) }
     let wrong = b.problem()
     // A box just opened has no name yet, and that is nothing to complain about.
-    (place, if wrong.is_empty() || wrong == NO_NAME { b.note.clone() } else { wrong })
+    if !wrong.is_empty() && wrong != NO_NAME { return (place, wrong) }
+    if b.chosen_program() is .Some(program) {
+        let why = why_unsent(program, b.task, b.starters.shell, b.starters.windows)
+        if !why.is_empty() { return (place, "Opens empty: $why") }
+    }
+    (place, if b.missing is .Some(agent) { "${agent.title()} was not found." } else { b.note.clone() })
+}
+
+fn TaskBox.chosen_program(b: TaskBox) -> Option<AgentProgram> {
+    for p in b.starters.agents { if b.agent == .Some(p.agent) { return .Some(p.clone()) } }
+    .None
 }
 
 pub fn TaskBox.write(mut b: TaskBox, text: str) {
-    if b.making || !b.refused.is_empty() { return }
+    if b.making || !b.refused.is_empty() || b.field == .Agent { return }
     b.said = ""
     match b.field {
-        .Name => b.name = "${b.name}$text"
+        .Agent => {}
+        .Task => b.task = "${b.task}$text"
+        .Name => b.own_name = .Some("${b.name()}$text")
         .Start => b.search("${b.typed ?? ""}$text")
         .Branch => b.own_branch = .Some("${b.branch()}${name_text(text, true)}")
         .Folder => b.own_folder = .Some("${b.folder()}${name_text(text, false)}")
@@ -215,13 +300,15 @@ pub fn TaskBox.key(mut b: TaskBox, key: i32, mods: vt.KeyMods, held: bool) -> Ta
     }
     if b.making || !b.refused.is_empty() { return .Stay }
     if key == ui.engine.HOST_KEY_TAB && !mods.ctrl && !mods.alt && !mods.super_key {
-        let next: TaskField = match b.field {
-            .Name => if mods.shift { .Folder } else { .Start },
-            .Start => if mods.shift { .Name } else { .Branch },
-            .Branch => if mods.shift { .Start } else { .Folder },
-            .Folder => if mods.shift { .Branch } else { .Name },
-        }
-        b.go_to(next)
+        let fields = b.fields()
+        let n = fields.len()
+        let at: u64 = 0
+        for i in 0..n { if fields[i] == b.field { at = i } }
+        b.go_to(fields[(at + if mods.shift { n - 1 } else { 1 }) % n])
+    }
+    else if b.field == .Agent {
+        if key == ui.engine.HOST_KEY_LEFT || key == ui.engine.HOST_KEY_UP { b.turn_choice(false) }
+        else if key == ui.engine.HOST_KEY_RIGHT || key == ui.engine.HOST_KEY_DOWN || key == ui.engine.HOST_KEY_SPACE { b.turn_choice(true) }
     }
     else if key == ui.engine.HOST_KEY_SPACE { b.write(" ") }
     else if key == ui.engine.HOST_KEY_BACKSPACE || key == 8 { b.erase() }
@@ -233,7 +320,9 @@ pub fn TaskBox.key(mut b: TaskBox, key: i32, mods: vt.KeyMods, held: bool) -> Ta
 fn TaskBox.erase(mut b: TaskBox) {
     b.said = ""
     match b.field {
-        .Name => b.name = without_last(b.name)
+        .Agent => {}
+        .Task => b.task = without_last(b.task)
+        .Name => b.own_name = .Some(without_last(b.name()))
         .Start => b.search(without_last(b.typed ?? ""))
         .Branch => b.own_branch = .Some(without_last(b.branch()))
         .Folder => b.own_folder = .Some(without_last(b.folder()))
@@ -253,7 +342,8 @@ fn TaskBox.enter(mut b: TaskBox) -> TaskAnswer {
     let (branch, folder) = (b.branch(), b.folder())
     let .Some(repo) = b.repo else { return .Stay }
     let .Some(i) = b.start else { return .Stay }
-    let task = NewTask { from: b.from, name: b.name.trim(), repository: repo.name.clone(), root: repo.root.clone(), place: repo.place.clone(), folder, branch, start: repo.branches[i].full.clone() }
+    let agent: Option<AgentTask> = if b.chosen_program() is .Some(program) { .Some(AgentTask { program, task: b.task.clone() }) } else { .None }
+    let task = NewTask { from: b.from, name: b.name().trim(), repository: repo.name.clone(), root: repo.root.clone(), place: repo.place.clone(), folder, branch, start: repo.branches[i].full.clone(), agent }
     b.making = true
     .Make(move task)
 }

@@ -25,6 +25,22 @@ test "a program's name says which kind of shell it is" {
     assert shell_for("wsl.exe").kind == .Other && shell_for("nu").kind == .Other
 }
 
+test "the two PowerShells are told apart by their program" {
+    for program in ["powershell.exe", "C:\\x\\PowerShell.EXE", "powershell"] { assert shell_for(program).is_old_power_shell() }
+    for program in ["pwsh.exe", "pwsh", "cmd.exe"] { assert !shell_for(program).is_old_power_shell() }
+}
+
+test "Command Prompt starts without delayed expansion only for an agent" {
+    assert prompt_args([(AGENT_ENV, "x")]) == ["/v:off"]
+    assert prompt_args([]).is_empty() && prompt_args([("CODEX_HOME", "x")]).is_empty()
+}
+
+test "a shell inherits no task of another tab" {
+    assert left_over([]) == [TASK_ENV, AGENT_ENV]
+    assert left_over([(AGENT_ENV, "x")]) == [TASK_ENV]
+    assert left_over([(AGENT_ENV, "x"), (TASK_ENV, " fix")]).is_empty()
+}
+
 test "the PowerShell hook suits old versions of PSReadLine" {
     assert power_shell_hook().contains("Where-Object { $$_.Key -eq 'Enter' }") && !power_shell_hook().contains("Handler -Key Enter -E")
 }

@@ -2,13 +2,29 @@
 /// folder it needs. Their files are another program's, so a title is only shown and a folder only opened.
 namespace kronidas
 
-@derive(Copy, Eq, Hash) pub enum Agent { Claude, Codex }
+@derive(Copy, Eq, Hash, Show) pub enum Agent { Claude, Codex }
 
 /// What a row shows.
 pub fn Agent.title(a: Agent) -> str {
     match a {
         .Claude => "Claude Code",
         .Codex => "Codex",
+    }
+}
+
+/// The name of its program, which is also how the session file names it.
+pub fn Agent.program(a: Agent) -> str {
+    match a {
+        .Claude => "claude",
+        .Codex => "codex",
+    }
+}
+
+pub fn agent_named(text: str) -> Option<Agent> {
+    match text {
+        "claude" => .Some(.Claude),
+        "codex" => .Some(.Codex),
+        _ => .None,
     }
 }
 

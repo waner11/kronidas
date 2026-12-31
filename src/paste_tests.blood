@@ -45,6 +45,11 @@ test "a long paste is cut between letters" {
     assert pasted_text("xa${std.text.repeat(accent, 600)}b") == "x"
 }
 
+test "a task has room for a longer paste" {
+    assert pasted_text("a".repeat(25000), TASK_PASTE_MOST) == "a".repeat(20000)
+    assert pasted_text("a".repeat(16000), TASK_PASTE_MOST) == "a".repeat(16000)
+}
+
 test "nothing worth pasting gives nothing" {
     assert pasted_text("") == ""
     assert pasted_text("${std.text.from_scalar(7)}${std.text.from_scalar(27)}") == ""

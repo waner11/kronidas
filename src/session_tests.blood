@@ -9,7 +9,7 @@ priv fn model(ws: Workspace) -> Model {
 }
 
 priv fn with_panes(ws: Workspace, move waiting: Vec<Waiting>) -> Model {
-    Model { ws: ws.clone(), panes: [], waiting: move waiting, strip: .Horizontal, side_w: 300.0, scroll: 0, w: 900.0, h: 600.0, menu: .None, picker: .None, task: .None, trees: [], closing: .None, rename: .None, hint: .None, drop: .None, commands: [], search_key: "", look: palette(Settings.usual(false)), notice: [] }
+    Model { ws: ws.clone(), panes: [], waiting: move waiting, strip: .Horizontal, side_w: 300.0, scroll: 0, w: 900.0, h: 600.0, menu: .None, picker: .None, task: .None, agent: .None, trees: [], closing: .None, rename: .None, hint: .None, drop: .None, commands: [], search_key: "", look: palette(Settings.usual(false)), notice: [] }
 }
 
 test "a window comes back as it was" {
@@ -81,4 +81,22 @@ test "what a program reports is never saved" {
     asking.panes.push(pane_of(id, "hi${report("state=blocked:kind=permission:msg=d29tYmF0")}"))
     assert quiet.panes[0].reports.shown() is .None && asking.panes[0].reports.shown() == .Some(.Waiting(.Permission))
     assert std.json.encode(Session.of(asking, 1.0)) == std.json.encode(Session.of(quiet, 1.0))
+}
+
+test "the agent of the last task comes back and nothing else does" {
+    let choices: Vec<Option<Agent>> = [.Some(.Claude), .Some(.Codex), .None]
+    for i in 0..choices.len() {
+        let m = model(Workspace.new())
+        m.agent = choices[i]
+        let .Some(s) = Session.parse(std.json.encode(Session.of(m, 0.0))) else { fail NotFound {} }
+        assert s.last_agent() == choices[i]
+    }
+    for other in ["Claude", "x"] {
+        let .Some(s) = Session.parse("{\"version\":1,\"agent\":\"$other\"}") else { fail NotFound {} }
+        assert s.last_agent() is .None
+    }
+    let .Some(old) = Session.parse("{\"version\":1,\"tabs\":[{\"nodes\":[{\"folder\":\"/a\"}]}]}") else { fail NotFound {} }
+    assert old.last_agent() is .None
+    let .Some(o) = old.open() else { fail NotFound {} }
+    assert o.ws.tabs.len() == 1 && o.waiting[0].folder == "/a"
 }

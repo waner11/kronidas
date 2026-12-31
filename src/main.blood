@@ -60,6 +60,8 @@ linear struct Making {
     from: TabId
     name: str
     repository: str
+    /// Who starts in its tab and with what text, or nothing for only the shell.
+    agent: Option<AgentTask>
     /// Whether the box is still open and waits for it.
     shown: bool
 }
@@ -231,7 +233,7 @@ fn run(folder: str) -> u8 needs { DesktopSys, std.sys.Env, std.sys.Fs, std.sys.S
     let fresh = reopened is .None
     let opened = move reopened ?? Opened { ws: Workspace.new(), waiting: [] }
     let strip: Strip = if saved.horizontal { .Horizontal } else { .Vertical }
-    let model = Model { ws: move opened.ws, panes: [], waiting: move opened.waiting, strip, side_w: saved.side_width, scroll: 0, w, h, menu: .None, picker: .None, task: .None, trees: [], closing: .None, rename: .None, hint: .None, drop: .None, commands: [], search_key: "", look: palette(settings), notice: [] }
+    let model = Model { ws: move opened.ws, panes: [], waiting: move opened.waiting, strip, side_w: saved.side_width, scroll: 0, w, h, menu: .None, picker: .None, task: .None, agent: saved.last_agent(), trees: [], closing: .None, rename: .None, hint: .None, drop: .None, commands: [], search_key: "", look: palette(settings), notice: [] }
     let app = App {
         model: move model
         running: []
@@ -339,7 +341,7 @@ fn run(folder: str) -> u8 needs { DesktopSys, std.sys.Env, std.sys.Fs, std.sys.S
         app.follow_trees(std.sys.Clock.now())
         app.count_changes(std.sys.Clock.now())
         app.close_waiting(std.sys.Clock.now())
-        app.follow_tasks()
+        app.follow_tasks(std.sys.Clock.now())
         app.follow_closing(std.sys.Clock.now())
         app.frame(std.sys.Clock.now())
         if app.unsaved is .Some(since) && std.sys.Clock.now() - since > SAVE_AFTER { app.save() }
@@ -783,6 +785,13 @@ fn App.command(mut app: App, c: Command) needs { std.sys.Env, std.sys.Fs, std.sy
         app.in_task({ mut b => b.go_to(field) })
         return
     }
+    if c is .TaskAgent(agent) {
+        app.in_task({ mut b =>
+            b.choose_agent(agent)
+            b.go_to(if agent is .Some(_) { .Task } else { .Name })
+        })
+        return
+    }
     if c is .TaskBranch(branch) {
         app.in_task({ mut b => b.choose(branch) })
         return
@@ -831,7 +840,7 @@ fn App.command(mut app: App, c: Command) needs { std.sys.Env, std.sys.Fs, std.sy
             app.model.menu = .Some(Menu { x: app.x, y: app.y, items: move items })
         }
         .NewTask => { if !removing && app.drag is .None { app.open_task(active, focused, cwd) } }
-        .TaskField(_) | .TaskBranch(_) | .CloseChoice(_) => {}
+        .TaskAgent(_) | .TaskField(_) | .TaskBranch(_) | .CloseChoice(_) => {}
         .ToggleStrip => {
             app.model.strip = if app.model.strip == .Vertical { .Horizontal } else { .Vertical }
             app.model.scroll = 0
@@ -1084,19 +1093,18 @@ fn App.stop_talk(mut app: App) {
     if std.mem.replace(mut app.talks, .None) is .Some(f) { app.leaving.push(f.stop()) }
 }
 
-/// Types the command of each session whose shell is ready, forgets those that are over, and opens
-/// the one just chosen.
+/// Types the command of each session and each task whose shell is ready, forgets those that are over,
+/// and opens the session just chosen.
 fn App.resume_sessions(mut app: App, now: u64) needs { DesktopSys, std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Clock, std.os.Libc, pty.PtySys, ui.WindowHost } {
     let i: u64 = 0
     while i < app.resumed.len() {
-        let (agent, id, pane) = (app.resumed[i].agent, app.resumed[i].id, app.resumed[i].pane)
+        let pane = app.resumed[i].pane
         let due: ResumeDue = .Over
-        let kind: ShellKind = .Other
         if app.running_index(pane) is .Some(_) && app.model.pane(pane) is .Some(p) {
-            kind = app.model.panes[p].kind
-            due = app.resumed[i].look(app.model.panes[p].state.term, kind, now)
+            due = app.resumed[i].look(app.model.panes[p].state.term, app.model.panes[p].kind, now)
             if due is .Type && !still_in(app.model.panes[p].cwd, app.resumed[i].folder, std.os.target() is .Windows, { path => on_network_drive(path) }) {
-                app.model.notice = [FOLDER_LEFT]
+                if app.resumed[i].id is .Some(_) { app.model.notice = [FOLDER_LEFT] }
+                else { app.not_started(app.resumed[i].agent, app.resumed[i].name.clone(), "Your shell went to another folder when it started.") }
                 app.dirty = true
                 due = .Over
             }
@@ -1105,7 +1113,15 @@ fn App.resume_sessions(mut app: App, now: u64) needs { DesktopSys, std.sys.Env, 
             let _ = app.resumed.try_remove(i)
             continue
         }
-        if due is .Type { app.send(pane, std.bytes.of_str("${resume_command(agent, id, kind)}\r")) }
+        if due is .Type {
+            let line = "${app.resumed[i].command}\r"
+            app.send(pane, std.bytes.of_str(line))
+            let (agent, name, unsent) = (app.resumed[i].agent, app.resumed[i].name.clone(), app.resumed[i].unsent.clone())
+            if !unsent.is_empty() {
+                app.notice_failure("${agent.title()} opened empty in \"$name\".", unsent, "")
+                app.dirty = true
+            }
+        }
         i += 1
     }
     let .Some(chosen) = std.mem.replace(mut app.to_resume, .None) else { return }
@@ -1124,7 +1140,11 @@ fn App.resume_sessions(mut app: App, now: u64) needs { DesktopSys, std.sys.Env, 
             app.start_pane(pane, 0, at, more)
             let cwd = if app.model.pane(pane) is .Some(p) { app.model.panes[p].cwd.clone() } else { "" }
             match opened_in(app.running_index(pane) is .Some(_), cwd, at) {
-                .ThatFolder => app.resumed.push(Resumed { agent: chosen.agent, id: chosen.id, pane, folder: at, step: .Waiting { since: now } })
+                .ThatFolder => {
+                    let kind: ShellKind = if app.model.pane(pane) is .Some(p) { app.model.panes[p].kind } else { .Other }
+                    let command = resume_command(chosen.agent, chosen.id, kind)
+                    app.resumed.push(Resumed { agent: chosen.agent, id: .Some(chosen.id), pane, folder: at, command, name: "", unsent: "", step: .Waiting { since: now } })
+                }
                 .AnotherFolder => app.model.notice = [FOLDER_GONE]
                 // The pane says so itself.
                 .NoShell => {}
@@ -1139,8 +1159,9 @@ priv const NO_THREAD: str = "The system could not start git."
 
 /// Opens the box at once, so that nothing typed next goes to the shell. git reads the repository of
 /// `folder` meanwhile.
-fn App.open_task(mut app: App, tab: TabId, pane: PaneId, folder: str) {
-    let b = TaskBox.new(tab, app.settings.task_branch)
+fn App.open_task(mut app: App, tab: TabId, pane: PaneId, folder: str) needs { std.sys.Env, std.sys.Fs } {
+    let starters = Starters { agents: installed_agents(), shell: app.shells[0].clone(), windows: std.os.target() is .Windows }
+    let b = TaskBox.new(tab, app.settings.task_branch, starters, app.model.agent)
     if app.model.pane(pane) is .Some(p) && is_wsl(app.model.panes[p].shell) { b.refused = "Kronidas cannot start a task from WSL." }
     else if !can_look_in(folder, std.os.target() is .Windows) { b.refused = "Kronidas cannot start a task in a network folder." }
     else { app.look_in = .Some(folder.clone()) }
@@ -1180,6 +1201,10 @@ fn App.notice_failure(mut app: App, what: str, why: str, left: str) {
     app.model.notice = move lines
 }
 
+fn App.not_started(mut app: App, agent: Agent, name: str, why: str) {
+    app.notice_failure("${agent.title()} was not started in \"$name\".", why, "")
+}
+
 /// Says why there is no task, in the box if it is still open. The repository is read again, because
 /// its branches and folders can have changed since the box opened.
 fn App.task_failed(mut app: App, name: str, why: str, left: str, shown: bool) {
@@ -1192,7 +1217,7 @@ fn App.task_failed(mut app: App, name: str, why: str, left: str, shown: bool) {
 }
 
 /// Starts what the box asks of git and takes what git has answered.
-fn App.follow_tasks(mut app: App) needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Clock, std.sys.Threads, std.os.Libc, pty.PtySys, ui.WindowHost } {
+fn App.follow_tasks(mut app: App, now: u64) needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Clock, std.sys.Threads, std.os.Libc, pty.PtySys, ui.WindowHost } {
     if std.mem.replace(mut app.look_in, .None) is .Some(folder) {
         let started = GitWork.start(.Look { folder })
         if started is .None { app.in_task({ mut b => b.refused = NO_THREAD }) }
@@ -1213,8 +1238,10 @@ fn App.follow_tasks(mut app: App) needs { std.sys.Env, std.sys.Fs, std.sys.Proce
     for one in move wanted {
         let (task, shown) = move one
         let (from, name, repository) = (task.from, task.name.clone(), task.repository.clone())
+        // What a person wrote for an agent is nothing for git.
+        let agent = std.mem.replace(mut task.agent, .None)
         match GitWork.start(.Make { task }) {
-            .Some(work) => app.making.push(Making { work: move work, from, name: move name, repository: move repository, shown })
+            .Some(work) => app.making.push(Making { work: move work, from, name: move name, repository: move repository, agent: move agent, shown })
             .None => app.task_failed(name, NO_THREAD, "", shown)
         }
         app.dirty = true
@@ -1226,7 +1253,7 @@ fn App.follow_tasks(mut app: App) needs { std.sys.Env, std.sys.Fs, std.sys.Proce
             continue
         }
         let .Some(done) = app.making.try_remove(i) else { return }
-        let Making { work, from, name, repository, shown } = move done
+        let Making { work, from, name, repository, agent, shown } = move done
         app.leaving.push(work.stop())
         app.dirty = true
         match move answer {
@@ -1234,7 +1261,26 @@ fn App.follow_tasks(mut app: App) needs { std.sys.Env, std.sys.Fs, std.sys.Proce
                 if shown { app.close_task() }
                 let (_, pane) = app.model.ws.add_task(from, name, repository, shown)
                 let folder = if std.os.target() is .Windows { path.replace("/", "\\") } else { path }
-                app.start_pane(pane, 0, folder)
+                if agent is .Some(wanted) {
+                    let who = wanted.program.agent
+                    // The settings can have changed the first shell since the box was open.
+                    if app.shells[0].is_wsl() {
+                        app.start_pane(pane, 0, folder)
+                        app.not_started(who, name, "The first shell is WSL now.")
+                    } else {
+                        // In full, as the pane has it, or a link in the path would pass for another folder.
+                        let at = start_folder(folder, "")
+                        let start = AgentStart.of(wanted, app.shells[0], std.os.target() is .Windows)
+                        app.start_pane(pane, 0, at, start.env)
+                        let cwd = if app.model.pane(pane) is .Some(p) { app.model.panes[p].cwd.clone() } else { "" }
+                        match opened_in(app.running_index(pane) is .Some(_), cwd, at) {
+                            .ThatFolder => app.resumed.push(Resumed { agent: who, id: .None, pane, folder: at, command: start.command.clone(), name: name.clone(), unsent: start.unsent.clone(), step: .Waiting { since: now } })
+                            .AnotherFolder => app.not_started(who, name, "The folder of the task is no longer there.")
+                            // The pane says so itself.
+                            .NoShell => {}
+                        }
+                    }
+                } else { app.start_pane(pane, 0, folder) }
                 if !shown { app.model.notice.push("The task \"$name\" is ready in a tab of its own.") }
             }
             .Refused(why) => app.task_failed(name, why, "", shown)
@@ -1244,12 +1290,13 @@ fn App.follow_tasks(mut app: App) needs { std.sys.Env, std.sys.Fs, std.sys.Proce
     }
 }
 
-/// Forgets the session waiting for the prompt of a pane where a person writes first: its command
-/// would be added to what they are writing.
+/// Forgets the session or the task waiting for the prompt of a pane where a person writes first: its
+/// command would be added to what they are writing.
 fn App.call_off(mut app: App, id: PaneId) {
     let .Some(i) = waiting_in(app.resumed, id) else { return }
-    let _ = app.resumed.try_remove(i)
-    app.model.notice = ["The session was not resumed because you typed first. Choose it again."]
+    let .Some(off) = app.resumed.try_remove(i) else { return }
+    if off.id is .Some(_) { app.model.notice = ["The session was not resumed because you typed first. Choose it again."] }
+    else { app.not_started(off.agent, off.name, "You typed first.") }
     app.dirty = true
 }
 
@@ -1766,7 +1813,8 @@ fn App.paste_typed(mut app: App, key: i32, bits: u32) -> bool needs { ui.WindowH
     if (bits & ui.engine.MOD_REPEAT) == 0 {
         app.held.once()
         let copied = app.sh.clipboard_read() ?? ""
-        let text = pasted_text(copied)
+        let in_task = app.model.rename is .None && app.model.task is .Some(b) && b.field == .Task
+        let text = pasted_text(copied, if in_task { TASK_PASTE_MOST } else { PASTE_MOST })
         app.write_typed(text)
     }
     true
@@ -1854,7 +1902,10 @@ fn App.key(mut app: App, ev: ui.engine.HostEvent) needs { std.sys.Env, std.sys.F
         match move answer {
             .Stay => {}
             .Close => app.close_task()
-            .Make(task) => app.to_make.push((move task, true))
+            .Make(task) => {
+                if app.model.task is .Some(b) && b.picked { app.model.agent = b.agent }
+                app.to_make.push((move task, true))
+            }
         }
         return
     }
@@ -1942,7 +1993,7 @@ fn App.pointer_down(mut app: App, ev: ui.engine.HostEvent) needs { std.sys.Env, 
     app.finish_rename()
     let button = ui.engine.button_from_mods(ev.mods)
     if app.model.task is .Some(b) {
-        let inside = task_rect(app.model.w, task_rows(app.model.h, b.found().len())).contains(app.x, app.y)
+        let inside = task_rect(app.model.w, b.shape(app.model.h)).contains(app.x, app.y)
         if !inside { app.command(.CloseMenu) } else if button == .Left { app.scene_input(ev) }
         return
     }
@@ -2249,7 +2300,7 @@ fn App.frame(mut app: App, now: u64) needs { std.sys.Env, std.sys.Fs, std.sys.Pr
             app.model.picker = .Some(move p)
         }
         let high = app.model.h
-        app.in_task({ mut b => b.show_chosen(task_rows(high, b.found().len())) })
+        app.in_task({ mut b => b.show_chosen(b.shape(high).rows) })
         app.fit_panes(now)
         let title = "${app.model.tab_label(app.model.ws.tabs[app.model.ws.active])} - Kronidas"
         if title != app.title {
