@@ -668,6 +668,10 @@ test "a session is not resumed by a .cmd whose path its shell would change" {
             ("x(86", "bash.exe", "("), ("x)", "bash.exe", ")"), ("a,b", "bash.exe", ","), ("a;b", "bash.exe", ";"), ("a=b", "bash.exe", "="),
             // Only a plain space makes Git Bash put quotes around the path.
             ("x${std.text.from_scalar(0xA0)}(86", "bash.exe", "("),
+            ("x${std.text.from_scalar(0xA0)}y", "bash.exe", "a blank other than a plain space"),
+            ("x${std.text.from_scalar(0x180E)}y", "bash.exe", "a blank other than a plain space"),
+            ("x${std.text.from_scalar(0x3000)}y", "bash.exe", "a blank other than a plain space"), ("x${std.text.from_scalar(0x3000)}y z", "bash.exe", ""),
+            ("x${std.text.from_scalar(0x3000)}y", "cmd.exe", ""), ("x${std.text.from_scalar(0x3000)}y", "pwsh.exe", ""), ("x${std.text.from_scalar(0x3000)}y", "powershell.exe", ""),
             ("x (86)", "bash.exe", ""), ("a, b", "bash.exe", ""), ("a; b", "sh.exe", ""), ("a = b", "zsh.exe", ""), ("wow!", "bash.exe", ""),
 
             ("%USERNAME%", "bash.exe", "%"), ("my %USERNAME%", "bash.exe", "%"), ("%USERNAME%", "pwsh.exe", "%"), ("%USERNAME%", "powershell.exe", "%"),

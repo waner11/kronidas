@@ -162,7 +162,8 @@ not resumed either when Kronidas does not find the agent, when your usual shell 
 cannot use the agent of Windows, or when the path cannot be typed safely in your usual shell, which is
 one Kronidas does not know or fish on Windows. The same goes for an agent that is a `.cmd` with a sign in
 its path that Windows would read there: `!` in Command Prompt, two `%` in any other shell, and in one that
-is not PowerShell either, such as Git Bash, also `&` or `^`, or one of `(),;=` when the path has no space.
+is not PowerShell either, such as Git Bash, also `&` or `^`, or, when the path has no plain space, one of
+`(),;=` or another blank, such as the wide space of Japanese.
 No tab opens then. A notice says why. In `sh` and shells Kronidas does not know, a session counts as running
 until its shell ends. Sessions of Codex's subagents and archived ones are not listed. A Claude Code
 conversation that you brought into Codex shows twice, once for each agent, because each can go on with its

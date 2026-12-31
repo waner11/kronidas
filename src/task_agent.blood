@@ -280,8 +280,12 @@ priv fn lost_sign(path: str, shell: Shell, windows: bool) -> str {
     if path.split("%").len() > 2 { return "%" }
     if handing is .Posix || handing is .Unsafe {
         for sign in ["&", "^"] { if path.contains(sign) { return sign.clone() } }
-        // Git Bash puts quotes around a path only when it has a space.
-        if !path.contains(" ") { for sign in ["(", ")", ",", ";", "="] { if path.contains(sign) { return sign.clone() } } }
+        // Git Bash puts quotes around a path only when it has a plain space.
+        if !path.contains(" ") {
+            for sign in ["(", ")", ",", ";", "="] { if path.contains(sign) { return sign.clone() } }
+            // Command Prompt also ends a word at the vowel separator of Mongolian, which `is_blank` leaves out.
+            if has_blank(path) || path.contains(std.text.from_scalar(0x180E)) { return "a blank other than a plain space" }
+        }
     }
     ""
 }
