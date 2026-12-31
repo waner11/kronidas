@@ -1,0 +1,226 @@
+namespace kronidas
+
+priv const EXE: str = "C:\\my dir\\claude.exe"
+priv const SHIM: str = "C:\\my dir\\codex.cmd"
+
+/// The file that starts an agent on a computer that has only the files in `there`.
+priv fn agent_among(there: [str], agent: Agent, folders: [str], windows: bool) -> str {
+    program_in(agent, folders, windows, { path => there.any({ file => file == path }) }) ?? "nothing"
+}
+
+/// Why this task stays behind.
+priv fn kept_back(agent: Agent, path: str, task: str, program: str, windows: bool) -> str {
+    why_unsent(AgentProgram { agent, path: path.clone() }, task, shell_for(program), windows)
+}
+
+priv fn agent_start(agent: Agent, path: str, task: str, program: str, windows: bool) -> AgentStart {
+    AgentStart.of(AgentTask { program: AgentProgram { agent, path: path.clone() }, task: task.clone(), unsent: "" }, shell_for(program), windows)
+}
+
+priv fn times(text: str, count: u64) -> str {
+    let out = ""
+    for _ in 0..count { out.push(text) }
+    out
+}
+
+test "an .exe is taken before a .cmd, wherever it is" {
+    let folders = ["C:\\npm", "C:\\bin", "C:\\more"]
+    assert agent_among(["C:\\npm\\codex.cmd", "C:\\bin\\codex.exe", "C:\\more\\codex.exe"], .Codex, folders, true) == "C:\\bin\\codex.exe"
+    assert agent_among(["C:\\bin\\codex.cmd", "C:\\more\\codex.cmd", "C:\\npm\\claude.exe"], .Codex, folders, true) == "C:\\bin\\codex.cmd"
+}
+
+test "only a file that can be started counts as installed" {
+    assert agent_among(["C:\\bin\\claude.ps1", "C:\\bin\\claude"], .Claude, ["C:\\bin"], true) == "nothing"
+    let folders = ["/usr/bin", "/opt/bin", "/usr/local/bin"]
+    assert agent_among(["/opt/bin/claude", "/usr/local/bin/claude", "/usr/bin/claude.exe"], .Claude, folders, false) == "/opt/bin/claude"
+    assert agent_among(["/opt/bin/claude"], .Codex, folders, false) == "nothing"
+}
+
+test "a folder or a file that cannot run is not an agent" {
+    provide { std.sys.MemFs } {
+        put(["/bin/claude", "/w/codex/a"])?
+        for windows in [true, false] { assert !can_start("/w/codex", windows) && !can_start("/bin/none", windows) }
+        assert can_start("/bin/claude", true) && !can_start("/bin/claude", false)
+        std.sys.Fs.symlink("/bin/claude", "/l")?
+        std.sys.Fs.symlink("/w/codex", "/d")?
+        provide { AllMayRun } {
+            assert can_start("/bin/claude", false) && can_start("/l", false)
+            assert !can_start("/w/codex", false) && !can_start("/d", false)
+        }
+    }
+}
+
+/// Every file and folder has the permission to run, which the disk of the tests does not keep.
+priv layer AllMayRun: std.sys.Fs needs { std.sys.Fs } {
+    fn stat(path: str) -> std.sys.Stat fails { std.sys.IoError } { std.sys.Stat { mode: 0x1ED, ..std.sys.Fs.stat(path)? } }
+    ..
+}
+
+test "a shell gets the folder of an agent that is not in PATH" {
+    for (path, file, reach) in [
+        ("/usr/bin:/bin", "/home/me/.local/bin/claude", "/usr/bin:/bin:/home/me/.local/bin"),
+        ("/usr/bin:/home/me/.local/bin", "/home/me/.local/bin/claude", ""), ("/usr/bin", "/usr/bin/claude", ""), ("", "/usr/local/bin/claude", "/usr/local/bin"),
+    ] { assert path_to(path, file) == reach }
+    let far = AgentProgram { agent: .Claude, path: "/home/me/.local/bin/claude", reach: "/bin:/home/me/.local/bin" }
+    for (program, env) in [("bash", [("PATH", "/bin:/home/me/.local/bin"), (TASK_ENV, " fix")].to_vec()), ("nu", [("PATH", "/bin:/home/me/.local/bin")].to_vec())] {
+        let start = AgentStart.of(AgentTask { program: far.clone(), task: "fix", unsent: "" }, shell_for(program), false)
+        assert start.command.starts_with("claude") && start.env == env
+    }
+}
+
+test "an agent is never looked for on the network or in the folder of a shell" {
+    let folders = program_folders(".;bin;\\\\server\\bin;//server/bin;;\"C:\\my dir\";\\bin;C:bin;D:/tools", "C:\\Users\\me", true)
+    assert folders == ["C:\\my dir", "D:/tools", "C:\\Users\\me\\.local\\bin"]
+    let there = ["\\\\server\\bin\\claude.exe", ".\\claude.exe", "bin\\claude.exe", "D:/tools\\claude.exe"]
+    assert agent_among(there, .Claude, folders, true) == "D:/tools\\claude.exe"
+    assert program_folders(".:bin::/usr/bin", "/home/me", false) == ["/usr/bin", "/home/me/.local/bin", "/opt/homebrew/bin", "/usr/local/bin"]
+    // A home that is not known is not the folder of the shell either.
+    assert program_folders("", ".", true).is_empty() && program_folders("", ".", false) == ["/opt/homebrew/bin", "/usr/local/bin"]
+}
+
+test "a task is sent only where it arrives as it was written" {
+    let shells = ["pwsh.exe", "powershell.exe", "cmd.exe", "bash.exe", "zsh.exe", "sh.exe"]
+    let wide = std.text.from_scalar(0x3000)
+    for program in shells {
+        for task in ["", "   ", "$wide"] { assert kept_back(.Claude, EXE, task, program, true) == "" }
+        for task in ["/help", "  /review the code", "$wide/help$wide", "/help${wide}me", "/"] {
+            assert kept_back(.Claude, EXE, task, program, true) == "Claude Code would run this as its own command."
+            assert kept_back(.Codex, EXE, task, program, true) == ""
+        }
+        for task in ["exit", "quit", ":q", ":q!", ":wq", ":wq!", " exit ", "${wide}quit$wide"] {
+            assert kept_back(.Claude, EXE, task, program, true) == "Claude Code closes with this word alone."
+            assert kept_back(.Codex, EXE, task, program, true) == ""
+        }
+        for task in ["/src/main.c is broken", "// comment", "see /help", "Exit", "exit now", "-v start", "fix", "say \"hi\" to %PATH% \\"] {
+            assert kept_back(.Claude, EXE, task, program, true) == ""
+        }
+    }
+
+    for program in ["nu.exe", "wsl.exe", "fish.exe"] { assert kept_back(.Codex, EXE, "fix", program, true) == "No text can be handed over safely from $program." }
+    for program in ["nu", "cmd", "powershell"] { assert kept_back(.Codex, "/bin/codex", "fix", program, false) == "No text can be handed over safely from $program." }
+    for program in ["pwsh", "bash", "zsh", "fish", "sh"] { assert kept_back(.Codex, "/bin/codex", "fix", program, false) == "" }
+
+    for program in ["bash.exe", "zsh.exe", "sh.exe"] { assert kept_back(.Codex, SHIM, "fix", program, true) == "A .cmd cannot take a text safely from $program." }
+    for program in ["pwsh.exe", "powershell.exe", "cmd.exe"] {
+        for task in ["say \"hi\"", "100%", "wow!", "ends with \\"] {
+            assert kept_back(.Codex, SHIM, task, program, true) == "A .cmd cannot take \", %, ! or a final \\ safely."
+        }
+        for path in ["C:\\100%\\codex.cmd", "C:\\a!b\\codex.cmd"] {
+            assert kept_back(.Codex, path, "fix", program, true) == "A .cmd cannot take \", %, ! or a final \\ safely."
+            assert kept_back(.Codex, path.replace(".cmd", ".exe"), "fix", program, true) == ""
+        }
+        for task in ["a & b", "C:\\src is broken"] { assert kept_back(.Codex, SHIM, task, program, true) == "" }
+        assert kept_back(.Codex, SHIM, times("a", 7499), program, true) == ""
+        assert kept_back(.Codex, SHIM, times("a", 7500), program, true) == "The task is too long for $program."
+    }
+
+    // Where two reasons hold, the one that no other text would change is said.
+    assert kept_back(.Claude, EXE, "/help", "nu.exe", true) == "Claude Code would run this as its own command."
+    assert kept_back(.Codex, SHIM, "100%", "bash.exe", true) == "A .cmd cannot take a text safely from bash.exe."
+    assert kept_back(.Codex, SHIM, times("%", 7500), "pwsh.exe", true) == "A .cmd cannot take \", %, ! or a final \\ safely."
+
+    assert kept_back(.Codex, EXE, times("a", 7499), "cmd.exe", true) == ""
+    assert kept_back(.Codex, EXE, times("a", 7500), "cmd.exe", true) == "The task is too long for cmd.exe."
+    // Each quote takes two bytes there, and each accent everywhere.
+    assert kept_back(.Codex, EXE, times("\"", 3749), "cmd.exe", true) == ""
+    assert kept_back(.Codex, EXE, times("\"", 3750), "cmd.exe", true) == "The task is too long for cmd.exe."
+    for (program, windows) in [("pwsh.exe", true), ("powershell.exe", true), ("bash.exe", true), ("zsh", false), ("pwsh", false)] {
+        assert kept_back(.Codex, EXE, times("a", 14999), program, windows) == ""
+        assert kept_back(.Codex, EXE, times("a", 15000), program, windows) == "The task is too long for $program."
+        assert kept_back(.Codex, EXE, times(std.text.from_scalar(0xF1), 7500), program, windows) == "The task is too long for $program."
+    }
+    assert kept_back(.Codex, EXE, times("\"", 7500), "powershell.exe", true) == "The task is too long for powershell.exe."
+    assert kept_back(.Codex, EXE, times("\"", 7500), "pwsh.exe", true) == ""
+}
+
+test "each shell gets a command without a word of the task" {
+    let task = "zq\"%x"
+    let typed: Vec<str> = []
+    for agent in [Agent.Claude, Agent.Codex] {
+        for (program, plain, escaped, command, empty) in [
+            ("pwsh.exe", true, false, "& { $$PSNativeCommandArgumentPassing = 'Standard'; & $$env:KRONIDAS_AGENT $$env:KRONIDAS_TASK }", "& $$env:KRONIDAS_AGENT"),
+            ("powershell.exe", true, true, "& $$env:KRONIDAS_AGENT --% \"%KRONIDAS_TASK%\"", "& $$env:KRONIDAS_AGENT"),
+            ("cmd.exe", false, true, "\"%ComSpec%\" /d /v:on /c \"set NoDefaultCurrentDirectoryInExePath=1&\"!KRONIDAS_AGENT!\" \"!KRONIDAS_TASK!\"\"", "\"%ComSpec%\" /d /v:on /c \"set NoDefaultCurrentDirectoryInExePath=1&\"!KRONIDAS_AGENT!\"\""),
+            ("bash.exe", true, false, "\"$$KRONIDAS_AGENT\" \"$$KRONIDAS_TASK\"", "\"$$KRONIDAS_AGENT\""),
+            ("zsh.exe", true, false, "\"$$KRONIDAS_AGENT\" \"$$KRONIDAS_TASK\"", "\"$$KRONIDAS_AGENT\""),
+            ("sh.exe", true, false, "\"$$KRONIDAS_AGENT\" \"$$KRONIDAS_TASK\"", "\"$$KRONIDAS_AGENT\""),
+        ] {
+            let sent = agent_start(agent, EXE, task, program, true)
+            assert sent.unsent == "" && sent.command == command
+            assert sent.env == [(AGENT_ENV, EXE), (TASK_ENV, if escaped { " zq\\\"%x" } else { " zq\"%x" })]
+            let opened = agent_start(agent, "C:/my dir/claude.exe", "", program, true)
+            assert opened.unsent == "" && opened.command == empty && opened.env == [(AGENT_ENV, EXE)]
+
+            // A program of the repository could stand in for the `node` that a .cmd starts by its name.
+            let shim: Vec<(str, str)> = [(AGENT_ENV, SHIM)]
+            if plain { shim.push(("NoDefaultCurrentDirectoryInExePath", "1")) }
+            let bare = agent_start(agent, SHIM, "", program, true)
+            assert bare.command == empty && bare.env == shim
+            if !program.ends_with("sh.exe") || program == "pwsh.exe" {
+                let handed = agent_start(agent, SHIM, "zq & x", program, true)
+                shim.push((TASK_ENV, " zq & x"))
+                assert handed.command == command && handed.env == shim
+            }
+            for start in [sent, opened, bare] { typed.push(start.command.clone()) }
+        }
+
+        let name = agent.program()
+        for (program, command) in [
+            ("bash", "$name \"$$KRONIDAS_TASK\""), ("zsh", "$name \"$$KRONIDAS_TASK\""), ("fish", "$name \"$$KRONIDAS_TASK\""), ("sh", "$name \"$$KRONIDAS_TASK\""),
+            ("pwsh", "& { $$PSNativeCommandArgumentPassing = 'Standard'; $name $$env:KRONIDAS_TASK }"),
+        ] {
+            let sent = agent_start(agent, "/my dir/$name", task, program, false)
+            assert sent.unsent == "" && sent.command == command && sent.env == [(TASK_ENV, " zq\"%x")]
+            let opened = agent_start(agent, "/my dir/$name.cmd", "", program, false)
+            assert opened.command == name && opened.env.is_empty()
+            for start in [sent, opened] { typed.push(start.command.clone()) }
+        }
+
+        for program in ["nu.exe", "fish.exe"] {
+            for path in [EXE, SHIM] {
+                let start = agent_start(agent, path, task, program, true)
+                assert start.command == name && start.env == [("NoDefaultCurrentDirectoryInExePath", "1")]
+            }
+        }
+        for program in ["nu", "cmd", "powershell"] {
+            let start = agent_start(agent, "/my dir/$name.cmd", task, program, false)
+            assert start.command == name && start.env.is_empty()
+        }
+    }
+    for command in typed { assert !command.contains("zq") && !command.contains("my dir") }
+}
+
+test "a task that is not sent leaves no variable" {
+    for (agent, path, task, program, unsent) in [
+        (Agent.Claude, EXE, "", "pwsh.exe", ""),
+        (Agent.Claude, EXE, "  ", "cmd.exe", ""),
+        (Agent.Claude, EXE, "/help", "pwsh.exe", "Claude Code would run this as its own command."),
+        (Agent.Claude, EXE, "exit", "bash.exe", "Claude Code closes with this word alone."),
+        (Agent.Codex, EXE, "fix", "nu.exe", "No text can be handed over safely from nu.exe."),
+        (Agent.Codex, SHIM, "fix", "bash.exe", "A .cmd cannot take a text safely from bash.exe."),
+        (Agent.Codex, SHIM, "100%", "powershell.exe", "A .cmd cannot take \", %, ! or a final \\ safely."),
+        (Agent.Codex, EXE, times("a", 7500), "cmd.exe", "The task is too long for cmd.exe."),
+        (Agent.Codex, EXE, times("a", 15000), "pwsh.exe", "The task is too long for pwsh.exe."),
+    ] {
+        let start = agent_start(agent, path, task, program, true)
+        assert start.unsent == unsent && !start.command.contains(TASK_ENV)
+        assert start.command == agent_start(agent, path, "", program, true).command
+        for (name, _) in start.env { assert name != TASK_ENV }
+    }
+}
+
+test "a task that the box said would stay behind does, in any shell" {
+    let told = "The task is too long for cmd.exe."
+    for program in ["pwsh.exe", "powershell.exe", "cmd.exe", "bash.exe"] {
+        let start = AgentStart.of(AgentTask { program: AgentProgram { agent: .Claude, path: EXE }, task: "fix", unsent: told.clone() }, shell_for(program), true)
+        assert start.unsent == told && start.command == agent_start(.Claude, EXE, "", program, true).command
+        assert start.env == [(AGENT_ENV, EXE)]
+    }
+}
+
+test "quotes and backslashes are escaped as Windows wants them" {
+    for (text, escaped) in [
+        ("a\"b", "a\\\"b"), ("a\\", "a\\\\"), ("a\\\"", "a\\\\\\\""), ("a\\b", "a\\b"), ("a\\\\b", "a\\\\b"),
+        ("a\\\\", "a\\\\\\\\"), ("\"\"", "\\\"\\\""), ("a\\\\\"b\\c", "a\\\\\\\\\\\"b\\c"), ("", ""), ("100% & 'x'", "100% & 'x'"),
+    ] { assert escaped_for_windows(text) == escaped }
+}

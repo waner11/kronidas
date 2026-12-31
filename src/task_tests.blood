@@ -26,6 +26,27 @@ test "the name of a task gives a name that a branch and a folder can have" {
     }
 }
 
+test "a task gives a short name of whole words" {
+    assert short_name("Fix the login page") == "Fix the login page"
+    assert short_name("  Fix   the login ") == "Fix the login"
+    let awkward = short_name("Fix the \"login\" page & keep %PATH%, $$HOME, more")
+    assert awkward == "Fix the \"login\" page & keep %PATH%,"
+    assert task_slug(awkward) == "fix-the-login-page-keep-path"
+    let forty = "${"a".repeat(19)} ${"b".repeat(20)}"
+    assert short_name(forty) == forty.clone()
+    assert short_name("${forty}b") == "a".repeat(19)
+    assert short_name("$forty c") == forty.clone()
+    assert short_name("ñ".repeat(50)) == "ñ".repeat(40)
+    // An accent of its own is part of the letter before it.
+    let joined = "e${std.text.from_scalar(0x301)}"
+    assert short_name(joined.repeat(50)) == joined.repeat(40)
+    for text in ["", "   ", std.text.from_scalar(0x3000)] { assert short_name(text) == "" }
+    let blanks: [u32] = [9, 10, 11, 12, 13, 32, 0x85, 0xA0, 0x1680, 0x2000, 0x200A, 0x2028, 0x2029, 0x202F, 0x205F, 0x3000, 0xFEFF]
+    for c in blanks { assert is_blank(c) && short_name("a${std.text.from_scalar(c)}b") == "a b" }
+    let others: [u32] = [8, 14, 31, 33, 0x1FFF, 0x200B, 0x202A]
+    for c in others { assert !is_blank(c) }
+}
+
 test "a name that is taken gets a number" {
     let r = repository_with(REFS, ["Dev-2", "old"])
     assert free_name("new", { name => r.has_branch(name) }) == "new"

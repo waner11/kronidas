@@ -31,7 +31,7 @@ A light terminal with vertical and horizontal tabs, tab groups and split panes, 
   Code and Codex do. Neither has been seen doing so on Linux yet.
 - One shortcut goes to the next agent that needs you, in any tab.
 - A new task gets its own branch, folder and tab, so you can work on several things in one repository
-  at once. You name it, and Kronidas runs git.
+  at once. Kronidas runs git, and can start Claude Code or Codex there with what you want done.
 - A tab in a git worktree shows a branch icon and the branch. Closing the last tab of a task asks what
   to do with its folder.
 - On Windows, the taskbar button flashes when an agent needs you while you use another program.
@@ -210,7 +210,8 @@ other program, Ctrl+V goes to the program when there is no text to paste.
 In the name of a tab or a group while you type it, in the search box and in the command palette, Ctrl+V
 (Cmd+V on macOS) and your shortcut for Paste both paste, whatever else the settings give Ctrl+V to. Line
 breaks and tabs become spaces there, so a paste never accepts a name or runs anything, and a very long
-text is cut.
+text is cut. *Task*, in the box of a new task, takes a longer paste, up to 20,000 bytes, which is above
+what is sent to an agent, so a task that was cut is never sent.
 
 Several lines go in at once where the program can tell a paste from typing, as Claude Code and bash
 can. In PowerShell and Command Prompt every line would run, so Kronidas asks first.
@@ -228,8 +229,10 @@ ahead of the one in the settings.
 
 Ctrl+Shift+N (Cmd+N on macOS), or *New task* in the command palette or the **+** menu, makes a branch and
 a [worktree](https://git-scm.com/docs/git-worktree) of the repository you are in, and opens a tab there
-with your usual shell. Type a name and press Enter. The name is only for the tab, the branch and the
-folder: it is never typed in the shell or run.
+with your usual shell. *Start with* in the box says who starts there:
+[Claude Code or Codex](#starting-with-claude-code-or-codex), or only the shell. With only the shell,
+type a name and press Enter. That name is only for the tab, the branch and the folder: it is never typed
+in the shell or run, and no agent gets it.
 
 - The box shows the names of the branch and the folder before you press Enter. Tab goes from field to
   field, and you can change both names. Kronidas adds a number to a name that is taken, also when only a
@@ -256,6 +259,59 @@ folder: it is never typed in the shell or run.
   program can fail when it writes.
 - It needs git 2.31 or newer. It does not work in WSL, or in a network folder without a drive letter. It
   was not tried on a network drive that has one.
+
+### Starting with Claude Code or Codex
+
+*Start with* lists the agents that Kronidas finds in `PATH` and in `~/.local/bin`, and on Linux and macOS
+also in `/opt/homebrew/bin` and `/usr/local/bin`. On Windows that is an `.exe` or a `.cmd`. With WSL as
+your usual shell, also through the `bash.exe` of Windows, it offers only the shell. Choose with a click,
+or with the arrows or Space. Kronidas remembers the one you chose when you press Enter, also if git then
+fails, and the first time it is only the shell.
+
+With an agent, the box has two more things to fill. *Task* is what you want done, and *Name* is made
+from its first words, up to 40 letters, until you change it. Press Enter, and the agent starts in the
+new tab with the text as its first message. With nothing written it opens and waits, and the name is
+that of the agent.
+
+- The text is one line. A line break that you paste becomes a space, and hidden characters, such as marks
+  of writing direction, are left out.
+- The agent gets the text with a space before it, so that a word such as `mcp` or `-v` is not taken for
+  a command or an option. It goes in a variable of the new shell, `KRONIDAS_TASK`, and what Kronidas
+  types only names the variable, so no shell reads the text as a command.
+- Kronidas adds no option and no instruction. The agent works with your own settings and permissions.
+  In a folder you have not trusted it can ask you first, and Kronidas does not answer for you.
+- On Windows Kronidas runs the file it found, by its path, so an alias or a function called `claude` or
+  `codex` does not count. On Linux and macOS, and in fish on Windows or a shell it does not know, it types
+  the name. On Linux and macOS, when the folder of the agent is not in `PATH`, that shell gets it at the
+  end of its `PATH`.
+- If you type or paste in the new tab before the agent starts, it is not started. It is not started
+  either when the folder is gone, when your shell goes to another folder as it starts, when it shows no
+  prompt in 30 seconds, or when your usual shell is WSL by the time the folder is ready. A notice says
+  why.
+- Kronidas cannot see the prompt of sh or of a shell it does not know, so there it types the command at
+  once.
+- Kronidas does not save the text. Its first words are the name of the tab, which is saved, so a short
+  task is saved whole. The text stays in `KRONIDAS_TASK` in that shell, where what you run can read it.
+- An antivirus can block an agent, because it gets the task on its command line. The shell then says
+  so, for example `Access is denied.`
+- PowerShell 7 needs to be 7.3 or newer. An older one splits a task at each `"`, and the agent can take
+  a part of it for an option.
+- With an agent that is a `.cmd`, as npm installs it, or on Windows with a shell that cannot hand over a
+  text, `cmd /c name` in that tab no longer runs a program of the folder it is in, and needs `.\name`.
+  Command Prompt itself is as always.
+
+Some texts cannot reach the agent as written. Then it opens without the task, which is not kept. The box
+says `Opens empty:` and why before you press Enter, and a notice says it again. That stays so when you
+change your usual shell after Enter:
+
+- For Claude Code, a text whose first word starts with `/` and has no other `/`, such as `/help`, which
+  it would run as its own command. `/src/main.c is broken` is sent.
+- For Claude Code, `exit`, `quit`, `:q`, `:q!`, `:wq` or `:wq!` alone, which would close it.
+- A shell Kronidas cannot hand a text from safely, such as fish on Windows or one it does not know.
+- A `.cmd` with Git Bash or another bash, zsh or sh on Windows.
+- A `.cmd` with a text that has `"`, `%` or `!` or ends in `\`, or whose own path has `"`, `%` or `!`.
+- A text that is too long: more than 15,000 bytes, or 7,500 in Command Prompt or for a `.cmd`. The space
+  before it counts, and in Command Prompt and Windows PowerShell each `"` counts twice.
 
 ## Worktrees
 
@@ -377,10 +433,11 @@ changing them. WSL, sh and shells reached over SSH have no blocks unless they se
 ## What is remembered
 
 One file, `kronidas/session.json`, in `%LOCALAPPDATA%` on Windows and in `$XDG_STATE_HOME` or
-`~/.local/state` elsewhere. It holds tab and group names, folders, shell names and the window's
-look. It never holds what was on the screen or what you typed, and running programs do not come
-back. It does not hold the state of programs either, and nothing about worktrees: that is read from the
-folders again. Delete it to start over.
+`~/.local/state` elsewhere. It holds tab and group names, folders, shell names, the window's look
+and the agent you last chose for a [new task](#new-tasks). It never holds what was on the screen or
+what you typed, other than those names, and running programs do not come back. It does not hold the
+state of programs either, and nothing about worktrees: that is read from the folders again. Delete it to
+start over.
 
 In each worktree it makes, Kronidas leaves a file `kronidas` where git keeps what belongs to that
 worktree alone, outside the folder you work in. It is how Kronidas knows which ones it may offer to
@@ -432,8 +489,9 @@ Blood is pre-alpha and changes without notice, so `package.blood` pins the exact
 | `src/layout.blood` | Every rectangle: panes, dividers, the tab strip and drop targets |
 | `src/hint.blood` | When the label of a button shows, and what it says |
 | `src/picker.blood` | The box of the command palette and the search: what it lists, how typing narrows it and its keys |
-| `src/task.blood` | The names of a new task's branch and folder, and the branch it starts from |
-| `src/task_box.blood` | The box of a new task: its fields, its keys and what it says |
+| `src/task.blood` | The names of a new task, its branch and its folder, and the branch it starts from |
+| `src/task_box.blood` | The box of a new task: who starts it, its fields, its keys and what it says |
+| `src/task_agent.blood` | Which agents are installed, the command that starts one with a task, and when a task is not sent |
 | `src/git.blood` | Runs git in a thread: reads a repository, makes a worktree or undoes one, says what deleting one would lose, deletes it and counts its changed files |
 | `src/worktree.blood` | Whether a folder is in a worktree, on which branch, and whether Kronidas made it |
 | `src/tree_watch.blood` | The thread that reads that for the folders of the panes |
@@ -446,7 +504,7 @@ Blood is pre-alpha and changes without notice, so `package.blood` pins the exact
 | `src/talk.blood` | Looking for words in the conversation of a session |
 | `src/agent_finder.blood` | The thread that reads the sessions |
 | `src/talk_finder.blood` | The thread that looks in the conversations |
-| `src/resume.blood` | When a session is resumed, and when it is over |
+| `src/resume.blood` | When the command of a session or a task is typed, and when what it started is over |
 | `src/status.blood` | What programs report about their state, which of it matters most, and which pane to go to next |
 | `src/command.blood` | What a person can ask for |
 | `src/keys.blood` | The shortcut of each action, and reading and matching them |

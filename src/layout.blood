@@ -525,27 +525,41 @@ pub const TASK_MOST: u64 = 6
 /// Two lines: where the worktree goes, and what is wrong.
 pub const TASK_FOOT: f32 = 56.0
 
-/// How many rows of the open list fit, at least one, of `found` branches.
-pub fn task_rows(h: f32, found: u64) -> u64 {
-    let fit = std.f32.floor((h - PICKER_Y - TASK_HEAD - TASK_FIELD * 4.0 - TASK_FOOT - 8.0) / TASK_ROW)
-    std.num.min(found, std.num.min(TASK_MOST, std.f32.max(1.0, fit).to_u64()))
+/// How the box is laid out: how many fields, how high each is, and how many rows of the list show.
+@derive(Copy) pub struct TaskShape { pub fields: u64, pub line: f32, pub rows: u64 }
+
+/// The shape in a window `h` high, with `found` branches in the list. The fields get lower in a low
+/// window, and one row of the list is always counted, so that they do not move when it opens.
+pub fn task_shape(h: f32, fields: u64, found: u64) -> TaskShape {
+    let room = h - PICKER_Y - TASK_HEAD - TASK_FOOT - 8.0
+    let line = std.f32.max(20.0, std.f32.min(TASK_FIELD, std.f32.floor((room - TASK_ROW) / fields.to_f32())))
+    let fit = std.f32.floor((room - line * fields.to_f32()) / TASK_ROW)
+    let rows = std.num.min(found, std.num.min(TASK_MOST, std.f32.max(1.0, fit).to_u64()))
+    TaskShape { fields, line, rows }
 }
 
-/// The box with `rows` branches on screen.
-pub fn task_rect(w: f32, rows: u64) -> Rect {
+pub fn task_rect(w: f32, s: TaskShape) -> Rect {
     let wide = std.f32.min(TASK_W, w - 24.0)
-    Rect { x: (w - wide) / 2.0, y: PICKER_Y, w: wide, h: TASK_HEAD + TASK_FIELD * 4.0 + rows.to_f32() * TASK_ROW + TASK_FOOT }
+    Rect { x: (w - wide) / 2.0, y: PICKER_Y, w: wide, h: TASK_HEAD + s.line * s.fields.to_f32() + s.rows.to_f32() * TASK_ROW + TASK_FOOT }
 }
 
-/// Field `i` inside the box. The list of branches opens under the second one and pushes the rest down.
-pub fn task_field_rect(i: u64, rows: u64, width: f32) -> Rect {
-    let list = if i > 1 { rows.to_f32() * TASK_ROW } else { 0.0 }
-    Rect { x: 8.0, y: TASK_HEAD + i.to_f32() * TASK_FIELD + list, w: width - 16.0, h: TASK_FIELD }
+/// Field `i` inside the box. The list of branches opens under *Start from*, the third from the end, and
+/// pushes the rest down.
+pub fn task_field_rect(i: u64, s: TaskShape, width: f32) -> Rect {
+    let list = if i + 3 > s.fields { s.rows.to_f32() * TASK_ROW } else { 0.0 }
+    Rect { x: 8.0, y: TASK_HEAD + i.to_f32() * s.line + list, w: width - 16.0, h: s.line }
 }
 
 /// Row `i` of the open list, counted from the first one on screen.
-pub fn task_row_rect(i: u64, width: f32) -> Rect {
-    Rect { x: 104.0, y: TASK_HEAD + 2.0 * TASK_FIELD + i.to_f32() * TASK_ROW, w: width - 112.0, h: TASK_ROW }
+pub fn task_row_rect(i: u64, s: TaskShape, width: f32) -> Rect {
+    Rect { x: 104.0, y: TASK_HEAD + (s.fields - 2).to_f32() * s.line + i.to_f32() * TASK_ROW, w: width - 112.0, h: TASK_ROW }
+}
+
+/// Button `i` of `n` in the first field.
+pub fn task_choice_rect(i: u64, n: u64, s: TaskShape, width: f32) -> Rect {
+    // Equal parts from the values' margin to the edge of the fields, with 4 points between them.
+    let part = (width - 112.0 - (n - 1).to_f32() * 4.0) / n.to_f32()
+    Rect { x: 104.0 + i.to_f32() * (part + 4.0), y: TASK_HEAD + 3.0, w: part, h: s.line - 6.0 }
 }
 
 // The box that asks about the folder of a worktree.

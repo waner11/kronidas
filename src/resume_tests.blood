@@ -4,7 +4,8 @@ priv const SECOND: u64 = 1000000000
 
 /// A session chosen at `since` that waits for its prompt.
 priv fn chosen(n: u64, pane: u64, since: u64) -> Resumed fails { std.Malformed } {
-    Resumed { agent: .Claude, id: made_uuid(n)?, pane: PaneId { raw: pane }, folder: "/w", step: .Waiting { since } }
+    let id = made_uuid(n)?
+    Resumed { agent: .Claude, id: .Some(id), pane: PaneId { raw: pane }, folder: "/w", command: "claude --resume ${id.text()}", name: "", unsent: "", step: .Waiting { since } }
 }
 
 test "a session is resumed once the prompt waits" {
@@ -101,4 +102,39 @@ test "only a session that still waits is called off" {
     assert waiting_in(all, PaneId { raw: 7 }) == .None
     assert waiting_in(all, PaneId { raw: 8 }) == .Some(1)
     assert waiting_in(all, PaneId { raw: 9 }) == .None
+}
+
+test "a task waits for the prompt as a session does" {
+    let task = Resumed { id: .None, command: "claude", name: "fix-it", ..chosen(1, 7, 0)? }
+    let t = term(10, 20, "")
+    assert task.look(t, .Bash, SECOND) is .Nothing
+    let all: Vec<Resumed> = [move task, chosen(1, 9, 0)?]
+    assert waiting_in(all, PaneId { raw: 7 }) == .Some(0)
+    assert resumed_in(all, .Claude, made_uuid(1)?) == .Some(PaneId { raw: 9 })
+    t.feed_str(prompted("$$ "))
+    assert all[0].look(t, .Bash, 2 * SECOND) is .Type
+    assert all[0].look(t, .Bash, 3 * SECOND) is .Nothing
+    assert waiting_in(all, PaneId { raw: 7 }) == .None
+
+    let alone: [Resumed] = [Resumed { id: .None, ..chosen(1, 7, 0)? }]
+    assert resumed_in(alone, .Claude, made_uuid(1)?) == .None
+}
+
+test "a task is never typed where no prompt shows" {
+    let since = 5 * SECOND
+    let shells: [(ShellKind, str)] = [
+        (.PowerShell, prompted("PS> ")), (.Bash, prompted("$$ ")), (.Zsh, prompted("% ")), (.Fish, prompted("> ")), (.CommandPrompt, "$D${prompted("C:> ")}$C"),
+    ]
+    for (kind, prompt) in shells {
+        let t = term(10, 20, "Passphrase: ")
+        let given_up = Resumed { id: .None, ..chosen(1, 1, since)? }
+        assert given_up.look(t, kind, since + 30 * SECOND - 1) is .Nothing
+        assert given_up.look(t, kind, since + 30 * SECOND) is .NoPrompt
+        // A slow start-up file is waited for.
+        let slow = Resumed { id: .None, ..chosen(1, 1, since)? }
+        assert slow.look(t, kind, since + 20 * SECOND) is .Nothing
+        t.feed_str("\r\n")
+        t.feed_str(prompt)
+        assert slow.look(t, kind, since + 21 * SECOND) is .Type
+    }
 }

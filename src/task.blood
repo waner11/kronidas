@@ -5,6 +5,45 @@ namespace kronidas
 /// The most bytes of a name made from that of a task.
 priv const NAME_MOST: u64 = 60
 
+/// The most letters of the name a task gives its tab.
+priv const SHORT_MOST: u64 = 40
+
+/// The first words of a task: as many whole ones as fit, and at least a part of the first.
+pub fn short_name(task: str) -> str {
+    let out = ""
+    let letters: u64 = 0
+    // The bytes of `out` that are whole words.
+    let whole: u64 = 0
+    let gap = false
+    let at: u64 = 0
+    while at < task.len() {
+        let end = std.text.next_grapheme(task, at)
+        if is_blank(std.text.scalar_at(task, at)) {
+            gap = !out.is_empty()
+        } else {
+            if gap { whole = out.len() }
+            let adds: u64 = if gap { 2 } else { 1 }
+            if letters + adds <= SHORT_MOST {
+                if gap { out.push(" ") }
+                out.push(task[at..end])
+                letters += adds
+                gap = false
+            } else {
+                // A space before this letter means the last word is all there.
+                return if gap || whole == 0 { out } else { out[0..whole].clone() }
+            }
+        }
+        at = end
+    }
+    out
+}
+
+/// Whether Claude Code drops `c` from around a text.
+pub fn is_blank(c: u32) -> bool {
+    (c >= 9 && c <= 13) || c == 32 || c == 0x85 || c == 0xA0 || c == 0x1680 || (c >= 0x2000 && c <= 0x200A)
+        || c == 0x2028 || c == 0x2029 || c == 0x202F || c == 0x205F || c == 0x3000 || c == 0xFEFF
+}
+
 @derive(Eq, Show)
 pub struct Branch {
     /// What the list shows: `main`, or `origin/main` for one known only from a remote.
@@ -42,6 +81,8 @@ pub struct NewTask {
     pub branch: str
     /// The whole name of the branch it starts from.
     pub start: str
+    /// The agent of the new tab and its text, or nothing for only the shell. Git never gets it.
+    pub agent: Option<AgentTask>
 }
 
 /// Why the field for the first branch does not hold what a person could expect.

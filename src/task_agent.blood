@@ -1,0 +1,214 @@
+/// Which agents this computer has, and how a shell starts one with the task a person wrote. No letter of
+/// a task or of a path is ever in a command: both go in variables of the new shell, and the command only
+/// names them, so no shell reads them. A space goes before the task, or an agent would take one that
+/// starts with `-` for an option and one like `mcp` for a command.
+namespace kronidas
+
+/// An agent of this computer and the file that starts it.
+pub struct AgentProgram {
+    pub agent: Agent
+    pub path: str
+    /// What PATH has to be for a shell to find it by its name, or empty when it does already.
+    pub reach: str = ""
+}
+
+pub fn installed_agents() -> Vec<AgentProgram> needs { std.sys.Env, std.sys.Fs } {
+    let windows = std.os.target() is .Windows
+    let home = std.sys.Env.var(if windows { "USERPROFILE" } else { "HOME" }) ?? "."
+    let own = std.sys.Env.var("PATH") ?? ""
+    let folders = program_folders(own, home, windows)
+    let out: Vec<AgentProgram> = []
+    for agent in [Agent.Claude, Agent.Codex] {
+        if program_in(agent, folders, windows, { path => can_start(path, windows) }) is .Some(path) {
+            let reach = if windows { "" } else { path_to(own, path) }
+            out.push(AgentProgram { agent, path, reach })
+        }
+    }
+    out
+}
+
+/// Whether `path` is a file that this computer would run.
+priv fn can_start(path: str, windows: bool) -> bool needs { std.sys.Fs } {
+    try {
+        if windows { return file_exists(path) && !(std.sys.Fs.stat(path)?.kind is .Dir) }
+        let found = std.sys.Fs.stat(std.sys.Fs.resolve(path)?)?
+        found.kind is .File && found.mode & 0x49 != 0
+    } catch { std.sys.IoError { .. } => false }
+}
+
+/// `path`, which is PATH, with the folder of `file` at its end, or empty when it has that folder.
+priv fn path_to(path: str, file: str) -> str {
+    let folder = file[0..file.rfind("/") ?? 0].clone()
+    if path.split(":").any({ one => one == folder }) { return "" }
+    if path.is_empty() { folder } else { "$path:$folder" }
+}
+
+/// The folders of `path`, which is PATH, and those where agents install themselves: a program started
+/// from the desktop often has a short PATH.
+priv fn program_folders(path: str, home: str, windows: bool) -> Vec<str> {
+    let all: Vec<str> = []
+    for folder in path.split(if windows { ";" } else { ":" }) { all.push(if windows { folder.replace("\"", "") } else { folder.clone() }) }
+    if windows { all.push("$home\\.local\\bin") } else {
+        for folder in ["$home/.local/bin", "/opt/homebrew/bin", "/usr/local/bin"] { all.push(folder.clone()) }
+    }
+    all.filter { folder => can_look_in(folder, windows) }
+}
+
+/// Only an .exe takes every task, so on Windows one in any folder goes before a .cmd.
+priv fn program_in(agent: Agent, folders: [str], windows: bool, is_there: str -> bool) -> Option<str> {
+    let name = agent.program()
+    let files: Vec<str> = if windows { ["\\$name.exe", "\\$name.cmd"] } else { ["/$name"] }
+    for file in files {
+        for folder in folders {
+            let path = "$folder$file"
+            if is_there(path) { return .Some(path) }
+        }
+    }
+    .None
+}
+
+/// An agent for a new task, and what the person wrote for it.
+pub struct AgentTask {
+    pub program: AgentProgram
+    pub task: str
+    /// Why the box said that the agent opens without it, or empty. That holds in any shell.
+    pub unsent: str
+}
+
+/// What starts an agent in the shell of a new task. `unsent` says why it opens without the task, or is empty.
+pub struct AgentStart {
+    pub command: str
+    pub env: Vec<(str, str)>
+    pub unsent: str
+}
+
+/// How a shell gives a program the text of a variable. `Unsafe` is any that is not known to do it exactly.
+@derive(Copy)
+priv enum Handing { PowerShell, OldPowerShell, CommandPrompt, Posix, Unsafe }
+
+priv fn handing_of(shell: Shell, windows: bool) -> Handing {
+    match shell.kind {
+        .PowerShell => if !shell.is_old_power_shell() { .PowerShell } else if windows { .OldPowerShell } else { .Unsafe },
+        .CommandPrompt => if windows { .CommandPrompt } else { .Unsafe },
+        .Bash | .Zsh | .Sh => .Posix,
+        .Fish => if windows { .Unsafe } else { .Posix },
+        .Other => .Unsafe,
+    }
+}
+
+/// A .cmd of npm starts `node` by its name, and Command Prompt, which reads that file, would take a
+/// `node` of the repository first. This setting of Windows is against it.
+priv const NOT_FROM_HERE: str = "NoDefaultCurrentDirectoryInExePath"
+
+pub fn AgentStart.of(wanted: AgentTask, shell: Shell, windows: bool) -> AgentStart {
+    let path = wanted.program.path.clone()
+    let handing = handing_of(shell, windows)
+    let unsent = if wanted.unsent.is_empty() { why_unsent(wanted.program, wanted.task, shell, windows) } else { wanted.unsent.clone() }
+    let sent = unsent.is_empty() && !without_blanks(wanted.task).is_empty()
+    let name = wanted.program.agent.program()
+    let command = match handing {
+        .PowerShell => {
+            let program = if windows { "& $$env:$AGENT_ENV" } else { name }
+            // A profile can choose the old way to hand over texts, which loses quotes.
+            if sent { "& { $$PSNativeCommandArgumentPassing = 'Standard'; $program $$env:$TASK_ENV }" } else { program }
+        }
+        // It loses quotes too, but not in what follows `--%`, where it only puts in variables.
+        .OldPowerShell => if sent { "& $$env:$AGENT_ENV --% \"%$TASK_ENV%\"" } else { "& $$env:$AGENT_ENV" },
+        // Between `!` a variable is put in after the line was read, so nothing in it counts as a command.
+        .CommandPrompt => {
+            let task = if sent { " \"!$TASK_ENV!\"" } else { "" }
+            "\"%ComSpec%\" /d /v:on /c \"set $NOT_FROM_HERE=1&\"!$AGENT_ENV!\"$task\""
+        }
+        .Posix => {
+            let program = if windows { "\"$$$AGENT_ENV\"" } else { name }
+            if sent { "$program \"$$$TASK_ENV\"" } else { program }
+        }
+        .Unsafe => name,
+    }
+    let env: Vec<(str, str)> = []
+    if windows {
+        let named = handing is .Unsafe
+        if !named { env.push((AGENT_ENV, path.replace("/", "\\"))) }
+        // By its name alone, the shell can find a .cmd too.
+        if named || (path.ends_with(".cmd") && !(handing is .CommandPrompt)) { env.push((NOT_FROM_HERE, "1")) }
+    } else if !wanted.program.reach.is_empty() { env.push(("PATH", wanted.program.reach.clone())) }
+    if sent { env.push((TASK_ENV, handed_text(wanted.task, handing))) }
+    AgentStart { command, env, unsent }
+}
+
+/// Why a task cannot reach the agent as it was written, or nothing.
+pub fn why_unsent(program: AgentProgram, task: str, shell: Shell, windows: bool) -> str {
+    let written = without_blanks(task)
+    if written.is_empty() { return "" }
+    if program.agent is .Claude {
+        // It drops the space before it looks at the text.
+        let word = first_word(written)
+        if word.starts_with("/") && !word[1..].contains("/") { return "Claude Code would run this as its own command." }
+        for closes in ["exit", "quit", ":q", ":q!", ":wq", ":wq!"] { if written == closes { return "Claude Code closes with this word alone." } }
+    }
+    let handing = handing_of(shell, windows)
+    if handing is .Unsafe { return "No text can be handed over safely from ${shell.name}." }
+    let shim = windows && program.path.ends_with(".cmd")
+    if shim {
+        // Command Prompt reads the text again when it runs the file.
+        if handing is .Posix { return "A .cmd cannot take a text safely from ${shell.name}." }
+        if task.ends_with("\\") || ["\"", "%", "!"].any({ mark => task.contains(mark) || program.path.contains(mark) }) {
+            return "A .cmd cannot take \", %, ! or a final \\ safely."
+        }
+    }
+    // Command Prompt takes 8,191 letters, and the path is among them.
+    let most: u64 = if shim || handing is .CommandPrompt { 7500 } else { 15000 }
+    if handed_text(task, handing).len() > most { "The task is too long for ${shell.name}." } else { "" }
+}
+
+/// What the variable of a task holds.
+priv fn handed_text(task: str, handing: Handing) -> str {
+    match handing {
+        .OldPowerShell | .CommandPrompt => " ${escaped_for_windows(task)}",
+        .PowerShell | .Posix | .Unsafe => " $task",
+    }
+}
+
+/// `text` as it goes between two `"` in a command line, where Windows programs read `\"` as a quote.
+priv fn escaped_for_windows(text: str) -> str {
+    let out = ""
+    let slashes = ""
+    for c in text.chars() {
+        if c == '\\' {
+            slashes.push("\\")
+            continue
+        }
+        out.push(slashes)
+        if c == '"' {
+            out.push(slashes)
+            out.push("\\")
+        }
+        out.push(std.text.from_scalar(c))
+        slashes = ""
+    }
+    "$out$slashes$slashes"
+}
+
+priv fn without_blanks(text: str) -> str {
+    let out = ""
+    let gap = ""
+    for c in text.chars() {
+        if is_blank(c) {
+            if !out.is_empty() { gap.push(std.text.from_scalar(c)) }
+        } else {
+            out.push(gap)
+            out.push(std.text.from_scalar(c))
+            gap = ""
+        }
+    }
+    out
+}
+
+priv fn first_word(text: str) -> str {
+    let out = ""
+    for c in text.chars() {
+        if is_blank(c) { break }
+        out.push(std.text.from_scalar(c))
+    }
+    out
+}
