@@ -392,7 +392,7 @@ fn App.save(mut app: App) needs { std.sys.Fs } {
 
 /// Applies the file once it has stopped changing, so a half-written one is never used. A file that
 /// is not TOML changes nothing.
-fn App.watch_settings(mut app: App, now: u64) needs { DesktopSys, std.sys.Env, std.sys.Fs, ui.WindowHost } {
+fn App.watch_settings(mut app: App, now: u64) needs { DesktopSys, std.sys.Env, std.sys.Fs, std.os.Libc, ui.WindowHost } {
     if now - app.settings_at < SETTINGS_EVERY { return }
     app.settings_at = now
     let .Some(text) = read_settings(app.settings_path) else { return }
@@ -415,7 +415,7 @@ fn App.watch_settings(mut app: App, now: u64) needs { DesktopSys, std.sys.Env, s
 
 fn settings_notice(problem: str) -> str { "settings.toml, $problem" }
 
-fn App.use_settings(mut app: App, move next: Settings) needs { std.sys.Env, std.sys.Fs, ui.WindowHost } {
+fn App.use_settings(mut app: App, move next: Settings) needs { std.sys.Env, std.sys.Fs, std.os.Libc, ui.WindowHost } {
     // Text that was zoomed stays zoomed by as much.
     app.font_pt = std.f32.min(FONT_MAX, std.f32.max(FONT_MIN, next.font_pt + app.font_pt - app.settings.font_pt))
     app.settings = move next
@@ -458,7 +458,7 @@ fn App.dress(app: App, mut state: ui.terminal.PaneState) {
 }
 
 /// Opens the settings in the system's text editor, making the file first if there is none.
-fn App.open_settings(mut app: App) needs { std.sys.Env, std.sys.Fs, std.sys.Process, ui.WindowHost } {
+fn App.open_settings(mut app: App) needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.os.Libc, ui.WindowHost } {
     let windows = std.os.target() is .Windows
     let template = settings_template(app.mac, windows)
     if !make_settings(app.settings_path, template) {
@@ -1193,13 +1193,13 @@ fn App.resume_sessions(mut app: App, now: u64) needs { DesktopSys, std.sys.Env, 
 priv const NO_THREAD: str = "The system could not start git."
 
 /// What a box of a new task can start its task with, as of now.
-fn App.starters(app: App) -> Starters needs { std.sys.Env, std.sys.Fs } {
+fn App.starters(app: App) -> Starters needs { std.sys.Env, std.sys.Fs, std.os.Libc } {
     Starters { agents: installed_agents(app.settings.agents), shell: app.shells[0].clone(), windows: std.os.target() is .Windows }
 }
 
 /// Opens the box at once, so that nothing typed next goes to the shell. git reads the repository of
 /// `folder` meanwhile.
-fn App.open_task(mut app: App, tab: TabId, pane: PaneId, folder: str) needs { std.sys.Env, std.sys.Fs } {
+fn App.open_task(mut app: App, tab: TabId, pane: PaneId, folder: str) needs { std.sys.Env, std.sys.Fs, std.os.Libc } {
     let b = TaskBox.new(tab, app.settings.task_branch, app.starters(), app.model.agent)
     if app.model.pane(pane) is .Some(p) && is_wsl(app.model.panes[p].shell) { b.refused = "Kronidas cannot start a task from WSL." }
     else if !can_look_in(folder, std.os.target() is .Windows) { b.refused = "Kronidas cannot start a task in a network folder." }
