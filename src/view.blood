@@ -132,12 +132,21 @@ pub fn Model.shell_of(m: Model, id: PaneId) -> str {
     if m.waiting_index(id) is .Some(i) { m.waiting[i].shell.clone() } else { "" }
 }
 
-/// The worktree that the folder of a pane is in.
-pub fn Model.tree_of(m: Model, id: PaneId) -> Option<Worktree> {
+/// What was read about the folder of a pane.
+priv fn Model.read_of(m: Model, id: PaneId) -> Option<FolderTree> {
     let folder = m.folder_of(id)
-    for i in 0..m.trees.len() { if m.trees[i].folder == folder { return m.trees[i].tree.clone() } }
+    for i in 0..m.trees.len() { if m.trees[i].folder == folder { return .Some(m.trees[i].clone()) } }
     .None
 }
+
+/// The worktree that the folder of a pane is in.
+pub fn Model.tree_of(m: Model, id: PaneId) -> Option<Worktree> {
+    let .Some(read) = m.read_of(id) else { return .None }
+    read.tree
+}
+
+/// Whether the folder of a pane has still to be read. One that must not be read never is.
+pub fn Model.is_unread(m: Model, id: PaneId, windows: bool) -> bool { can_look_in(m.folder_of(id), windows) && m.read_of(id) is .None }
 
 /// The panes of a tab, the one with the focus first.
 fn focused_first(tab: Tab) -> Vec<PaneId> {
@@ -152,23 +161,38 @@ fn Model.tab_tree(m: Model, t: u64) -> Option<Worktree> {
     .None
 }
 
+/// The panes of all tabs but the one at `t`.
+fn Model.panes_beside(m: Model, t: u64) -> Vec<PaneId> {
+    let others: Vec<PaneId> = []
+    for i in 0..m.ws.tabs.len() { if i != t { for pane in m.ws.tabs[i].panes() { others.push(pane) } } }
+    move others
+}
+
 /// The worktree whose folder closing `tab` has to ask about: one Kronidas made that no other tab is in.
 pub fn Model.tree_to_ask(m: Model, tab: TabId, windows: bool) -> Option<Worktree> {
     let .Some(t) = m.ws.tab_index(tab) else { return .None }
-    let others: Vec<PaneId> = []
-    for i in 0..m.ws.tabs.len() { if i != t { for pane in m.ws.tabs[i].panes() { others.push(pane) } } }
+    let others = m.panes_beside(t)
     for pane in focused_first(m.ws.tabs[t]) {
-        let .Some(tree) = m.tree_of(pane) else { continue }
+        let .Some(FolderTree { tree: .Some(tree), real_top, .. }) = m.read_of(pane) else { continue }
         if !tree.ours { continue }
         let shared = false
         for other in others {
-            // The first finds a folder written in another way, the second one that was not read yet.
-            if m.tree_of(other) is .Some(its) && same_path(its.top, tree.top, windows) { shared = true }
+            // The first finds a folder that was not read yet, the second one that a link leads to.
             if is_inside(m.folder_of(other), tree.top, windows) { shared = true }
+            if m.read_of(other) is .Some(its) && is_inside(its.real, real_top, windows) { shared = true }
         }
         if !shared { return .Some(tree) }
     }
     .None
+}
+
+/// Whether `tree_to_ask` can still answer otherwise once the folders of all panes are read.
+pub fn Model.awaits_trees(m: Model, tab: TabId, windows: bool) -> bool {
+    let .Some(t) = m.ws.tab_index(tab) else { return false }
+    for pane in m.ws.tabs[t].panes() { if m.is_unread(pane, windows) { return true } }
+    if m.tree_to_ask(tab, windows) is .None { return false }
+    for other in m.panes_beside(t) { if m.is_unread(other, windows) { return true } }
+    false
 }
 
 /// What a pane's program calls itself, or its shell's name before it has said anything.

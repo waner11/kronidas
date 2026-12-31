@@ -59,6 +59,74 @@ test "a thread reads the folders it is asked about, and again when a branch chan
     }
 }
 
+test "two ways to one folder read the same" {
+    provide { std.sys.Host, std.sys.Threads.Live } {
+        let dir = std.r#test.TempDir.new()?
+        defer dir.close_quiet()
+        let base = dir.path().replace("\\", "/")
+        let windows = std.os.target() is .Windows
+        put_worktree_data(base)?
+        put_file("$base/fix/.git", "gitdir: $base/app/.git/worktrees/fix\n")?
+        std.sys.Fs.make_dir_all("$base/fix/sub")?
+        link_folder("$base/fix", "$base/way")?
+        link_folder("$base/fix/sub", "$base/deep")?
+        let (fix, sub) = (read_folder("$base/fix", windows), read_folder("$base/fix/sub", windows))
+        assert fix.real == fix.real_top && sub.real == "${fix.real}/sub" && sub.real_top == fix.real
+
+        let way = read_folder("$base/way", windows)
+        assert way.folder == "$base/way" && way.real == fix.real && way.real_top == fix.real
+        assert way.tree is .Some(tree) && tree.top == "$base/way"
+        // The folders above this link are in no worktree, and it leads into one.
+        let deep = read_folder("$base/deep", windows)
+        assert deep.tree is .None && deep.real_top == "" && deep.real == sub.real
+        assert read_folder("$base/gone", windows).tree is .None
+        assert read_folder("//server/share", true).real == "//server/share"
+    }
+}
+
+test "changes are counted at the first prompt after a person wrote, and at no other" {
+    let (a, b) = (PaneId { raw: 1 }, PaneId { raw: 2 })
+    let pace = CountPace.new()
+    pace.saw(a, 5, "/fix", true)
+    assert !pace.follows(a) && !pace.is_due(a)
+
+    pace.wrote(a, 5)
+    assert pace.follows(a) && !pace.follows(b)
+    // The prompt it was written at, and a program that runs.
+    pace.saw(a, 5, "/fix", true)
+    pace.saw(a, 6, "/fix", false)
+    assert !pace.is_due(a)
+    pace.saw(a, 8, "/fix", true)
+    assert pace.is_due(a) && !pace.is_due(b)
+    pace.saw(a, 8, "/fix", true)
+    assert pace.is_due(a)
+    pace.done(a)
+    pace.saw(a, 11, "/fix", true)
+    assert !pace.is_due(a) && !pace.follows(a)
+
+    // The first prompt was in another folder, or passed before it was counted: a later one is not for it.
+    let later: Vec<(u64, str)> = [(20, "/fix"), (23, "/app"), (23, "/fix")]
+    for (mark, folder) in later {
+        pace.wrote(a, 15)
+        pace.saw(a, 20, "/app", true)
+        assert pace.is_due(a)
+        pace.saw(a, mark, folder, true)
+        assert !pace.is_due(a) && !pace.follows(a)
+    }
+    // What is written while a count is due is for the prompt after it.
+    pace.wrote(a, 25)
+    pace.saw(a, 28, "/fix", true)
+    pace.wrote(a, 28)
+    pace.saw(a, 28, "/fix", true)
+    pace.done(a)
+    assert pace.follows(a)
+    pace.saw(a, 31, "/fix", true)
+    assert pace.is_due(a)
+    pace.wrote(a, 31)
+    pace.forget(a)
+    assert !pace.follows(a)
+}
+
 test "the folders are read when they change and each second, never twice at once" {
     let second: u64 = 1_000_000_000
     let pace = TreePace.new()

@@ -75,6 +75,16 @@ pub fn GitWork.stop(move w: GitWork) -> std.sys.Thread<()> {
     thread
 }
 
+/// Says stop, waits for the thread and gives the answer that nobody took.
+pub fn GitWork.finish(move w: GitWork) -> Option<GitAnswer> {
+    let GitWork { stop_asked, answers, thread } = move w
+    std.sync.Sink.release(move stop_asked)
+    std.sys.Thread.join(move thread)
+    let answer = answers.try_recv().ok()
+    std.sync.Channel.release(move answers)
+    answer
+}
+
 priv fn work(move stopped: std.sync.Channel<()>, move answers: std.sync.Sink<GitAnswer>, job: GitJob) needs { std.sys.Fs, std.sys.Process, std.sys.Clock } {
     defer std.sync.Channel.release(move stopped)
     defer std.sync.Sink.release(move answers)
@@ -459,7 +469,16 @@ priv fn inspect(top: str, stopped: view std.sync.Channel<()>) -> Losses needs { 
     hidden.sort()
     files.dedup()
     nested.dedup()
-    Losses { head, files, ignored, loose, nested, unsearched, hidden, modules: unlisted.modules || is_there("$data/modules"), unfinished, locked }
+    let written: Vec<(u64, i64)> = []
+    for entry in files { written.push(written_at("$path/${entry[3..entry.len()]}")) }
+    for name in hidden { written.push(written_at("$path/$name")) }
+    Losses { head, files, ignored, loose, nested, unsearched, hidden, written, modules: unlisted.modules || is_there("$data/modules"), unfinished, locked }
+}
+
+/// The length of a file and when it was last written. Zeros for one that is gone.
+priv fn written_at(path: str) -> (u64, i64) needs { std.sys.Fs } {
+    let file = std.sys.Fs.stat(trimmed_path(path)) catch { std.sys.IoError { .. } => return (0, 0) }
+    (file.len, file.modified.ns)
 }
 
 priv const NOT_OURS: str = "Kronidas did not make this worktree."
@@ -544,11 +563,49 @@ priv fn find_nested(top: str, entries: Vec<str>, limit: u64, stopped: view std.s
 /// Windows lets go of what a program held a moment after it ends, so what it refuses is tried for 5 s.
 priv const TRIES: u64 = 25
 
+/// What tells the folder of a worktree from another one that is put in its place.
+struct Known { id: Option<std.sys.FileId>, link: Option<str>, names: Vec<str> }
+
+/// Nothing when the folder cannot be read.
+priv fn known_at(path: str) -> Option<Known> needs { std.sys.Fs } {
+    let names: Vec<str> = []
+    try {
+        let id = std.sys.Fs.stat(path)?.file_id()
+        for entry in std.sys.Fs.list(path)? { names.push(entry.name.clone()) }
+        // A repository of its own has a folder there, which has no text.
+        let link: Option<str> = try { .Some(std.sys.Fs.read_text("$path/.git")?) } catch {
+            std.sys.IoError { .. } => .None
+            std.Malformed { .. } => .None
+        }
+        return .Some(Known { id, link, names: move names })
+    } catch { std.sys.IoError { .. } => return .None }
+}
+
+/// Whether `now` is what is left of the folder `was`, with nothing new beside it.
+priv fn is_rest_of(now: Known, was: Known) -> bool {
+    if now.id is .None || now.id != was.id { return false }
+    if now.names.contains(".git") && now.link != was.link { return false }
+    !now.names.any({ name => !was.names.contains(name) })
+}
+
+/// Deletes what git left of the folder `was`, for as long as nothing else is in its place. `data` is there
+/// again when that is another worktree.
+priv fn remove_rest(path: str, data: str, was: Known) needs { std.sys.Fs, std.sys.Clock } {
+    for turn in 0..TRIES {
+        if turn > 0 { std.sys.Clock.sleep(std.time.millis(200)) }
+        if !is_there(path) || is_there(data) { return }
+        let .Some(now) = known_at(path) else { continue }
+        if !is_rest_of(now, was) { return }
+        let _ = remove_all(path)
+    }
+}
+
 /// Deletes the worktree in `top` when that still loses only what is in `seen`. Until git is told to,
 /// nothing is deleted and `stopped` ends it. From then on it runs to its end, because half a deletion is
 /// worse than a late one. The branch stays.
 priv fn remove_worktree(top: str, seen: Losses, stopped: view std.sync.Channel<()>) -> GitAnswer needs { std.sys.Fs, std.sys.Process, std.sys.Clock } {
     let (main, path, data) = ("", "", "")
+    let was = Known { id: .None, link: .None, names: [] }
     try {
         let tree = find_made(top, stopped)?
         main = tree.trees[0].path.clone()
@@ -560,6 +617,8 @@ priv fn remove_worktree(top: str, seen: Losses, stopped: view std.sync.Channel<(
         if std.os.target() is .Windows && rename_and_back(path, stopped)? is .Some(left) {
             return .LeftBehind("Windows did not give the folder its name back.", left)
         }
+        let .Some(known) = known_at(path) else { fail Unmade { why: "Kronidas cannot read the folder." } }
+        was = move known
         // After the wait: the programs that just ended can have written files.
         let now = inspect(path, stopped)?
         if now != seen { return .Changed(move now) }
@@ -581,14 +640,7 @@ priv fn remove_worktree(top: str, seen: Losses, stopped: view std.sync.Channel<(
     } catch { Unmade { why: said } => why = said }
     // git looks before it deletes anything, and forgets the worktree once it has begun.
     if is_there(data) && is_there("$path/.git") { return .Refused(why) }
-    if is_there(path) && is_forgotten(main, path) {
-        for turn in 0..TRIES {
-            if turn > 0 { std.sys.Clock.sleep(std.time.millis(200)) }
-            // With its data back, another worktree was made in this place.
-            if !is_there(path) || is_there(data) { break }
-            let _ = remove_all(path)
-        }
-    }
+    if is_there(path) && is_forgotten(main, path) { remove_rest(path, data, was) }
     if is_there(path) { return .LeftBehind(why, folder_words(path)) }
     if is_there(data) { return .LeftBehind(why, folder_words(data)) }
     removed(path)

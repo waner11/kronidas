@@ -389,10 +389,13 @@ priv fn made_worktree(folder: str, name: str, start: str) -> str needs { std.sys
     top
 }
 
-/// What a look finds. A look that is refused gives the reason in place of the files.
+/// The same without when the files were written, which no test knows before.
+priv fn undated(losses: Losses) -> Losses { Losses { written: [], ..losses.clone() } }
+
+/// What a look finds, undated. A look that is refused gives the reason in place of the files.
 priv fn looked(top: str) -> Losses needs { std.sys.Fs, std.sys.Process, std.sys.Clock, std.sys.Threads } {
     match git_answer(.Inspect { top: top.clone() }) {
-        .Inspected(losses) => losses,
+        .Inspected(losses) => undated(losses),
         .Refused(why) => Losses { files: [why], ..no_losses() },
         _ => Losses { files: ["another answer"], ..no_losses() },
     }
@@ -502,7 +505,7 @@ priv fn wrong_looks(cases: Vec<(str, Losses)>) -> Vec<str> needs { std.sys.Fs, s
     for w in move works {
         let found = answer_of(w)
         join_soon(w.stop())
-        let as_expected = if found is .Inspected(losses) { losses == cases[i].1 } else { false }
+        let as_expected = if found is .Inspected(losses) { undated(losses) == cases[i].1 } else { false }
         if !as_expected {
             let said = match found { .Inspected(losses) => "$losses", .Refused(why) => why.clone(), _ => "another answer" }
             wrong.push("${cases[i].0}: $said")
@@ -688,8 +691,7 @@ test "a look refuses the main folder, a worktree Kronidas did not make and a fol
         shut_folder("$bare/lib/shut", false)?
         assert looked(top) == Losses { files: ["?? shut/n.txt"], ..nothing_on("fix") }
         assert looked(bare) == Losses { files: ["?? lib/shut/n.txt"], ..nothing_on("bare") }
-        // Nothing is shut for the root of Linux.
-        assert shut || !(std.os.target() is .Windows)
+        // Nothing is shut for the root of Linux, nor for an administrator of Windows in Git Bash.
         if shut {
             assert first.starts_with("git: ") && first.contains("shut")
             assert second == "Kronidas cannot read the folder lib/shut."
@@ -780,13 +782,15 @@ priv fn task_repository(base: str) -> str needs { std.sys.Fs, std.sys.Process } 
     git_in(plain_repository(base.replace("\\", "/"))?, ["rev-parse", "--show-toplevel"]).trim().clone()
 }
 
+/// Deletes what was seen, with the files as they were last written.
 priv fn removal(top: str, seen: Losses) -> GitAnswer needs { std.sys.Fs, std.sys.Process, std.sys.Clock, std.sys.Threads } {
-    git_answer(.Remove { top: top.clone(), seen: seen.clone() })
+    let written: Vec<(u64, i64)> = if git_answer(.Inspect { top: top.clone() }) is .Inspected(now) { now.written } else { [] }
+    git_answer(.Remove { top: top.clone(), seen: Losses { written, ..seen.clone() } })
 }
 
 /// What a deletion found in place of what it was told. Any other answer comes in place of the files.
 priv fn changed_to(top: str, seen: Losses) -> Losses needs { std.sys.Fs, std.sys.Process, std.sys.Clock, std.sys.Threads } {
-    let said = match removal(top, seen) { .Changed(now) => return now, .Refused(why) => why, .LeftBehind(why, _) => why, .Removed => "removed", _ => "another answer" }
+    let said = match removal(top, seen) { .Changed(now) => return undated(now), .Refused(why) => why, .LeftBehind(why, _) => why, .Removed => "removed", _ => "another answer" }
     Losses { files: [said], ..no_losses() }
 }
 
@@ -907,6 +911,82 @@ test "a worktree with changes goes only as it was shown" {
         let .Refused(why) = removal(unseen, nothing_on("unseen")) else { assert false; return }
         assert why.starts_with("git: ") && is_whole(folder, unseen)
         assert std.sys.Fs.read_text("$unseen/deep/in/n.txt")? == "n\n"
+    }
+}
+
+test "a file that was shown and is written again keeps its worktree" {
+    provide { std.sys.Host, std.sys.Threads.Live } {
+        let dir = std.r#test.TempDir.new()?
+        defer dir.close_quiet()
+        let folder = task_repository(dir.path())?
+        let fix = made_worktree(folder, "fix", "refs/heads/main")
+        put_file("$fix/a.txt", "one")?
+        put_file("$fix/n.txt", "one")?
+        let _ = git_in(fix, ["update-index", "--assume-unchanged", "deep/in/c.txt"])
+        for name in ["a.txt", "n.txt", "deep/in/c.txt"] {
+            let .Inspected(seen) = git_answer(.Inspect { top: fix.clone() }) else { assert false; return }
+            // As many letters as before, at another time.
+            put_file("$fix/$name", "two")?
+            std.sys.Fs.set_times("$fix/$name", .Omit, .At(std.time.Timestamp { ns: 1_000_000_000_000_000_000 }))?
+            let .Changed(now) = git_answer(.Remove { top: fix.clone(), seen: seen.clone() }) else { assert false; return }
+            assert undated(now) == undated(seen) && now != seen
+            assert std.sys.Fs.read_text("$fix/$name")? == "two"
+        }
+        // An ignored one is only named, so a program that writes its log does not hold the folder.
+        put_file("$fix/.env", "one")?
+        let .Inspected(last) = git_answer(.Inspect { top: fix.clone() }) else { assert false; return }
+        put_file("$fix/.env", "more")?
+        assert git_answer(.Remove { top: fix.clone(), seen: last }) is .Removed && !is_there(fix)
+    }
+}
+
+test "what git leaves goes only while nothing else is in its place" {
+    provide { std.sys.Host } {
+        let dir = std.r#test.TempDir.new()?
+        defer dir.close_quiet()
+        let base = dir.path().replace("\\", "/")
+        let data = "$base/data"
+        for name in ["rest", "whole", "repository", "replaced", "added", "again"] {
+            let path = "$base/$name"
+            put_file("$path/.git", "gitdir: $data\n")?
+            put_file("$path/a.txt", "a")?
+            put_file("$path/deep/c.txt", "c")?
+            let .Some(was) = known_at(path) else { assert false; return }
+            if name == "rest" { std.sys.Fs.remove("$path/a.txt")? }
+            if name == "repository" {
+                std.sys.Fs.remove("$path/.git")?
+                put_file("$path/.git/HEAD", "ref: refs/heads/main\n")?
+            }
+            if name == "replaced" {
+                // Kept beside it, so that the new folder cannot get its number.
+                std.sys.Fs.rename(path, "$base/before")?
+                put_file("$path/a.txt", "another")?
+            }
+            if name == "added" { put_file("$path/new.txt", "n")? }
+            if name == "again" { put_file("$data/HEAD", "ref: refs/heads/main\n")? }
+            remove_rest(path, data, was)
+            assert is_there(path) == !(name == "rest" || name == "whole")
+        }
+        assert std.sys.Fs.read_text("$base/replaced/a.txt")? == "another" && is_there("$base/repository/a.txt")
+        assert std.sys.Fs.read_text("$base/added/new.txt")? == "n" && is_there("$base/again/a.txt")
+    }
+}
+
+test "a deletion that nobody waited for still tells how it ended" {
+    provide { std.sys.Host, std.sys.Threads.Live } {
+        let dir = std.r#test.TempDir.new()?
+        defer dir.close_quiet()
+        let folder = task_repository(dir.path())?
+        let fix = made_worktree(folder, "fix", "refs/heads/main")
+        // git has begun, so being told to stop does not end it.
+        run_at_removal(folder, fix, "touch '$folder-began'; sleep 1")?
+        let .Some(w) = GitWork.start(.Remove { top: fix.clone(), seen: nothing_on("fix") }) else { assert false; return }
+        let began = appears("$folder-began")
+        assert w.finish() is .Some(.Removed) && began && !is_there(fix)
+
+        let whole = made_worktree(folder, "whole", "refs/heads/main")
+        let .Some(refused) = GitWork.start(.Remove { top: whole.clone(), seen: Losses { files: ["?? n.txt"], ..nothing_on("whole") } }) else { assert false; return }
+        assert !(refused.finish() is (.Some(.Removed) | .None)) && is_there("$whole/a.txt")
     }
 }
 

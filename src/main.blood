@@ -26,6 +26,8 @@ priv const FLOOD: u64 = 65536
 priv const EARLY_EXIT: u64 = 3000 * MS
 /// The longest a count of changed files may take.
 priv const COUNT_MOST: u64 = 2000 * MS
+/// The longest a tab waits to close for its folder to be read.
+priv const CLOSE_MOST: u64 = 2000 * MS
 priv const FOLDER_GONE: str = "The session was not resumed: its folder is no longer there."
 priv const FOLDER_LEFT: str = "The session was not resumed: your shell went to another folder when it started."
 
@@ -160,8 +162,9 @@ struct App {
     tree_pace: TreePace
     counting: Option<Counting>
     counts: Vec<TreeCount>
-    /// The panes where a person wrote since their last count, and the newest mark each had at that moment.
-    typed: Vec<(PaneId, u64)>
+    count_pace: CountPace
+    /// The tabs to close once their folders are read, and since when they wait.
+    to_close: Vec<(TabId, u64)>
     /// The session just chosen in the search.
     to_resume: Option<AgentSession>
     /// The sessions waiting or running in a pane. Never saved.
@@ -284,7 +287,8 @@ fn run(folder: str) -> u8 needs { DesktopSys, std.sys.Env, std.sys.Fs, std.sys.S
         tree_pace: TreePace.new()
         counting: .None
         counts: []
-        typed: []
+        count_pace: CountPace.new()
+        to_close: []
         to_resume: .None
         resumed: []
         home
@@ -334,6 +338,7 @@ fn run(folder: str) -> u8 needs { DesktopSys, std.sys.Env, std.sys.Fs, std.sys.S
         app.resume_sessions(std.sys.Clock.now())
         app.follow_trees(std.sys.Clock.now())
         app.count_changes(std.sys.Clock.now())
+        app.close_waiting(std.sys.Clock.now())
         app.follow_tasks()
         app.follow_closing(std.sys.Clock.now())
         app.frame(std.sys.Clock.now())
@@ -343,9 +348,6 @@ fn run(folder: str) -> u8 needs { DesktopSys, std.sys.Env, std.sys.Fs, std.sys.S
     // program ends.
     let unfinished = std.mem.replace(mut app.making, [])
     for m in move unfinished { app.leaving.push(Making.stop(move m)) }
-    // What git began to delete goes on to its end. The rest stays whole.
-    let undeleted = std.mem.replace(mut app.removing, [])
-    for r in move undeleted { app.leaving.push(Removing.stop(move r)) }
     app.save()
     for r in move app.running {
         let Running { session, .. } = move r
@@ -353,6 +355,17 @@ fn run(folder: str) -> u8 needs { DesktopSys, std.sys.Env, std.sys.Fs, std.sys.S
     }
     app.scene.close()
     app.sh.close()
+    // What git began to delete goes on to its end. The rest stays whole. A tab whose folder went is not
+    // remembered, and until that is saved no other window may read the session.
+    let went = false
+    for r in move app.removing {
+        let Removing { work, tab, .. } = move r
+        if work.finish() is .Some(.Removed) {
+            let _ = app.model.ws.close_tab(tab)
+            went = true
+        }
+    }
+    if went { app.store.save(Session.of(app.model, app.font_pt - app.settings.font_pt)) }
     drop_lock(move lock)
     // The window has gone, so a folder that is slow to read holds nothing up.
     if move app.finder is .Some(f) { std.sys.Thread.join(f.stop()) }
@@ -364,7 +377,6 @@ fn run(folder: str) -> u8 needs { DesktopSys, std.sys.Env, std.sys.Fs, std.sys.S
     if move app.counting is .Some(c) { std.sys.Thread.join(Counting.stop(move c)) }
     // Empty since the window closed, but the compiler wants every worktree accounted for.
     for m in move app.making { app.leaving.push(Making.stop(move m)) }
-    for r in move app.removing { app.leaving.push(Removing.stop(move r)) }
     for thread in move app.leaving { std.sys.Thread.join(move thread) }
     0
 }
@@ -601,7 +613,7 @@ fn App.drop_pane(mut app: App, id: PaneId) needs { std.os.Libc, pty.PtySys, ui.W
         let _ = app.model.panes.try_remove(i)
     }
     if app.model.waiting_index(id) is .Some(i) { let _ = app.model.waiting.try_remove(i) }
-    if app.typed_index(id) is .Some(i) { let _ = app.typed.try_remove(i) }
+    app.count_pace.forget(id)
     if app.drag is (.Pane(_) | .Block { .. }) { app.drag = .None }
     app.dirty = true
 }
@@ -1254,8 +1266,30 @@ fn App.is_removing(app: App, tab: TabId) -> bool {
     false
 }
 
+/// Whether a folder that closing a tab depends on has still to be read.
+fn App.awaits_trees(app: App, tab: TabId) -> bool {
+    app.trees is .Some && !app.is_removing(tab) && app.model.awaits_trees(tab, std.os.target() is .Windows)
+}
+
+/// Closes a tab, or asks about its folder, once it is known what that folder is.
+fn App.close_tab(mut app: App, id: TabId) needs { std.sys.Clock, std.os.Libc, pty.PtySys, ui.WindowHost } {
+    if !app.awaits_trees(id) { app.close_or_ask(id) }
+    else if !app.to_close.any({ w => w.0 == id }) { app.to_close.push((id, std.sys.Clock.now())) }
+}
+
+/// Closes the tabs whose folders have been read by now. A disk that is too slow holds none open: its
+/// folder stays.
+fn App.close_waiting(mut app: App, now: u64) needs { std.os.Libc, pty.PtySys, ui.WindowHost } {
+    let waiting = std.mem.replace(mut app.to_close, [])
+    for (id, since) in move waiting {
+        if app.awaits_trees(id) && now - since < CLOSE_MOST { app.to_close.push((id, since)) }
+        // The person went on to something else, and a box over that would take what is typed.
+        else if app.tree_to_ask(id) is .None || !(app.model.has_popup() || app.model.rename is .Some) { app.close_or_ask(id) }
+    }
+}
+
 /// Closes a tab, or opens the box that asks about its folder. No shell ends before the answer.
-fn App.close_tab(mut app: App, id: TabId) needs { std.os.Libc, pty.PtySys, ui.WindowHost } {
+fn App.close_or_ask(mut app: App, id: TabId) needs { std.os.Libc, pty.PtySys, ui.WindowHost } {
     if app.tree_to_ask(id) is .Some(tree) && app.model.ws.tab_index(id) is .Some(t) {
         // The release belongs to what is dragged, so nothing opens over it.
         if app.drag is .None { app.model.closing = .Some(CloseBox.new(id, app.model.tab_label(app.model.ws.tabs[t]), tree)) }
@@ -1301,11 +1335,6 @@ fn App.answer_closing(mut app: App, answer: CloseAnswer) needs { std.os.Libc, pt
     }
 }
 
-fn Removing.stop(move r: Removing) -> std.sys.Thread<()> {
-    let Removing { work, .. } = move r
-    work.stop()
-}
-
 /// Ends the shells of a tab and leaves its panes open. Returns the panes that had one.
 fn App.end_shells(mut app: App, tab: TabId) -> Vec<PaneId> needs { std.os.Libc, pty.PtySys } {
     let ended: Vec<PaneId> = []
@@ -1348,10 +1377,13 @@ fn App.follow_closing(mut app: App, now: u64) needs { std.sys.Fs, std.sys.Proces
         if std.mem.replace(mut app.inspecting, .None) is .Some(w) { app.leaving.push(w.stop()) }
         match move answer {
             .Inspected(losses) => {
+                let unread = if app.model.closing is .Some(b) { app.awaits_trees(b.tab) } else { false }
                 let still = if app.model.closing is .Some(b) && app.tree_to_ask(b.tab) is .Some(tree) { tree.top == b.tree.top } else { false }
                 app.in_closing({ mut b =>
                     if b.step != .Checking { b.ready(losses.clone()) }
                     else if b.seen != .Some(losses.clone()) { b.changed(losses.clone()) }
+                    // The step stays, so the folder is looked at again.
+                    else if unread {}
                     else if !still { b.refuse("The tab left this folder, or another tab is in it now.") }
                     else {
                         b.step = .Deleting
@@ -1440,20 +1472,18 @@ fn is_made_here(trees: Vec<FolderTree>, top: str) -> bool {
 }
 
 /// Notes that a person writes in a pane, so the changes of its worktree are counted at its next prompt.
-/// A program can print a prompt and a folder: without this, its output alone would start git.
 fn App.wrote(mut app: App, id: PaneId) {
-    if app.typed_index(id) is .Some(_) { return }
-    if app.model.pane(id) is .Some(p) { app.typed.push((id, newest_mark(app.model.panes[p].state.term))) }
-}
-
-fn App.typed_index(app: App, id: PaneId) -> Option<u64> {
-    for i in 0..app.typed.len() { if app.typed[i].0 == id { return .Some(i) } }
-    .None
+    if app.model.pane(id) is .Some(p) { app.count_pace.wrote(id, newest_mark(app.model.panes[p].state.term)) }
 }
 
 /// Counts the changed files of a worktree Kronidas made, one worktree at a time, when a pane on screen
 /// shows a new prompt after a person wrote in it.
 fn App.count_changes(mut app: App, now: u64) needs { std.sys.Fs, std.sys.Process, std.sys.Clock, std.sys.Threads } {
+    for p in 0..app.model.panes.len() {
+        let id = app.model.panes[p].id
+        if !app.count_pace.follows(id) { continue }
+        app.count_pace.saw(id, newest_mark(app.model.panes[p].state.term), app.model.panes[p].cwd, open_prompt(app.model.panes[p].state.term) is .Some(_))
+    }
     let answer: Option<GitAnswer> = if app.counting is .Some(c) { c.work.take() } else { .None }
     if answer is .None && app.counting is .Some(c) && now - c.since < COUNT_MOST { return }
     if std.mem.replace(mut app.counting, .None) is .Some(c) {
@@ -1463,12 +1493,11 @@ fn App.count_changes(mut app: App, now: u64) needs { std.sys.Fs, std.sys.Process
     let l = app.model.layout()
     for i in 0..l.panes.len() {
         let id = l.panes[i].pane
-        let .Some(t) = app.typed_index(id) else { continue }
+        if !app.count_pace.is_due(id) || app.model.is_unread(id, std.os.target() is .Windows) { continue }
+        app.count_pace.done(id)
         let .Some(p) = app.model.pane(id) else { continue }
         let .Some(tree) = app.model.tree_of(id) else { continue }
         if !tree.ours || app.model.panes[p].ended { continue }
-        if newest_mark(app.model.panes[p].state.term) == app.typed[t].1 || open_prompt(app.model.panes[p].state.term) is .None { continue }
-        let _ = app.typed.try_remove(t)
         match GitWork.start(.Count { top: tree.top.clone() }) {
             .Some(work) => {
                 let begun = Counting { work: move work, top: tree.top, since: now }

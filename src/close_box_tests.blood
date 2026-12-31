@@ -10,7 +10,7 @@ priv const CHANGED: str = "The folder changed while this was open. Look again."
 priv const STAYS: str = "The branch fix-login stays, with its commits."
 
 priv fn no_losses() -> Losses {
-    Losses { head: .Branch("fix-login"), files: [], ignored: [], loose: 0, nested: [], unsearched: false, hidden: [], modules: false, unfinished: false, locked: false }
+    Losses { head: .Branch("fix-login"), files: [], ignored: [], loose: 0, nested: [], unsearched: false, hidden: [], written: [], modules: false, unfinished: false, locked: false }
 }
 
 priv fn close_tree(move head: Head) -> Worktree { Worktree { top: PATH.clone(), data: "C:/w/app/.git/worktrees/fix-login", head, ours: true } }
@@ -58,7 +58,7 @@ test "deleting is the usual choice only when nothing but ignored files would be 
     let locked = no_losses()
     locked.locked = true
     assert locked.usual() == .Keep
-    let all = Losses { head: .Commit("0123abc"), files: ["?? a"], ignored: ["!! .env"], loose: 3, nested: ["lib"], unsearched: true, hidden: ["h", "i"], modules: true, unfinished: true, locked: true }
+    let all = Losses { head: .Commit("0123abc"), files: ["?? a"], ignored: ["!! .env"], loose: 3, nested: ["lib"], unsearched: true, hidden: ["h", "i"], written: [], modules: true, unfinished: true, locked: true }
     assert all.usual() == .Keep
     assert close_asking(move all).choices() == [.Keep, .Cancel]
 }
@@ -97,6 +97,11 @@ test "the box says what would be lost, and that the branch stays" {
     let nested = no_losses()
     nested.nested = ["vendor/lib", "a/very/long/path/of/another"]
     assert close_lines(nested)[0] == "Other repositories in it would be lost: vendor/lib and 1 more."
+
+    // As when a program leaves each of its files ignored by name.
+    let countless = no_losses()
+    for i in 0..50_000u64 { countless.ignored.push("!! cache/$i.tmp") }
+    assert close_lines(countless)[1] == "Ignored files would go too: cache/0.tmp and 49999 more."
 
     // A name alone that is too long keeps its end. The line is then as long as it may be.
     ignored.ignored = ["!! aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa/ñ.env"]

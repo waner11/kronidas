@@ -101,8 +101,11 @@ priv fn waits_in(id: PaneId, folder: str) -> Waiting { Waiting { id, folder: fol
 
 /// `folder` is in the worktree with its top at `top`.
 priv fn tree_at(folder: str, top: str, move head: Head, ours: bool) -> FolderTree {
-    FolderTree { folder: folder.clone(), tree: .Some(Worktree { top: top.clone(), data: "/app/.git/worktrees/x", head, ours }) }
+    FolderTree { folder: folder.clone(), real: folder.clone(), tree: .Some(Worktree { top: top.clone(), data: "/app/.git/worktrees/x", head, ours }), real_top: top.clone() }
 }
+
+/// `folder` is in no worktree. Without links it is `real`.
+priv fn no_tree_at(folder: str, real: str) -> FolderTree { FolderTree { folder: folder.clone(), real: real.clone(), tree: .None, real_top: "" } }
 
 /// The top of the worktree that closing `tab` asks about, or empty when it asks nothing.
 priv fn asked_top(m: Model, tab: TabId) -> str {
@@ -116,7 +119,7 @@ test "a tab shows the branch of the worktree its focused pane is in, else of ano
     let (_, other) = ws.add_tab(.None)
     let m = with_panes(ws, [waits_in(a, "/fix/src"), waits_in(b, "/new"), waits_in(other, "/app")])
     assert m.tab_tree(0) is .None && m.tab_note(0) == TabNote { said: "", branch: "", rest: "2 panes · bash" }
-    m.trees = [tree_at("/fix/src", "/fix", .Branch("fix-login"), true), tree_at("/new", "/new", .Commit("1a2b3c4"), false), FolderTree { folder: "/app", tree: .None }]
+    m.trees = [tree_at("/fix/src", "/fix", .Branch("fix-login"), true), tree_at("/new", "/new", .Commit("1a2b3c4"), false), no_tree_at("/app", "/app")]
     m.ws.tabs[0].focused = b
     assert m.tab_note(0) == TabNote { said: "", branch: "1a2b3c4", rest: "2 panes · bash" }
     m.ws.tabs[0].focused = a
@@ -147,8 +150,10 @@ test "closing asks only for the last tab of a worktree Kronidas made" {
         tree_at("/fix/src", "/fix", .Branch("fix"), true)
         tree_at("/new", "/new", .Branch("new"), true)
         tree_at("/theirs", "/theirs", .Branch("theirs"), false)
-        FolderTree { folder: "/app", tree: .None }
-        tree_at("/link", "/fix", .Branch("fix"), true)
+        no_tree_at("/app", "/app")
+        // Links that lead to the top of the worktree and to a folder in it.
+        FolderTree { real: "/fix", real_top: "/fix", ..tree_at("/link", "/link", .Branch("fix"), true) }
+        no_tree_at("/deep-link", "/fix/src")
     ]
     m.panes[0].cwd = "/app"
     assert asked_top(m, tab) == ""
@@ -157,9 +162,9 @@ test "closing asks only for the last tab of a worktree Kronidas made" {
     m.panes[0].cwd = "/theirs"
     assert asked_top(m, tab) == ""
 
-    // Another tab in the worktree: at its top, below it, by a folder that leads to it, and by one not read yet.
+    // Another tab in the worktree: at its top, below it, by links that lead to both, and by one not read yet.
     m.panes[0].cwd = "/fix"
-    for folder in ["/fix", "/fix/src", "/link", "/fix/not/read"] {
+    for folder in ["/fix", "/fix/src", "/link", "/deep-link", "/fix/not/read"] {
         m.waiting[1].folder = folder.clone()
         assert asked_top(m, tab) == ""
     }
@@ -178,6 +183,13 @@ test "closing asks only for the last tab of a worktree Kronidas made" {
     open.panes[1].cwd = "/FIX/src"
     assert asked_top(open, tab) == "/fix" && open.tree_to_ask(tab, true) is .None
 
+    // And the other way round.
+    m.panes[0].cwd = "/link"
+    m.waiting[1].folder = "/app"
+    assert asked_top(m, tab) == "/link"
+    m.waiting[1].folder = "/fix"
+    assert asked_top(m, tab) == ""
+
     m.waiting[1].folder = "/app"
     m.panes[0].cwd = "/app"
     m.waiting[0].folder = "/fix"
@@ -186,6 +198,33 @@ test "closing asks only for the last tab of a worktree Kronidas made" {
     assert asked_top(m, tab) == "/new"
     m.ws.tabs[0].focused = b
     assert asked_top(m, tab) == "/fix"
+}
+
+test "closing a tab waits for the folders that can change what it asks" {
+    let ws = Workspace.new()
+    let a = ws.tabs[0].focused
+    let (_, c) = ws.add_tab(.None)
+    let tab = ws.tabs[0].id
+    let m = shown_panes(ws, [(a, "")])
+    m.waiting = [waits_in(c, "/app")]
+    m.trees = [tree_at("/fix", "/fix", .Branch("fix"), true), no_tree_at("/app", "/app")]
+    m.panes[0].cwd = "/new"
+    assert m.awaits_trees(tab, false)
+    for folder in ["/fix", "/app"] {
+        m.panes[0].cwd = folder.clone()
+        assert !m.awaits_trees(tab, false)
+    }
+    // The other tab counts only when this one would ask.
+    m.waiting[0].folder = "/new"
+    assert !m.awaits_trees(tab, false)
+    m.panes[0].cwd = "/fix"
+    assert m.awaits_trees(tab, false)
+    // Folders that are never read hold nothing up.
+    m.waiting[0].folder = "//server/share"
+    m.panes[0].cwd = ""
+    assert !m.awaits_trees(tab, true)
+    m.panes[0].cwd = "//server/share"
+    assert !m.awaits_trees(tab, true)
 }
 
 test "a remembered tab that was not opened yet has its mark" {

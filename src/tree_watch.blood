@@ -1,11 +1,28 @@
-/// Reads the folders of the panes in a thread, so a slow disk never holds the window.
+/// Reads the folders of the panes in a thread, so a slow disk never holds the window, and says when to
+/// read them and when to count what changed in one.
 namespace kronidas
 
 /// The worktree that `folder` is in, if any.
 @derive(Eq)
 pub struct FolderTree {
     pub folder: str
+    /// `folder` without links on the way, so that two ways to one place read the same.
+    pub real: str
     pub tree: Option<Worktree>
+    /// The same for the top of the worktree. Empty without one.
+    pub real_top: str
+}
+
+priv fn read_folder(folder: str, windows: bool) -> FolderTree needs { std.sys.Fs } {
+    let tree = read_worktree(folder, windows)
+    let real_top = if tree is .Some(t) { real_path(t.top, windows) } else { "" }
+    FolderTree { folder: folder.clone(), real: real_path(folder, windows), tree, real_top }
+}
+
+/// The path as it is when it leads nowhere or must not be read.
+priv fn real_path(path: str, windows: bool) -> str needs { std.sys.Fs } {
+    if !can_look_in(path, windows) { return path.clone() }
+    trimmed_path(std.sys.Fs.resolve(path) catch { std.sys.IoError { .. } => path.clone() })
 }
 
 pub linear struct TreeWatch {
@@ -74,7 +91,7 @@ priv fn read_folders(move asks: std.sync.Channel<(u64, Vec<str>)>, move answers:
         let trees: Vec<FolderTree> = []
         for folder in folders {
             if asks.len() > 0 || asks.is_closed() { break }
-            trees.push(FolderTree { folder: folder.clone(), tree: read_worktree(folder, windows) })
+            trees.push(read_folder(folder, windows))
         }
         // What was broken off has no answer.
         if trees.len() < folders.len() { continue }
@@ -105,3 +122,39 @@ pub fn TreePace.due(mut p: TreePace, folders: Vec<str>, now: u64) -> bool {
 
 /// The answer to the last ask has come.
 pub fn TreePace.answered(mut p: TreePace) { p.awaited = false }
+
+/// Says when to count the changed files of a pane's worktree: at the first prompt after a person wrote in
+/// the pane, and only while that prompt and its folder are there. A program can print prompts and folders,
+/// and what it prints alone must never start git.
+pub struct CountPace {
+    /// The panes where a person wrote, and the newest mark each had at that moment.
+    priv wrote: Vec<(PaneId, u64)>
+    /// The panes to count, with the newest mark and the folder of that first prompt.
+    priv due: Vec<(PaneId, u64, str)>
+}
+
+pub fn CountPace.new() -> CountPace { CountPace { wrote: [], due: [] } }
+
+pub fn CountPace.wrote(mut p: CountPace, pane: PaneId, mark: u64) {
+    if !p.wrote.any({ w => w.0 == pane }) { p.wrote.push((pane, mark)) }
+}
+
+pub fn CountPace.follows(p: CountPace, pane: PaneId) -> bool { p.wrote.any({ w => w.0 == pane }) || p.is_due(pane) }
+
+/// What a pane shows now: its newest mark, its folder and whether a prompt waits in it.
+pub fn CountPace.saw(mut p: CountPace, pane: PaneId, mark: u64, folder: str, waits: bool) {
+    p.due.retain(|d| d.0 != pane || (d.1 == mark && d.2 == folder))
+    if !waits || !p.wrote.any({ w => w.0 == pane && w.1 != mark }) { return }
+    p.wrote.retain(|w| w.0 != pane)
+    p.due.push((pane, mark, folder.clone()))
+}
+
+pub fn CountPace.is_due(p: CountPace, pane: PaneId) -> bool { p.due.any({ d => d.0 == pane }) }
+
+/// The pane was counted, or has nothing to count.
+pub fn CountPace.done(mut p: CountPace, pane: PaneId) { p.due.retain(|d| d.0 != pane) }
+
+pub fn CountPace.forget(mut p: CountPace, pane: PaneId) {
+    p.done(pane)
+    p.wrote.retain(|w| w.0 != pane)
+}

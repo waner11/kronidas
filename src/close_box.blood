@@ -14,10 +14,14 @@ pub struct Losses {
     pub loose: u64
     /// Other repositories inside.
     pub nested: Vec<str>
-    /// Some folders were not searched for them.
+    /// A folder could not be read, or there were too many to search. Not set for the folders that are too
+    /// deep in an ignored one to be searched.
     pub unsearched: bool
     /// The files git was told not to watch.
     pub hidden: Vec<str>
+    /// The length of each of `files` and `hidden`, and when it was last written: a file that was counted
+    /// can change once more.
+    pub written: Vec<(u64, i64)>
     pub modules: bool
     pub unfinished: bool
     pub locked: bool
@@ -124,6 +128,8 @@ priv fn with_names(before: str, names: Vec<str>) -> str {
     // A later name can fit where an earlier one did not, because the last one needs no count after it.
     for i in 0..shown.len() {
         list = if i == 0 { "$list${shown[i]}" } else { "$list, ${shown[i]}" }
+        // There can be thousands of names, and the box is drawn often.
+        if letters(list) > NAMED_MOST { break }
         let line = "$list${and_more(all - i - 1)}"
         if letters(line) <= NAMED_MOST { out = line }
     }

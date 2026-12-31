@@ -254,7 +254,8 @@ folder: it is never typed in the shell or run.
 - The hooks of the repository run, as when you use git yourself. When a `post-checkout` hook leaves a
   program running, send its output to a file or to `/dev/null`: nothing reads it once git ends, and the
   program can fail when it writes.
-- It needs git 2.31 or newer. It does not work in WSL, or in a network folder without a drive letter.
+- It needs git 2.31 or newer. It does not work in WSL, or in a network folder without a drive letter. It
+  was not tried on a network drive that has one.
 
 ## Worktrees
 
@@ -292,11 +293,15 @@ or Tab and then Enter. Escape, or a click beside the box, cancels.
 - Deleting takes the folder with all that is in it: changed and new files, ignored ones such as `.env`,
   files marked `--assume-unchanged` or `--skip-worktree`, commits on no branch, other repositories inside,
   all that is only in submodules, and an unfinished merge or rebase. The box says which of these it found.
+  It does not name a repository more than three folders below an ignored folder, such as one in
+  `node_modules/a/b/c/d`, only the ignored folder. *Delete the folder* can then be what Enter takes.
 - The branch stays, with its commits.
 - A worktree that git has locked, or cannot look at, cannot be deleted from the box.
 - *Delete the folder* ends the shells of the tab, and what runs in them, such as an agent. Git looks
   again before they end and once more before deleting. If the folder has changed, nothing is deleted: the
-  box shows what is in it now, or, when you have closed the box, a notice says so.
+  box shows what is in it now, or, when you have closed the box, a notice says so. That is also so when a
+  file it had counted was written again. What is written in ignored files, other repositories or
+  submodules does not count.
 - While git deletes, Escape closes the box and the deletion goes on. The tab closes when the folder is
   gone, and `<repository>-worktrees` goes with the last folder in it. Until then the tab cannot be split,
   and new tabs opened from it start in your home folder. If you close Kronidas, a deletion that git has
