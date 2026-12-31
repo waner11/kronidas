@@ -69,7 +69,8 @@ does not yet and what you need.
 - Linux: it is built on Ubuntu 24.04 and needs a system about as new, a monospaced font and a Vulkan
   driver (`mesa-vulkan-drivers` on Ubuntu). Keep `libwgpu_native.so` beside `kronidas`.
 
-To try what is not in a release yet, open the latest green run of
+This page describes the latest code, which has more than the release: 0.1.0 does not have
+[new tasks](#new-tasks) or anything about [worktrees](#worktrees). To try them, open the latest green run of
 [Build](https://github.com/waner11/kronidas/actions/workflows/build.yml?query=branch%3Amain+is%3Asuccess)
 and take the same files from *Artifacts*. GitHub asks you to sign in for that and keeps them for 90 days.
 
