@@ -171,19 +171,21 @@ priv fn handing_of(shell: Shell, windows: bool) -> Handing {
 pub fn cannot_start(program: AgentProgram, shell: Shell, windows: bool) -> str {
     let handing = handing_of(shell, windows)
     let by_path = is_bare_word(bare_path(program.path, windows))
-    let .Some(own) = program.own else {
-        return if handing is .Unsafe && !by_path { "The command of ${program.who.title()} cannot be typed safely in ${shell.name}." } else { "" }
+    if program.own is .Some(own) {
+        if program.path.is_empty() { return "${own.program} was not found." }
+        let options = own.options_alone()
+        if handing is .Unsafe && (!is_bare_word(own.program) || !by_path || options.any({ option => !is_bare_word(option) })) {
+            return "The command of ${own.name} cannot be typed safely in ${shell.name}."
+        }
+        // Git Bash puts quotes around both, and Command Prompt then takes the wrong ones away.
+        if windows && handing is .Posix && is_batch(program.path) && has_blank(program.path) && options.any({ option => option.is_empty() || has_blank(option) }) {
+            return "From ${shell.name}, a .cmd in a folder with a space cannot take an option that is empty or has a space."
+        }
+    } else if handing is .Unsafe && !by_path {
+        return "The command of ${program.who.title()} cannot be typed safely in ${shell.name}."
     }
-    if program.path.is_empty() { return "${own.program} was not found." }
-    let options = own.options_alone()
-    if handing is .Unsafe && (!is_bare_word(own.program) || !by_path || options.any({ option => !is_bare_word(option) })) {
-        return "The command of ${own.name} cannot be typed safely in ${shell.name}."
-    }
-    // Git Bash puts quotes around both, and Command Prompt then takes the wrong ones away.
-    if windows && handing is .Posix && is_batch(program.path) && has_blank(program.path) && options.any({ option => option.is_empty() || has_blank(option) }) {
-        return "From ${shell.name}, a .cmd in a folder with a space cannot take an option that is empty or has a space."
-    }
-    ""
+    let sign = lost_sign(program.path, shell, windows)
+    if sign.is_empty() { "" } else { "From ${shell.name}, the .cmd of ${program.who.title()} cannot start with $sign in its path." }
 }
 
 /// Why the agent of a task that git has made does not start in `shell`, or nothing.
@@ -302,8 +304,6 @@ pub fn resume_start(agent: Agent, id: std.Uuid, programs: [AgentProgram], shell:
         if program.who != .Known(agent) { continue }
         let why = cannot_start(program, shell, windows)
         if !why.is_empty() { fail NotResumed { why } }
-        let sign = lost_sign(program.path, shell, windows)
-        if !sign.is_empty() { fail NotResumed { why: "From ${shell.name}, the .cmd of ${agent.title()} cannot start with $sign in its path." } }
         // The two words go as the options of an agent of the settings do.
         let words = OwnAgent { name: agent.title(), program: agent.program(), options: agent.resume_words(id) }
         return AgentStart.of(AgentTask { program: AgentProgram { own: .Some(words), ..program.clone() }, task: "", unsent: "" }, shell, windows)

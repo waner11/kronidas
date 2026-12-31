@@ -161,9 +161,7 @@ network, is not resumed, nor is any when your shell goes to another folder as it
 not resumed either when Kronidas does not find the agent, when your usual shell is WSL, whose Linux
 cannot use the agent of Windows, or when the path cannot be typed safely in your usual shell, which is
 one Kronidas does not know or fish on Windows. The same goes for an agent that is a `.cmd` with a sign in
-its path that Windows would read there: `!` in Command Prompt, two `%` in any other shell, and in one that
-is not PowerShell either, such as Git Bash, also `&` or `^`, or, when the path has no plain space, one of
-`(),;=` or another blank, such as the wide space of Japanese.
+its path that also keeps [a new task](#starting-with-claude-code-or-codex) from starting.
 No tab opens then. A notice says why. In `sh` and shells Kronidas does not know, a session counts as running
 until its shell ends. Sessions of Codex's subagents and archived ones are not listed. A Claude Code
 conversation that you brought into Codex shows twice, once for each agent, because each can go on with its
@@ -313,6 +311,11 @@ that of the agent.
   Windows with `/`. So the agent starts only when the path has nothing but ASCII letters, digits and
   `-_./:=`. With any other, such as one with a space, the box says why and Enter makes nothing: start
   the task from another usual shell.
+- On Windows, an agent that is a `.cmd` starts only when its path has no sign that Windows would read there:
+  `!` in Command Prompt, two `%` in any other shell, and in one that is not PowerShell either, such as Git
+  Bash, also `&` or `^`, or, when the path has no plain space, one of `(),;=` or another blank, such as the
+  wide space of Japanese. The box says why here too, and Enter makes nothing: from Git Bash, Windows
+  could otherwise run a file of the repository in place of the agent.
 - An agent can be a script that looks in `PATH` for the program that runs it, such as `node`. A relative
   folder there, such as `bin` or `.`, is read from the folder of the new tab, so a repository can have a
   `node` of its own started, and that program gets the text of the task. To avoid it, have only whole
@@ -320,10 +323,10 @@ that of the agent.
   [agents of the settings](#other-agents) too, and for a resumed session, where that program gets the id
   of the session. On Linux and macOS, and in Git Bash, an empty part of `PATH`, as in `:/usr/bin`, counts
   as a relative folder.
-- If you type or paste in the new tab before the agent starts, it is not started. It is not started
-  either when the folder is gone, when your shell goes to another folder as it starts, when it shows no
-  prompt in 30 seconds, or when by the time the folder is ready your usual shell is WSL or one where the
-  path cannot be typed. A notice says why.
+- If you type or paste in the new tab before the agent starts, it is not started. It is not started either
+  when the folder is gone, when your shell goes to another folder as it starts, when it shows no prompt in 30
+  seconds, or when by the time the folder is ready your usual shell is WSL or one that cannot start the agent
+  by its path. A notice says why.
 - Kronidas cannot see the prompt of sh or of a shell it does not know, so there it types the command at
   once.
 - Kronidas does not save the text. Its first words are the name of the tab, which is saved, so a short
@@ -345,7 +348,8 @@ change your usual shell after Enter:
 - For Claude Code, `exit`, `quit`, `:q`, `:q!`, `:wq` or `:wq!` alone, which would close it.
 - A shell Kronidas cannot hand a text from safely, such as fish on Windows or one it does not know.
 - A `.cmd` with Git Bash or another bash, zsh or sh on Windows.
-- A `.cmd` with a text that has `"`, `%` or `!` or ends in `\`, or whose own path has `"`, `%` or `!`.
+- A `.cmd` with a text that has `"`, `%` or `!` or ends in `\`, or whose own path has a `%` or a `!` with
+  which it still starts.
 - A text that is too long: more than 15,000 bytes, or 7,500 in Command Prompt or for a `.cmd`. The space
   before it counts, and in Command Prompt and Windows PowerShell each `"` counts twice.
 

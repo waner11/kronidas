@@ -495,6 +495,46 @@ test "a task that git made says why its agent does not start" {
     assert not_started_why(AgentProgram { who: .Known(.Codex), path: SHIM }, shell_for("nu.exe"), true) == "The command of Codex cannot be typed safely in nu.exe."
 }
 
+test "a new task is not started by a .cmd whose path its shell would change" {
+    let wide = std.text.from_scalar(0x3000)
+    for (program, folder, sign) in [
+        ("bash.exe", "R&D", "&"), ("bash.exe", "x(86", "("), ("bash.exe", "x)", ")"), ("bash.exe", "a=b", "="),
+        ("bash.exe", "x${wide}y", "a blank other than a plain space"), ("bash.exe", "a%USERNAME%b", "%"),
+        ("bash.exe", "x (86)", ""), ("bash.exe", "x${wide}y z", ""), ("bash.exe", "100%", ""), ("bash.exe", "wow!", ""),
+        ("zsh.exe", "R & D", "&"), ("zsh.exe", "a,b", ","), ("zsh.exe", "a, b; c = d", ""),
+        ("sh.exe", "a^b", "^"), ("sh.exe", "a;b", ";"), ("sh.exe", "my dir", ""),
+        ("cmd.exe", "wow!", "!"), ("cmd.exe", "R&D ^(a),;=", ""), ("cmd.exe", "a%USERNAME%b", ""),
+        ("pwsh.exe", "a%USERNAME%b", "%"), ("pwsh.exe", "R&D ^(a),;=", ""), ("pwsh.exe", "wow!", ""), ("pwsh.exe", "100%", ""),
+        ("powershell.exe", "a%USERNAME%b", "%"), ("powershell.exe", "R&D ^(a),;=", ""), ("powershell.exe", "wow!", ""), ("powershell.exe", "100%", ""),
+        ("fish.exe", "a=b", "="), ("fish.exe", "a-b", ""), ("nu.exe", "a=b", "="), ("nu.exe", "a-b", ""),
+    ] {
+        for (agent, name) in [
+            (AgentProgram { who: .Known(.Claude), path: "C:\\$folder\\claude.cmd" }, "Claude Code"),
+            (AgentProgram { who: .Known(.Codex), path: "C:\\$folder\\codex.cmd" }, "Codex"),
+            (agent_of("mine --chat", "C:\\$folder\\a.cmd", true), "My agent"),
+            (agent_of("mine --chat", "C:\\$folder\\a.BAT", true), "My agent"),
+        ] {
+            let why = if sign.is_empty() { "" } else { "From $program, the .cmd of $name cannot start with $sign in its path." }
+            assert cannot_start(agent, shell_for(program), true) == why
+            assert not_started_why(agent, shell_for(program), true) == why
+        }
+    }
+    // Command Prompt has no part in how an .exe starts.
+    let exe = "C:\\R&D^(a),;=!%USERNAME%\\a.exe"
+    for program in ["bash.exe", "zsh.exe", "sh.exe", "pwsh.exe", "powershell.exe", "cmd.exe"] {
+        assert cannot_start(AgentProgram { who: .Known(.Claude), path: exe.clone() }, shell_for(program), true) == ""
+        assert cannot_start(agent_of("mine --chat", exe, true), shell_for(program), true) == ""
+    }
+    assert cannot_start(AgentProgram { who: .Known(.Claude), path: "/R&D/a.cmd" }, shell_for("bash"), false) == ""
+    // The reasons that come before a sign in the path.
+    let shim = AgentProgram { who: .Known(.Claude), path: "C:\\R&D\\claude.cmd" }
+    assert cannot_start(shim, shell_for("nu.exe"), true) == "The command of Claude Code cannot be typed safely in nu.exe."
+    let blank = "From bash.exe, a .cmd in a folder with a space cannot take an option that is empty or has a space."
+    assert cannot_start(agent_of("mine \"gpt 5\"", "C:\\R & D\\a.cmd", true), shell_for("bash.exe"), true) == blank
+    let lost = "From bash.exe, the .cmd of My agent cannot start with & in its path."
+    assert cannot_start(agent_of("mine \"gpt 5\"", "C:\\R&D\\a.cmd", true), shell_for("bash.exe"), true) == lost
+}
+
 test "an agent whose file is codex gets the home of Codex" {
     assert is_codex(AgentProgram { who: .Known(.Codex), path: SHIM })
     assert !is_codex(AgentProgram { who: .Known(.Claude), path: EXE })
