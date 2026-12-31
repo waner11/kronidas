@@ -63,6 +63,16 @@ Download the [latest release](https://github.com/waner11/kronidas/releases/lates
 `kronidas-windows-x64.zip` or `kronidas-linux-x64.tar.gz` from *Assets*. Its page says what works, what
 does not yet and what you need.
 
+On Windows you can also install it with [Scoop](https://scoop.sh), which puts it in the Start menu and in
+`PATH`, and needs git for the first line:
+
+```powershell
+scoop bucket add kronidas https://github.com/waner11/kronidas
+scoop install kronidas/kronidas
+```
+
+`scoop update kronidas` then brings each new release, with Kronidas closed.
+
 - Windows: unpack it and start `kronidas.exe`. It is not signed, so Windows may warn the first time:
   choose **More info**, then **Run anyway**. Smart App Control in Windows 11, where it is on, can block
   it with no such choice. Keep the other files beside it. `vcruntime140.dll` is Microsoft's Visual C++
