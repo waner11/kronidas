@@ -119,3 +119,22 @@ test "a task waits for the prompt as a session does" {
     let alone: [Resumed] = [Resumed { id: .None, ..chosen(1, 7, 0)? }]
     assert resumed_in(alone, .Claude, made_uuid(1)?) == .None
 }
+
+test "a task is never typed where no prompt shows" {
+    let since = 5 * SECOND
+    let shells: [(ShellKind, str)] = [
+        (.PowerShell, prompted("PS> ")), (.Bash, prompted("$$ ")), (.Zsh, prompted("% ")), (.Fish, prompted("> ")), (.CommandPrompt, "$D${prompted("C:> ")}$C"),
+    ]
+    for (kind, prompt) in shells {
+        let t = term(10, 20, "Passphrase: ")
+        let given_up = Resumed { id: .None, ..chosen(1, 1, since)? }
+        assert given_up.look(t, kind, since + 30 * SECOND - 1) is .Nothing
+        assert given_up.look(t, kind, since + 30 * SECOND) is .NoPrompt
+        // A slow start-up file is waited for.
+        let slow = Resumed { id: .None, ..chosen(1, 1, since)? }
+        assert slow.look(t, kind, since + 20 * SECOND) is .Nothing
+        t.feed_str("\r\n")
+        t.feed_str(prompt)
+        assert slow.look(t, kind, since + 21 * SECOND) is .Type
+    }
+}

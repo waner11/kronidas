@@ -423,6 +423,8 @@ fn App.use_settings(mut app: App, move next: Settings) needs { std.sys.Env, std.
     app.model.search_key = if opens.is_empty() { "" } else { opens[0].clone() }
     let (shells, found) = find_shells(app.settings.shell)
     app.shells = move shells
+    let first = app.shells[0].clone()
+    app.in_task({ mut b => b.use_shell(first) })
     app.model.menu = .None
     // Closing the box here would send what is being typed in it to the shell.
     let open = std.mem.replace(mut app.model.picker, .None)
@@ -1052,6 +1054,11 @@ fn codex_home_here() -> Option<str> needs { std.sys.Env, std.sys.Fs } {
     full_codex_home(std.sys.Env.var("CODEX_HOME") ?? "", std.os.target() is .Windows)
 }
 
+/// What a shell needs besides its own variables so that `agent` finds its files in any folder.
+fn agent_home(agent: Agent) -> Vec<(str, str)> needs { std.sys.Env, std.sys.Fs } {
+    if agent is .Codex && codex_home_here() is .Some(full) { [("CODEX_HOME", full)] } else { [] }
+}
+
 fn App.stop_sessions(mut app: App) {
     if std.mem.replace(mut app.sessions, .None) is .Some(f) { app.leaving.push(f.stop()) }
 }
@@ -1102,11 +1109,24 @@ fn App.resume_sessions(mut app: App, now: u64) needs { DesktopSys, std.sys.Env, 
         let due: ResumeDue = .Over
         if app.running_index(pane) is .Some(_) && app.model.pane(pane) is .Some(p) {
             due = app.resumed[i].look(app.model.panes[p].state.term, app.model.panes[p].kind, now)
-            if due is .Type && !still_in(app.model.panes[p].cwd, app.resumed[i].folder, std.os.target() is .Windows, { path => on_network_drive(path) }) {
-                if app.resumed[i].id is .Some(_) { app.model.notice = [FOLDER_LEFT] }
-                else { app.not_started(app.resumed[i].agent, app.resumed[i].name.clone(), "Your shell went to another folder when it started.") }
-                app.dirty = true
-                due = .Over
+            let (cwd, folder, windows) = (app.model.panes[p].cwd.clone(), app.resumed[i].folder.clone(), std.os.target() is .Windows)
+            if app.resumed[i].id is .Some(_) {
+                if due is .Type && !still_in(cwd, folder, windows, { path => on_network_drive(path) }) {
+                    app.model.notice = [FOLDER_LEFT]
+                    app.dirty = true
+                    due = .Over
+                }
+            } else {
+                // Windows looks at the two in this order. Should Git Bash use another folder, the agent is not started.
+                let temp = std.sys.Env.var("TMP") ?? std.sys.Env.var("TEMP") ?? ""
+                let why = if due is .NoPrompt { "Your shell showed no prompt in 30 seconds." }
+                    else if due is .Type && !surely_in(cwd, folder, windows, temp, { path => on_network_drive(path) }) { "Your shell went to another folder when it started." }
+                    else { "" }
+                if !why.is_empty() {
+                    app.not_started(app.resumed[i].agent, app.resumed[i].name.clone(), why)
+                    app.dirty = true
+                    due = .Over
+                }
             }
         }
         if due is .Over {
@@ -1136,8 +1156,7 @@ fn App.resume_sessions(mut app: App, now: u64) needs { DesktopSys, std.sys.Env, 
         .Gone => app.model.notice = [FOLDER_GONE]
         .Here(at) => {
             let (_, pane) = app.model.ws.add_tab(.None)
-            let more: Vec<(str, str)> = if chosen.agent is .Codex && codex_home_here() is .Some(full) { [("CODEX_HOME", full)] } else { [] }
-            app.start_pane(pane, 0, at, more)
+            app.start_pane(pane, 0, at, agent_home(chosen.agent))
             let cwd = if app.model.pane(pane) is .Some(p) { app.model.panes[p].cwd.clone() } else { "" }
             match opened_in(app.running_index(pane) is .Some(_), cwd, at) {
                 .ThatFolder => {
@@ -1271,7 +1290,9 @@ fn App.follow_tasks(mut app: App, now: u64) needs { std.sys.Env, std.sys.Fs, std
                         // In full, as the pane has it, or a link in the path would pass for another folder.
                         let at = start_folder(folder, "")
                         let start = AgentStart.of(wanted, app.shells[0], std.os.target() is .Windows)
-                        app.start_pane(pane, 0, at, start.env)
+                        let more = agent_home(who)
+                        for one in start.env { more.push(one.clone()) }
+                        app.start_pane(pane, 0, at, more)
                         let cwd = if app.model.pane(pane) is .Some(p) { app.model.panes[p].cwd.clone() } else { "" }
                         match opened_in(app.running_index(pane) is .Some(_), cwd, at) {
                             .ThatFolder => app.resumed.push(Resumed { agent: who, id: .None, pane, folder: at, command: start.command.clone(), name: name.clone(), unsent: start.unsent.clone(), step: .Waiting { since: now } })

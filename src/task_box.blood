@@ -7,8 +7,7 @@ pub enum TaskField { Agent, Task, Name, Start, Branch, Folder }
 
 pub enum TaskAnswer { Stay, Close, Make(NewTask) }
 
-/// What the box can start: the agents of this computer, and the shell the tab will have if the settings
-/// do not change.
+/// What the box can start: the agents of this computer, and the shell the tab will have.
 pub struct Starters {
     pub agents: Vec<AgentProgram>
     pub shell: Shell
@@ -51,8 +50,8 @@ pub struct TaskBox {
     /// The branch the settings ask for, or empty.
     priv wanted: str
     priv starters: Starters
-    /// The agent of the last task when it cannot start here, until the person chooses.
-    priv missing: Option<Agent>
+    /// Why the agent of the last task cannot start here, until the person chooses, or empty.
+    priv missing: str
     priv wheel: Wheel
 }
 
@@ -60,15 +59,22 @@ pub struct TaskBox {
 pub fn TaskBox.new(from: TabId, wanted: str, starters: Starters, last: Option<Agent>) -> TaskBox {
     let own = starters.clone()
     // The agents found are programs of Windows, and that shell is in Linux.
-    if own.shell.is_wsl() { own.agents = [] }
+    let in_wsl = own.shell.is_wsl()
+    if in_wsl { own.agents = [] }
     let there = own.agents.any { p => last == .Some(p.agent) }
-    let (agent, missing): (Option<Agent>, Option<Agent>) = if there { (last, .None) } else { (.None, last) }
+    let agent: Option<Agent> = if there { last } else { .None }
+    let missing = if !there && last is .Some(gone) { if in_wsl { not_from_wsl(gone) } else { "${gone.title()} was not found." } } else { "" }
     let field: TaskField = if there { .Task } else { .Name }
     TaskBox {
         from, repo: .None, refused: "", making: false, field, agent, picked: false, task: "", start: .None, typed: .None, at: 0, top: 0, note: "", said: "", left: "",
         own_name: .None, own_branch: .None, own_folder: .None, wanted: wanted.clone(), starters: move own, missing, wheel: Wheel.new(),
     }
 }
+
+priv fn not_from_wsl(agent: Agent) -> str { "${agent.title()} cannot start from WSL." }
+
+/// The settings can change the shell while the box is open.
+pub fn TaskBox.use_shell(mut b: TaskBox, shell: Shell) { b.starters.shell = shell.clone() }
 
 /// The fields in their order. Only an agent is told what to do.
 pub fn TaskBox.fields(b: TaskBox) -> Vec<TaskField> {
@@ -87,7 +93,7 @@ pub fn TaskBox.choose_agent(mut b: TaskBox, agent: Option<Agent>) {
     if b.making || !b.refused.is_empty() || !b.choices().contains(agent) { return }
     b.agent = agent
     b.picked = true
-    b.missing = .None
+    b.missing = ""
     b.said = ""
     if b.field == .Task && agent is .None { b.field = .Name }
 }
@@ -201,11 +207,14 @@ pub fn TaskBox.lines(b: TaskBox) -> (str, str) {
     // A box just opened has no name yet, and that is nothing to complain about.
     if !wrong.is_empty() && wrong != NO_NAME { return (place, wrong) }
     if b.chosen_program() is .Some(program) {
-        let why = why_unsent(program, b.task, b.starters.shell, b.starters.windows)
+        if b.starters.shell.is_wsl() { return (place, not_from_wsl(program.agent)) }
+        let why = b.unsent(program)
         if !why.is_empty() { return (place, "Opens empty: $why") }
     }
-    (place, if b.missing is .Some(agent) { "${agent.title()} was not found." } else { b.note.clone() })
+    (place, if b.note.is_empty() { b.missing.clone() } else { b.note.clone() })
 }
+
+fn TaskBox.unsent(b: TaskBox, program: AgentProgram) -> str { why_unsent(program, b.task, b.starters.shell, b.starters.windows) }
 
 fn TaskBox.chosen_program(b: TaskBox) -> Option<AgentProgram> {
     for p in b.starters.agents { if b.agent == .Some(p.agent) { return .Some(p.clone()) } }
@@ -342,7 +351,7 @@ fn TaskBox.enter(mut b: TaskBox) -> TaskAnswer {
     let (branch, folder) = (b.branch(), b.folder())
     let .Some(repo) = b.repo else { return .Stay }
     let .Some(i) = b.start else { return .Stay }
-    let agent: Option<AgentTask> = if b.chosen_program() is .Some(program) { .Some(AgentTask { program, task: b.task.clone() }) } else { .None }
+    let agent: Option<AgentTask> = if b.chosen_program() is .Some(program) { .Some(AgentTask { unsent: b.unsent(program), program, task: b.task.clone() }) } else { .None }
     let task = NewTask { from: b.from, name: b.name().trim(), repository: repo.name.clone(), root: repo.root.clone(), place: repo.place.clone(), folder, branch, start: repo.branches[i].full.clone(), agent }
     b.making = true
     .Make(move task)

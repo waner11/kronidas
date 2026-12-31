@@ -8,17 +8,39 @@ namespace kronidas
 pub struct AgentProgram {
     pub agent: Agent
     pub path: str
+    /// What PATH has to be for a shell to find it by its name, or empty when it does already.
+    pub reach: str = ""
 }
 
 pub fn installed_agents() -> Vec<AgentProgram> needs { std.sys.Env, std.sys.Fs } {
     let windows = std.os.target() is .Windows
     let home = std.sys.Env.var(if windows { "USERPROFILE" } else { "HOME" }) ?? "."
-    let folders = program_folders(std.sys.Env.var("PATH") ?? "", home, windows)
+    let own = std.sys.Env.var("PATH") ?? ""
+    let folders = program_folders(own, home, windows)
     let out: Vec<AgentProgram> = []
     for agent in [Agent.Claude, Agent.Codex] {
-        if program_in(agent, folders, windows, { path => file_exists(path) }) is .Some(path) { out.push(AgentProgram { agent, path }) }
+        if program_in(agent, folders, windows, { path => can_start(path, windows) }) is .Some(path) {
+            let reach = if windows { "" } else { path_to(own, path) }
+            out.push(AgentProgram { agent, path, reach })
+        }
     }
     out
+}
+
+/// Whether `path` is a file that this computer would run.
+priv fn can_start(path: str, windows: bool) -> bool needs { std.sys.Fs } {
+    try {
+        if windows { return file_exists(path) && !(std.sys.Fs.stat(path)?.kind is .Dir) }
+        let found = std.sys.Fs.stat(std.sys.Fs.resolve(path)?)?
+        found.kind is .File && found.mode & 0x49 != 0
+    } catch { std.sys.IoError { .. } => false }
+}
+
+/// `path`, which is PATH, with the folder of `file` at its end, or empty when it has that folder.
+priv fn path_to(path: str, file: str) -> str {
+    let folder = file[0..file.rfind("/") ?? 0].clone()
+    if path.split(":").any({ one => one == folder }) { return "" }
+    if path.is_empty() { folder } else { "$path:$folder" }
 }
 
 /// The folders of `path`, which is PATH, and those where agents install themselves: a program started
@@ -49,6 +71,8 @@ priv fn program_in(agent: Agent, folders: [str], windows: bool, is_there: str ->
 pub struct AgentTask {
     pub program: AgentProgram
     pub task: str
+    /// Why the box said that the agent opens without it, or empty. That holds in any shell.
+    pub unsent: str
 }
 
 /// What starts an agent in the shell of a new task. `unsent` says why it opens without the task, or is empty.
@@ -79,7 +103,7 @@ priv const NOT_FROM_HERE: str = "NoDefaultCurrentDirectoryInExePath"
 pub fn AgentStart.of(wanted: AgentTask, shell: Shell, windows: bool) -> AgentStart {
     let path = wanted.program.path.clone()
     let handing = handing_of(shell, windows)
-    let unsent = why_unsent(wanted.program, wanted.task, shell, windows)
+    let unsent = if wanted.unsent.is_empty() { why_unsent(wanted.program, wanted.task, shell, windows) } else { wanted.unsent.clone() }
     let sent = unsent.is_empty() && !without_blanks(wanted.task).is_empty()
     let name = wanted.program.agent.program()
     let command = match handing {
@@ -107,7 +131,7 @@ pub fn AgentStart.of(wanted: AgentTask, shell: Shell, windows: bool) -> AgentSta
         if !named { env.push((AGENT_ENV, path.replace("/", "\\"))) }
         // By its name alone, the shell can find a .cmd too.
         if named || (path.ends_with(".cmd") && !(handing is .CommandPrompt)) { env.push((NOT_FROM_HERE, "1")) }
-    }
+    } else if !wanted.program.reach.is_empty() { env.push(("PATH", wanted.program.reach.clone())) }
     if sent { env.push((TASK_ENV, handed_text(wanted.task, handing))) }
     AgentStart { command, env, unsent }
 }

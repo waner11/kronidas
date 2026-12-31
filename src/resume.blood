@@ -25,10 +25,11 @@ pub struct Resumed {
 }
 
 @derive(Copy)
-pub enum ResumeDue { Nothing, Type, Over }
+pub enum ResumeDue { Nothing, Type, NoPrompt, Over }
 
-/// In nanoseconds: how long a shell gets to show a prompt.
+/// In nanoseconds: how long a shell gets to show a prompt, for a session and for a task.
 priv const PROMPT_WAIT: u64 = 10000000000
+priv const TASK_WAIT: u64 = 30000000000
 
 /// What is due now in the pane of a session or a task, whose screen is `t`.
 pub fn Resumed.look(mut r: Resumed, t: vt.Terminal, kind: ShellKind, now: u64) -> ResumeDue {
@@ -36,7 +37,12 @@ pub fn Resumed.look(mut r: Resumed, t: vt.Terminal, kind: ShellKind, now: u64) -
         .Waiting { since } => {
             // `sh` and unknown shells mark no prompt, so there is nothing to wait for.
             let marks_none = kind is .Sh || kind is .Other
-            if !marks_none && open_prompt(t) is .None && now - since < PROMPT_WAIT { return .Nothing }
+            if !marks_none && open_prompt(t) is .None {
+                let is_task = r.id is .None
+                if now - since < if is_task { TASK_WAIT } else { PROMPT_WAIT } { return .Nothing }
+                // A start-up file can have opened a program that asks something, or an agent.
+                if is_task { return .NoPrompt }
+            }
             r.step = .Typed { at: latest_mark(t) }
             .Type
         }

@@ -287,12 +287,43 @@ test "the box starts with the last agent when it is installed" {
     by_name.shell.name = "WSL"
     let by_program = starters_with([.Claude, .Codex], "wsl.exe")
     by_program.shell.name = "Linux"
-    for starters in [by_name, by_program] {
+    let by_bash = starters_with([.Claude, .Codex], "C:\\Windows\\System32\\bash.exe")
+    for starters in [by_name, by_program, by_bash] {
         let b = TaskBox.new(TabId { raw: 1 }, "", starters, .Some(.Claude))
         b.ready(repository_with(REFS, []))
         assert b.choices() == [.None] && b.agent is .None && b.fields() == short && b.field == .Name
-        assert b.lines().1 == "Claude Code was not found."
+        assert b.lines().1 == "Claude Code cannot start from WSL."
     }
+    let git = TaskBox.new(TabId { raw: 1 }, "", starters_with([.Claude, .Codex], "C:\\Program Files\\Git\\bin\\bash.exe"), .Some(.Claude))
+    assert git.choices() == [.Some(.Claude), .Some(.Codex), .None] && git.agent == .Some(.Claude)
+    // What the task starts from matters more than who is missing.
+    let both = TaskBox.new(TabId { raw: 1 }, "trunk", starters_with([.Codex], "cmd.exe"), .Some(.Claude))
+    both.ready(repository_with(REFS, []))
+    assert both.lines().1 == "There is no branch \"trunk\" here, the one in your settings."
+    both.go_to(.Start)
+    both.write("main")
+    let _ = press(mut both, ui.engine.HOST_KEY_ENTER)
+    assert both.lines().1 == "Claude Code was not found."
+}
+
+test "the box follows the settings and Enter keeps what it said" {
+    let b = box_for([.Claude], .Some(.Claude))
+    b.write("a".repeat(8000))
+    let long = "The task is too long for cmd.exe."
+    assert b.lines().1 == "Opens empty: $long"
+    b.use_shell(shell_for("pwsh.exe"))
+    assert b.lines().1 == ""
+    b.use_shell(shell_for("wsl.exe"))
+    assert b.lines().1 == "Claude Code cannot start from WSL."
+    b.use_shell(shell_for("cmd.exe"))
+    let .Make(task) = press(mut b, ui.engine.HOST_KEY_ENTER) else { assert false; return }
+    let .Some(kept) = task.agent else { assert false; return }
+    assert kept.unsent == long
+    let fits = box_for([.Claude], .Some(.Claude))
+    fits.write("fix")
+    let .Make(short) = press(mut fits, ui.engine.HOST_KEY_ENTER) else { assert false; return }
+    let .Some(sent) = short.agent else { assert false; return }
+    assert sent.unsent == ""
 }
 
 test "a choice counts when the person made it" {

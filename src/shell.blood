@@ -28,11 +28,11 @@ pub fn find_shells(wanted: str) -> (Vec<Shell>, bool) needs { std.sys.Env, std.s
     let all = installed_shells()
     let own = std.sys.Env.var("KRONIDAS_SHELL") ?? ""
     let out: Vec<Shell> = []
-    if !own.is_empty() { out.push(shell_for(own)) } else if !wanted.is_empty() {
+    if !own.is_empty() { out.push(shell_here(own)) } else if !wanted.is_empty() {
         for i in 0..all.len() {
             if out.is_empty() && std.text.eq_ignore_ascii_case(all[i].name, wanted) { if all.try_remove(i) is .Some(s) { out.push(move s) } }
         }
-        if out.is_empty() && program_exists(wanted) { out.push(shell_for(wanted)) }
+        if out.is_empty() && program_exists(wanted) { out.push(shell_here(wanted)) }
     }
     let found = !out.is_empty() || wanted.is_empty()
     for s in move all { out.push(move s) }
@@ -58,6 +58,25 @@ fn installed_shells() -> Vec<Shell> needs { std.sys.Env, std.sys.Fs } {
     move out
 }
 
+fn shell_here(program: str) -> Shell needs { std.sys.Env, std.sys.Fs } {
+    if !(std.os.target() is .Windows) { return shell_for(program) }
+    let folders: Vec<str> = ["${std.sys.Env.var("SystemRoot") ?? "C:\\Windows"}\\System32"]
+    for folder in (std.sys.Env.var("PATH") ?? "").split(";") { if !folder.is_empty() { folders.push(folder.replace("\"", "")) } }
+    named_shell(program, folders, { path => file_exists(path) })
+}
+
+/// The entry for a program of Windows. `bash` alone gets its path: Windows looks in a folder of its own
+/// before PATH, and the one there is that of WSL.
+priv fn named_shell(program: str, folders: [str], is_there: str -> bool) -> Shell {
+    if bare_name(program) == "bash" && !program.contains("/") && !program.contains("\\") {
+        for folder in folders {
+            let path = "$folder\\bash.exe"
+            if is_there(path) { return Shell { name: program.clone(), ..shell_for(path) } }
+        }
+    }
+    shell_for(program)
+}
+
 /// The entry for a program the user named.
 pub fn shell_for(program: str) -> Shell {
     let base = file_name(program)
@@ -76,7 +95,14 @@ priv fn bare_name(program: str) -> str {
 pub fn Shell.is_old_power_shell(s: Shell) -> bool { bare_name(s.program) == "powershell" }
 
 /// The menu can name that shell in its own way.
-pub fn Shell.is_wsl(s: Shell) -> bool { is_wsl(s.name) || is_wsl(s.program) }
+pub fn Shell.is_wsl(s: Shell) -> bool { is_wsl(s.name) || is_wsl(s.program) || is_wsl_bash(s.program) }
+
+/// Windows keeps the bash of WSL in folders of its own, where Git Bash never is.
+priv fn is_wsl_bash(program: str) -> bool {
+    let path = std.text.ascii_lower_str(program.replace("/", "\\"))
+    let whole = if path.ends_with(".exe") { path } else { "$path.exe" }
+    ["system32", "sysnative", "windowsapps"].any { folder => whole.ends_with("\\$folder\\bash.exe") }
+}
 
 /// With delayed expansion turned on in the registry, Command Prompt would read a task's text itself.
 priv fn prompt_args(more: [(str, str)]) -> Vec<str> {

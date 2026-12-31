@@ -318,3 +318,21 @@ test "a session is not resumed when the shell has left its folder" {
         }
     }
 }
+
+test "a task starts only in a shell that is surely in its folder" {
+    provide { std.sys.MemFs } {
+        std.sys.Fs.make_dir_all("C:\\t\\w")?
+        std.sys.Fs.make_dir_all("C:\\w")?
+        provide { NetworkNotAsked } {
+            for (cwd, at, sure) in [
+                ("C:\\w", "C:\\w", true), ("c:/W/", "C:\\w", true), ("C:\\", "C:\\w", false), ("\\\\server\\w", "C:\\w", false),
+                ("/tmp", "C:\\w", false), ("/tmp/w", "C:\\w", false), ("/usr/bin", "C:\\w", false), ("/", "C:\\w", false),
+                ("/tmp/w", "C:\\t\\w", true), ("/tmp/w/", "C:\\t\\w", true), ("/tmp", "C:\\t\\w", false), ("/tmp", "C:\\t", true), ("/tmpx/w", "C:\\t\\w", false),
+            ] { assert surely_in(cwd, at, true, "C:\\t", is_away) == sure }
+            // Without the folder for temporary files its name in Git Bash tells nothing.
+            assert !surely_in("/tmp/w", "C:\\t\\w", true, "", is_away)
+        }
+        put(["/tmp/w/a", "/other/a"])?
+        for (cwd, sure) in [("/tmp/w", true), ("/tmp", false), ("/other", false)] { assert surely_in(cwd, "/tmp/w", false, "/other", is_away) == sure }
+    }
+}

@@ -14,7 +14,7 @@ priv fn kept_back(agent: Agent, path: str, task: str, program: str, windows: boo
 }
 
 priv fn agent_start(agent: Agent, path: str, task: str, program: str, windows: bool) -> AgentStart {
-    AgentStart.of(AgentTask { program: AgentProgram { agent, path: path.clone() }, task: task.clone() }, shell_for(program), windows)
+    AgentStart.of(AgentTask { program: AgentProgram { agent, path: path.clone() }, task: task.clone(), unsent: "" }, shell_for(program), windows)
 }
 
 priv fn times(text: str, count: u64) -> str {
@@ -34,6 +34,38 @@ test "only a file that can be started counts as installed" {
     let folders = ["/usr/bin", "/opt/bin", "/usr/local/bin"]
     assert agent_among(["/opt/bin/claude", "/usr/local/bin/claude", "/usr/bin/claude.exe"], .Claude, folders, false) == "/opt/bin/claude"
     assert agent_among(["/opt/bin/claude"], .Codex, folders, false) == "nothing"
+}
+
+test "a folder or a file that cannot run is not an agent" {
+    provide { std.sys.MemFs } {
+        put(["/bin/claude", "/w/codex/a"])?
+        for windows in [true, false] { assert !can_start("/w/codex", windows) && !can_start("/bin/none", windows) }
+        assert can_start("/bin/claude", true) && !can_start("/bin/claude", false)
+        std.sys.Fs.symlink("/bin/claude", "/l")?
+        std.sys.Fs.symlink("/w/codex", "/d")?
+        provide { AllMayRun } {
+            assert can_start("/bin/claude", false) && can_start("/l", false)
+            assert !can_start("/w/codex", false) && !can_start("/d", false)
+        }
+    }
+}
+
+/// Every file and folder has the permission to run, which the disk of the tests does not keep.
+priv layer AllMayRun: std.sys.Fs needs { std.sys.Fs } {
+    fn stat(path: str) -> std.sys.Stat fails { std.sys.IoError } { std.sys.Stat { mode: 0x1ED, ..std.sys.Fs.stat(path)? } }
+    ..
+}
+
+test "a shell gets the folder of an agent that is not in PATH" {
+    for (path, file, reach) in [
+        ("/usr/bin:/bin", "/home/me/.local/bin/claude", "/usr/bin:/bin:/home/me/.local/bin"),
+        ("/usr/bin:/home/me/.local/bin", "/home/me/.local/bin/claude", ""), ("/usr/bin", "/usr/bin/claude", ""), ("", "/usr/local/bin/claude", "/usr/local/bin"),
+    ] { assert path_to(path, file) == reach }
+    let far = AgentProgram { agent: .Claude, path: "/home/me/.local/bin/claude", reach: "/bin:/home/me/.local/bin" }
+    for (program, env) in [("bash", [("PATH", "/bin:/home/me/.local/bin"), (TASK_ENV, " fix")].to_vec()), ("nu", [("PATH", "/bin:/home/me/.local/bin")].to_vec())] {
+        let start = AgentStart.of(AgentTask { program: far.clone(), task: "fix", unsent: "" }, shell_for(program), false)
+        assert start.command.starts_with("claude") && start.env == env
+    }
 }
 
 test "an agent is never looked for on the network or in the folder of a shell" {
@@ -174,6 +206,15 @@ test "a task that is not sent leaves no variable" {
         assert start.unsent == unsent && !start.command.contains(TASK_ENV)
         assert start.command == agent_start(agent, path, "", program, true).command
         for (name, _) in start.env { assert name != TASK_ENV }
+    }
+}
+
+test "a task that the box said would stay behind does, in any shell" {
+    let told = "The task is too long for cmd.exe."
+    for program in ["pwsh.exe", "powershell.exe", "cmd.exe", "bash.exe"] {
+        let start = AgentStart.of(AgentTask { program: AgentProgram { agent: .Claude, path: EXE }, task: "fix", unsent: told.clone() }, shell_for(program), true)
+        assert start.unsent == told && start.command == agent_start(.Claude, EXE, "", program, true).command
+        assert start.env == [(AGENT_ENV, EXE)]
     }
 }
 

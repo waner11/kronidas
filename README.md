@@ -264,9 +264,9 @@ in the shell or run, and no agent gets it.
 
 *Start with* lists the agents that Kronidas finds in `PATH` and in `~/.local/bin`, and on Linux and macOS
 also in `/opt/homebrew/bin` and `/usr/local/bin`. On Windows that is an `.exe` or a `.cmd`. With WSL as
-your usual shell it offers only the shell. Choose with a click, or with the arrows or Space. Kronidas
-remembers the one you chose when you press Enter, also if git then fails, and the first time it is only
-the shell.
+your usual shell, also through the `bash.exe` of Windows, it offers only the shell. Choose with a click,
+or with the arrows or Space. Kronidas remembers the one you chose when you press Enter, also if git then
+fails, and the first time it is only the shell.
 
 With an agent, the box has two more things to fill. *Task* is what you want done, and *Name* is made
 from its first words, up to 40 letters, until you change it. Press Enter, and the agent starts in the
@@ -282,20 +282,27 @@ that of the agent.
   In a folder you have not trusted it can ask you first, and Kronidas does not answer for you.
 - On Windows Kronidas runs the file it found, by its path, so an alias or a function called `claude` or
   `codex` does not count. On Linux and macOS, and in fish on Windows or a shell it does not know, it types
-  the name.
+  the name. On Linux and macOS, when the folder of the agent is not in `PATH`, that shell gets it at the
+  end of its `PATH`.
 - If you type or paste in the new tab before the agent starts, it is not started. It is not started
-  either when the folder is gone, when your shell goes to another folder as it starts, or when your usual
-  shell is WSL by the time the folder is ready. A notice says why.
+  either when the folder is gone, when your shell goes to another folder as it starts, when it shows no
+  prompt in 30 seconds, or when your usual shell is WSL by the time the folder is ready. A notice says
+  why.
+- Kronidas cannot see the prompt of sh or of a shell it does not know, so there it types the command at
+  once.
 - Kronidas does not save the text. Its first words are the name of the tab, which is saved, so a short
   task is saved whole. The text stays in `KRONIDAS_TASK` in that shell, where what you run can read it.
 - An antivirus can block an agent, because it gets the task on its command line. The shell then says
   so, for example `Access is denied.`
+- PowerShell 7 needs to be 7.3 or newer. An older one splits a task at each `"`, and the agent can take
+  a part of it for an option.
 - With an agent that is a `.cmd`, as npm installs it, or on Windows with a shell that cannot hand over a
   text, `cmd /c name` in that tab no longer runs a program of the folder it is in, and needs `.\name`.
   Command Prompt itself is as always.
 
 Some texts cannot reach the agent as written. Then it opens without the task, which is not kept. The box
-says `Opens empty:` and why before you press Enter, and a notice says it again:
+says `Opens empty:` and why before you press Enter, and a notice says it again. That stays so when you
+change your usual shell after Enter:
 
 - For Claude Code, a text whose first word starts with `/` and has no other `/`, such as `/help`, which
   it would run as its own command. `/src/main.c is broken` is sent.

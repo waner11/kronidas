@@ -287,3 +287,10 @@ priv fn still_in(cwd: str, at: str, windows: bool, remote: str -> bool) -> bool 
     // The same folder can have another name through a link.
     resume_folder(cwd, windows, remote) is .Here(full) && same_path(trimmed_path(full), trimmed_path(at), windows)
 }
+
+/// Whether the shell of a new task is in `at`, as far as it can be known: the agent would do the task
+/// in any other folder. `temp` is the folder that Git Bash calls `/tmp`.
+priv fn surely_in(cwd: str, at: str, windows: bool, temp: str, remote: str -> bool) -> bool needs { std.sys.Fs } {
+    let real = if windows && (cwd == "/tmp" || cwd.starts_with("/tmp/")) { "$temp${cwd[4..cwd.len()]}" } else { cwd.clone() }
+    is_whole_path(real, windows) && still_in(real, at, windows, remote)
+}
