@@ -217,28 +217,36 @@ pub fn short_folder(folder: str, home: str) -> str {
     "~${folder[n..folder.len()]}"
 }
 
-/// The line that names the folder, on the row of the screen where the prompt starts.
+/// The line that says where the prompt is, on the row of the screen where the prompt starts.
 @derive(Eq, Show)
 pub struct FolderLine {
     pub row: u64
     pub text: str
 }
 
-/// Nothing when the prompt already shows the folder or there is no room above it.
-pub fn folder_line(mut t: vt.Terminal, p: Option<Prompt>, folder: str, home: str, drop: u64) -> Option<FolderLine> {
+/// `tree` is what to say of a worktree, empty outside one. A prompt that shows the folder gets only that.
+/// Nothing when there is nothing to say or no room above the prompt.
+pub fn folder_line(mut t: vt.Terminal, p: Option<Prompt>, folder: str, home: str, drop: u64, tree: str) -> Option<FolderLine> {
     let .Some(prompt) = p else { return .None }
     let above = t.scrollback_len()
     if prompt.top < above || folder.is_empty() { return .None }
     let row = prompt.top - above
     // Without history, no scrolling would bring back the row the line hides.
     if drop == 0 && (row == 0 || above == 0) { return .None }
-    if shows_folder(prompt.text(mut t), folder, home) { return .None }
-    .Some(FolderLine { row, text: short_folder(folder, home) })
+    let text = if shows_folder(prompt.text(mut t), folder, home) {
+        if tree.is_empty() { return .None }
+        tree.clone()
+    } else if tree.is_empty() {
+        short_folder(folder, home)
+    } else {
+        "${short_folder(folder, home)} · $tree"
+    }
+    .Some(FolderLine { row, text })
 }
 
 /// Whether the folder line covers the first row of the screen, as it does in a full pane.
-pub fn hides_first_row(mut t: vt.Terminal, low: bool, folder: str, home: str) -> bool {
+pub fn hides_first_row(mut t: vt.Terminal, low: bool, folder: str, home: str, tree: str) -> bool {
     if free_rows(t, t.snapshot(), low, 0, t.rows()) != .Some(0) { return false }
     let p = open_prompt(t)
-    folder_line(mut t, p, folder, home, 0) is .Some(_)
+    folder_line(mut t, p, folder, home, 0, tree) is .Some(_)
 }

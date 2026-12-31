@@ -81,6 +81,10 @@ pub struct Model {
     pub picker: Option<Picker>
     /// The box of a new task. Never open together with the other one.
     pub task: Option<TaskBox>
+    /// What was last read about the folders of the panes.
+    pub trees: Vec<FolderTree>
+    /// The box that asks about the folder of a worktree. Never open together with another one.
+    pub closing: Option<CloseBox>
     pub rename: Option<Rename>
     /// The button whose label shows.
     pub hint: Option<Slot>
@@ -105,9 +109,10 @@ pub fn Model.pane(m: Model, id: PaneId) -> Option<u64> {
     .None
 }
 
-pub fn Model.has_popup(m: Model) -> bool { m.menu is .Some || m.picker is .Some || m.task is .Some }
+pub fn Model.has_popup(m: Model) -> bool { m.menu is .Some || m.picker is .Some || m.task is .Some || m.closing is .Some }
 
 pub fn Model.open_box(m: Model) -> Option<OpenBox> {
+    if m.closing is .Some { return .Some(.Close) }
     if m.task is .Some { return .Some(.Task) }
     if m.picker is .Some(p) { .Some(.Find(p.finds)) } else { .None }
 }
@@ -125,6 +130,45 @@ pub fn Model.folder_of(m: Model, id: PaneId) -> str {
 pub fn Model.shell_of(m: Model, id: PaneId) -> str {
     if m.pane(id) is .Some(i) { return m.panes[i].shell.clone() }
     if m.waiting_index(id) is .Some(i) { m.waiting[i].shell.clone() } else { "" }
+}
+
+/// The worktree that the folder of a pane is in.
+pub fn Model.tree_of(m: Model, id: PaneId) -> Option<Worktree> {
+    let folder = m.folder_of(id)
+    for i in 0..m.trees.len() { if m.trees[i].folder == folder { return m.trees[i].tree.clone() } }
+    .None
+}
+
+/// The panes of a tab, the one with the focus first.
+fn focused_first(tab: Tab) -> Vec<PaneId> {
+    let out: Vec<PaneId> = [tab.focused]
+    for pane in tab.panes() { if pane != tab.focused { out.push(pane) } }
+    move out
+}
+
+/// The worktree that the tab at `t` shows.
+fn Model.tab_tree(m: Model, t: u64) -> Option<Worktree> {
+    for pane in focused_first(m.ws.tabs[t]) { if m.tree_of(pane) is .Some(tree) { return .Some(tree) } }
+    .None
+}
+
+/// The worktree whose folder closing `tab` has to ask about: one Kronidas made that no other tab is in.
+pub fn Model.tree_to_ask(m: Model, tab: TabId, windows: bool) -> Option<Worktree> {
+    let .Some(t) = m.ws.tab_index(tab) else { return .None }
+    let others: Vec<PaneId> = []
+    for i in 0..m.ws.tabs.len() { if i != t { for pane in m.ws.tabs[i].panes() { others.push(pane) } } }
+    for pane in focused_first(m.ws.tabs[t]) {
+        let .Some(tree) = m.tree_of(pane) else { continue }
+        if !tree.ours { continue }
+        let shared = false
+        for other in others {
+            // The first finds a folder written in another way, the second one that was not read yet.
+            if m.tree_of(other) is .Some(its) && same_path(its.top, tree.top, windows) { shared = true }
+            if is_inside(m.folder_of(other), tree.top, windows) { shared = true }
+        }
+        if !shared { return .Some(tree) }
+    }
+    .None
 }
 
 /// What a pane's program calls itself, or its shell's name before it has said anything.
@@ -261,17 +305,27 @@ priv fn mark_bits(s: Status) -> Vec<Bit> {
     }
 }
 
-/// The mark of a state with its corner at `(x, y)`.
-fn draw_mark(mut v: ui.View<Command>, s: Status, x: f32, y: f32, p: Palette) {
-    let color = p.of_status(s)
-    let bits = mark_bits(s)
+/// The shape of a branch inside 10 by 10 points: a line with a dot at each end, and one that leaves it.
+priv fn tree_bits() -> Vec<Bit> {
+    [
+        Bit { rect: Rect { x: 0.0, y: 0.0, w: 3.0, h: 3.0 }, radius: 1.5, ring: false }
+        Bit { rect: Rect { x: 0.0, y: 7.0, w: 3.0, h: 3.0 }, radius: 1.5, ring: false }
+        Bit { rect: Rect { x: 7.0, y: 0.0, w: 3.0, h: 3.0 }, radius: 1.5, ring: false }
+        Bit { rect: Rect { x: 0.9, y: 2.5, w: 1.2, h: 5.0 }, radius: 0.0, ring: false }
+        Bit { rect: Rect { x: 7.9, y: 2.5, w: 1.2, h: 3.2 }, radius: 0.0, ring: false }
+        Bit { rect: Rect { x: 0.9, y: 4.6, w: 8.2, h: 1.2 }, radius: 0.0, ring: false }
+    ]
+}
+
+/// A mark with its corner at `(x, y)`.
+fn draw_bits(mut v: ui.View<Command>, key: str, bits: Vec<Bit>, x: f32, y: f32, color: ui.Color) {
     for i in 0..bits.len() {
         let at = Rect { x: x + bits[i].rect.x, y: y + bits[i].rect.y, w: bits[i].rect.w, h: bits[i].rect.h }
         if bits[i].ring {
             let ring = v.style(ui.Style { border_w: 2.0, border: .Some(color), radius: bits[i].radius })
-            place(mut v, "mark", i, at, ring) { mut _v => {} }
+            place(mut v, key, i, at, ring) { mut _v => {} }
         } else {
-            fill(mut v, "mark", i, at, color, bits[i].radius)
+            fill(mut v, key, i, at, color, bits[i].radius)
         }
     }
 }
@@ -297,6 +351,7 @@ pub fn draw(m: Model, mut v: ui.View<Command>) {
         if m.menu is .Some(menu) { draw_menu(menu, m.w, m.h, p, mut v) }
         if m.picker is .Some(picker) { draw_picker(picker, m.w, m.h, p, mut v) }
         if m.task is .Some(b) { draw_task(b, m.w, m.h, p, mut v) }
+        if m.closing is .Some(b) { draw_close(b, m.w, m.h, p, mut v) }
     }
 }
 
@@ -453,7 +508,7 @@ fn draw_group(m: Model, g: u64, r: Rect, p: Palette, mut v: ui.View<Command>) {
         place(mut v, "label", 0, Rect { x: 26.0, y: 0.0, w: room, h: r.h }, ui.StyleId.none()) { mut v =>
             line(mut v, "name", editing ?? m.group_label(g), 12.0, ui.FACE_SEMIBOLD, p.text, room, r.h)
         }
-        if state is .Some(s) { draw_mark(mut v, s, r.w - 40.0, (r.h - 10.0) / 2.0, p) }
+        if state is .Some(s) { draw_bits(mut v, "mark", mark_bits(s), r.w - 40.0, (r.h - 10.0) / 2.0, p.of_status(s)) }
         let note = if m.ws.groups[g].collapsed { "+${m.ws.group_size(id)}" } else { "${m.ws.group_size(id)}" }
         place(mut v, "count", 0, Rect { x: r.w - 26.0, y: 0.0, w: 22.0, h: r.h }, ui.StyleId.none()) { mut v =>
             line(mut v, "n", note, 11.0, ui.FACE_REGULAR, p.muted, 22.0, r.h)
@@ -483,14 +538,14 @@ fn draw_tab(m: Model, t: u64, r: Rect, p: Palette, mut v: ui.View<Command>) {
             place(mut v, "name", 0, Rect { x: 12.0, y: 4.0, w: width, h: 19.0 }, ui.StyleId.none()) { mut v =>
                 line(mut v, "l", name, 13.0, if on { ui.FACE_MEDIUM } else { ui.FACE_REGULAR }, ink, width, 19.0)
             }
-            if state is .Some(s) { draw_mark(mut v, s, 12.0, 25.0, p) }
-            place(mut v, "note", 0, Rect { x: left, y: 22.0, w: room, h: 16.0 }, ui.StyleId.none()) { mut v =>
-                line(mut v, "l", m.tab_note(t), 11.0, ui.FACE_REGULAR, p.muted, room, 16.0)
-            }
+            if state is .Some(s) { draw_bits(mut v, "mark", mark_bits(s), 12.0, 25.0, p.of_status(s)) }
+            draw_note(m.tab_note(t), left, room, p, mut v)
         } else {
-            if state is .Some(s) { draw_mark(mut v, s, 12.0, (r.h - 10.0) / 2.0, p) }
-            place(mut v, "name", 0, Rect { x: left, y: 0.0, w: room, h: r.h }, ui.StyleId.none()) { mut v =>
-                line(mut v, "l", name, 12.5, ui.FACE_REGULAR, ink, room, r.h)
+            if state is .Some(s) { draw_bits(mut v, "mark", mark_bits(s), 12.0, (r.h - 10.0) / 2.0, p.of_status(s)) }
+            let taken: f32 = if m.tab_tree(t) is .Some { 16.0 } else { 0.0 }
+            if taken > 0.0 { draw_bits(mut v, "tree", tree_bits(), left, (r.h - 10.0) / 2.0, ink) }
+            place(mut v, "name", 0, Rect { x: left + taken, y: 0.0, w: room - taken, h: r.h }, ui.StyleId.none()) { mut v =>
+                line(mut v, "l", name, 12.5, ui.FACE_REGULAR, ink, room - taken, r.h)
             }
         }
         let close = v.style(ui.Style { radius: 5.0, hover_bg: .Some(p.line), pressed_bg: .Some(p.line), opacity: if on { 1.0 } else { 0.35 }, hover_opacity: .Some(1.0) })
@@ -503,15 +558,52 @@ fn draw_tab(m: Model, t: u64, r: Rect, p: Palette, mut v: ui.View<Command>) {
     }
 }
 
-/// The second line of a vertical tab: what its programs report, how many panes it holds and the title
+/// The second line of a vertical tab. `said` and `branch` are empty when there is none.
+@derive(Eq, Show)
+struct TabNote { said: str, branch: str, rest: str }
+
+/// What the programs of a tab report, the branch of its worktree, how many panes it holds and the title
 /// its program set. Many Linux shells title themselves after the folder, which the first line says already.
-fn Model.tab_note(m: Model, t: u64) -> str {
+fn Model.tab_note(m: Model, t: u64) -> TabNote {
     let focused = m.ws.tabs[t].focused
     let title = file_name(m.title_of(focused))
     if title == file_name(m.folder_of(focused)) { title = m.shell_of(focused) }
     let n = m.ws.tabs[t].panes().len()
     let rest = if n > 1 { "$n panes · $title" } else { title }
-    if m.tab_state(t) is .Some(s) { "${s.words()} · $rest" } else { rest }
+    let said = if m.tab_state(t) is .Some(s) { s.words() } else { "" }
+    let branch = if m.tab_tree(t) is .Some(tree) { tree.head.short() } else { "" }
+    TabNote { said, branch, rest }
+}
+
+/// The second line of a vertical tab, from `x` on. The icon of a worktree stands before its branch.
+fn draw_note(note: TabNote, x: f32, room: f32, p: Palette, mut v: ui.View<Command>) {
+    let (left, wide) = (x, room)
+    let text = note.rest.clone()
+    if note.branch.is_empty() {
+        if !note.said.is_empty() { text = "${note.said} · ${note.rest}" }
+    } else {
+        if !note.said.is_empty() {
+            let font = ui.Font.sized(11.0, ui.FACE_REGULAR)
+            let most = room - 18.0
+            let taken = v.measure_text(note.said, font)
+            let ink = v.style(ui.Style { color: .Some(p.muted), font })
+            // Not with `line`, which cuts by the usual letter: these words can be whole in less.
+            let said = if taken > most { ui.tokens.fit(note.said, (most / (11.0 * 0.54)).to_u64(), .Right) } else { note.said.clone() }
+            taken = std.f32.min(taken, most)
+            place(mut v, "said", 0, Rect { x, y: 22.0, w: taken, h: 16.0 }, ui.StyleId.none()) { mut v =>
+                v.row("text", ui.Box { h: .Fill, align: .Center }) { mut v => v.text("t", said, ink) }
+            }
+            left += taken + 8.0
+        }
+        draw_bits(mut v, "tree", tree_bits(), left, 25.0, p.muted)
+        left += 16.0
+        wide = x + room - left
+        text = "${note.branch} · ${note.rest}"
+    }
+    if wide < 11.0 { return }
+    place(mut v, "note", 0, Rect { x: left, y: 22.0, w: wide, h: 16.0 }, ui.StyleId.none()) { mut v =>
+        line(mut v, "l", text, 11.0, ui.FACE_REGULAR, p.muted, wide, 16.0)
+    }
 }
 
 /// The text being typed over `target`, with a caret, while it is being renamed.
@@ -814,6 +906,55 @@ fn draw_task(b: TaskBox, w: f32, h: f32, look: Palette, mut v: ui.View<Command>)
         for i in 0..2u64 {
             let wrong = i == 1 && !b.said.is_empty()
             task_text(mut v, "task_note", i, Rect { x: 18.0, y: foot + 6.0 + i.to_f32() * 22.0, w: r.w - 36.0, h: 22.0 }, if i == 0 { place_line } else { state_line }, if wrong { look.text } else { look.muted }, i == 0 && is_place)
+        }
+    }
+}
+
+/// The rows of the box that asks about a folder. None while git looks once more or deletes.
+pub fn CloseBox.rows(b: CloseBox) -> Vec<CloseChoice> {
+    match b.step {
+        .Looking | .Asking => b.choices(),
+        .Checking | .Deleting => [],
+    }
+}
+
+/// The box that asks what to do with the folder of a worktree: its path, what deleting it would lose
+/// and a row for each choice.
+fn draw_close(b: CloseBox, w: f32, h: f32, look: Palette, mut v: ui.View<Command>) {
+    let text = b.text()
+    let shown = close_lines_fit(h, text.len())
+    let rows = b.rows()
+    let r = close_rect(w, shown, rows.len())
+    let shade = v.style(ui.Style { overlay: true })
+    place(mut v, "close_away", 0, Rect { x: 0.0, y: 0.0, w, h }, shade) { mut _v => {} }
+    let card = v.style(card_style(look))
+    let row = v.style(ui.Style { overlay: true, blocks_input: false, radius: 6.0, hover_bg: .Some(look.raised) })
+    let chosen_bg = ui.Color.with_alpha(look.accent, 0.22)
+    let chosen = v.style(ui.Style { overlay: true, blocks_input: false, radius: 6.0, bg: .Some(chosen_bg), hover_bg: .Some(chosen_bg) })
+    place(mut v, "close_box", 0, r, card) { mut v =>
+        task_text(mut v, "close_title", 0, Rect { x: 18.0, y: 0.0, w: r.w - 36.0, h: TASK_HEAD }, "Close \"${b.name}\"?", look.text, false)
+        for i in 0..shown {
+            let missing = text.len() - i
+            let cut = i + 1 == shown && missing > 1
+            let said = if cut { "Make the window taller to read $missing more lines." } else { text[i].clone() }
+            task_text(mut v, "close_line", i, close_line_rect(i, r.w), said, look.text, i == 0)
+        }
+        for i in 0..rows.len() {
+            let one = rows[i]
+            // Blood pairs a press with its release by the number. The place would pass to another choice
+            // when Delete comes or goes.
+            let (id, label): (u64, str) = match one {
+                .Delete => (0, "Delete the folder"),
+                .Keep => (1, "Keep the folder"),
+                .Cancel => (2, "Cancel"),
+            }
+            let at = close_choice_rect(i, shown, r.w)
+            // Deleting cannot be chosen before git has looked.
+            let ready = one != .Delete || b.step == .Asking
+            place(mut v, "close_choice", id, at, if b.chosen == .Some(one) { chosen } else { row }) { mut v =>
+                v.on_click(.CloseChoice(one))
+                task_text(mut v, "label", 0, Rect { x: 10.0, y: 0.0, w: at.w - 20.0, h: at.h }, label, if ready { look.text } else { look.muted }, false)
+            }
         }
     }
 }

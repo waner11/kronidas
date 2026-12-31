@@ -258,3 +258,31 @@ test "the box of a new task fits the window, and its list pushes the fields afte
         assert folder.y + folder.h == r.h - TASK_FOOT
     }
 }
+
+test "the rows of the box about the folder fit in it and do not overlap" {
+    assert close_lines_fit(WINDOW_MIN_H, 12) == 4 && close_lines_fit(740.0, 12) == 12
+    assert close_lines_fit(740.0, 3) == 3 && close_lines_fit(100.0, 12) == 1
+    for w in [WINDOW_MIN_W, 1180.0] {
+        for h in [WINDOW_MIN_H, 740.0] {
+            for most in 1..13u64 {
+                for choices in [2u64, 3] {
+                    let lines = close_lines_fit(h, most)
+                    let r = close_rect(w, lines, choices)
+                    assert r.x >= 0.0 && r.x + r.w <= w && r.y + r.h <= h
+                    let below = TASK_HEAD
+                    for i in 0..lines {
+                        let line = close_line_rect(i, r.w)
+                        assert line.y >= below && line.x >= 0.0 && line.x + line.w <= r.w
+                        below = line.y + line.h
+                    }
+                    for i in 0..choices {
+                        let choice = close_choice_rect(i, lines, r.w)
+                        assert choice.y >= below && choice.x >= 0.0 && choice.x + choice.w <= r.w
+                        below = choice.y + choice.h
+                    }
+                    assert below <= r.h
+                }
+            }
+        }
+    }
+}

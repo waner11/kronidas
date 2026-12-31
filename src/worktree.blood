@@ -1,0 +1,122 @@
+/// Says whether a folder is in a git worktree. It reads small files and starts no program.
+namespace kronidas
+
+@derive(Eq, Show)
+pub enum Head { Branch(str), Commit(str), Unknown }
+
+/// `data` is the folder where the repository keeps what belongs to this worktree alone.
+@derive(Eq, Show)
+pub struct Worktree {
+    pub top: str
+    pub data: str
+    pub head: Head
+    pub ours: bool
+}
+
+/// The file Kronidas leaves in the data folder of a worktree it made: the path of that worktree.
+pub const MADE_FILE: str = "kronidas"
+
+/// The worktree that `folder` is in. Nothing in the main folder of a repository, outside one, or
+/// when that cannot be told.
+pub fn read_worktree(folder: str, windows: bool) -> Option<Worktree> needs { std.sys.Fs } {
+    if !can_look_in(folder, windows) { return .None }
+    let at = trimmed_path(folder)
+    loop {
+        let link = if at.ends_with("/") { "$at.git" } else { "$at/.git" }
+        try {
+            if std.sys.Fs.stat(link)?.kind is .Dir { return .None }
+            let .Some(text) = read_small(link) else { return .None }
+            let .Some(data) = data_of(text, at, windows) else { return .None }
+            // A submodule has a `.git` file too, and is part of the worktree around it.
+            if std.sys.Fs.stat("$data/commondir")?.kind is .File {
+                let head = head_of(data)
+                let ours = is_ours(data, at, windows)
+                return .Some(Worktree { top: at, data, head, ours })
+            }
+        } catch { std.sys.IoError { kind, .. } => if !(kind is .NotFound) { return .None } }
+        if at == "/" || (on_drive(at) && at.len() <= 3) { return .None }
+        let above = at[0..(at.rfind("/") ?? 0)].clone()
+        at = if above.is_empty() { "/" } else if above.len() == 2 && on_drive(above) { "$above/" } else { above }
+    }
+}
+
+/// Nothing for a link, a folder, more than 4096 bytes or a file that cannot be read.
+priv fn read_small(path: str) -> Option<str> needs { std.sys.Fs } {
+    let bytes = std.sys.Fs.read_regular_bounded_nofollow(path, 4096) catch { std.sys.IoError { .. } => return .None }
+    .Some(std.bytes.Bytes.into_str_lossy(move bytes).trim_end().clone())
+}
+
+/// The path `to`, counted from the folder `at` unless it is absolute.
+priv fn joined(to: str, at: str, windows: bool) -> str {
+    let path = if windows { forward(to) } else { to.clone() }
+    let full = if path.starts_with("/") || (windows && on_drive(path)) { path } else { "$at/$path" }
+    // The rules of Windows would stop a `..` at the drive. Here it takes the drive away, and a path
+    // that goes above it is refused.
+    std.path.normalize_in(.Posix, full)
+}
+
+/// The data folder that the text of a `.git` file in `at` names. Nothing when it must not be read:
+/// a folder can name `//server/share`, and reading that signs in to another computer.
+priv fn data_of(link: str, at: str, windows: bool) -> Option<str> {
+    if !link.starts_with("gitdir: ") { return .None }
+    let data = joined(link[8..link.len()].clone(), at, windows)
+    if !can_look_in(data, windows) { return .None }
+    .Some(move data)
+}
+
+priv fn head_of(data: str) -> Head needs { std.sys.Fs } {
+    let .Some(text) = read_small("$data/HEAD") else { return .Unknown }
+    if text.starts_with("ref: refs/heads/") {
+        let name = text[16..text.len()].clone()
+        // git writes `.invalid` when the branches are in a reftable.
+        return if name.is_empty() || name == ".invalid" || !can_be_shown(name) { .Unknown } else { .Branch(name) }
+    }
+    if text.len() < 40 { return .Unknown }
+    for i in 0..text.len() { if !std.text.is_ascii_hexdigit(text.byte(i)) { return .Unknown } }
+    .Commit(text[0..7].clone())
+}
+
+priv fn is_ours(data: str, top: str, windows: bool) -> bool needs { std.sys.Fs } {
+    // git reads `commondir` itself, and it can name another computer. A worktree has its data in
+    // `worktrees/NAME` of what it shares.
+    let kept = data[0..(data.rfind("/") ?? 0)].clone()
+    if !kept.ends_with("/worktrees") { return false }
+    let .Some(shared) = read_small("$data/commondir") else { return false }
+    if !same_path(joined(shared, data, windows), kept[0..kept.len() - 10].clone(), windows) { return false }
+    // A copy of the folder, or a `.git` file that came in an archive, does not have the right path.
+    let .Some(mark) = read_small("$data/$MADE_FILE") else { return false }
+    if same_path(trimmed_path(mark), top, windows) { return true }
+    if !can_look_in(mark, windows) { return false }
+    try { return std.sys.Fs.resolve(mark)? == std.sys.Fs.resolve(top)? } catch { std.sys.IoError { .. } => return false }
+}
+
+/// The branch, the commit, or a word for neither.
+pub fn Head.short(h: Head) -> str {
+    match h {
+        .Branch(name) => name.clone(),
+        .Commit(digits) => digits.clone(),
+        .Unknown => "worktree",
+    }
+}
+
+/// What is said about a worktree, with the number of changed files when it was counted.
+pub fn Worktree.words(t: Worktree, changed: Option<u64>) -> str {
+    let on = match t.head {
+        .Branch(name) => "worktree on branch $name",
+        .Commit(digits) => "worktree at commit $digits",
+        .Unknown => "worktree",
+    }
+    let .Some(n) = changed else { return on }
+    let files = if n == 0 { "no changes" } else if n == 1 { "1 file changed" } else { "$n files changed" }
+    "$on · $files"
+}
+
+/// Whether `folder` is `top` or below it.
+pub fn is_inside(folder: str, top: str, windows: bool) -> bool {
+    let path = trimmed_path(folder)
+    let base = trimmed_path(top)
+    if same_path(path, base, windows) { return true }
+    let below = if base.ends_with("/") { base } else { "$base/" }
+    let n = below.len()
+    path.len() > n && std.text.floor_char_boundary(path, n) == n && same_path(path[0..n].clone(), below, windows)
+}
