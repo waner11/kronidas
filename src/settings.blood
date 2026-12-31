@@ -19,6 +19,8 @@ pub struct Settings {
     pub agent_attention: bool
     /// The branch a new task starts from, or empty for the current one. Not every repository has it.
     pub task_branch: str
+    /// Agents that can start a task, besides those Kronidas knows.
+    pub agents: Vec<OwnAgent>
     pub keys: Vec<Binding>
     pub problems: Vec<str>
 }
@@ -27,7 +29,7 @@ pub struct Settings {
 pub struct Unreadable { pub why: str }
 
 pub fn Settings.usual(mac: bool) -> Settings {
-    Settings { theme: ui.terminal.Theme.dark(), dark: true, accent: usual_accent(true), font: "", font_pt: FONT_PT, shell: "", prompt_low: true, agent_attention: true, task_branch: "", keys: usual_keys(mac), problems: [] }
+    Settings { theme: ui.terminal.Theme.dark(), dark: true, accent: usual_accent(true), font: "", font_pt: FONT_PT, shell: "", prompt_low: true, agent_attention: true, task_branch: "", agents: [], keys: usual_keys(mac), problems: [] }
 }
 
 fn usual_accent(dark: bool) -> ui.terminal.Srgb {
@@ -52,6 +54,7 @@ pub fn Settings.parse(text: str, mac: bool) -> Settings fails { Unreadable } {
         else if e.key == "font_size" { s.read_size(e.value) }
         else if e.key == "task_branch" { s.task_branch = s.read_text("task_branch", e.value) }
         else if e.key == "agent_attention" { s.read_attention(e.value) }
+        else if e.key == "agents" { s.read_agents(e.value) }
         else { s.problems.push("${e.key}: there is no such setting") }
     }
     s
@@ -195,6 +198,39 @@ fn Settings.read_keys(mut s: Settings, v: toml.Value, mac: bool) {
     s.keys = move own
 }
 
+/// One agent for each line of the section, in the order of the file. A notice is one line, so a name
+/// that cannot be one is not repeated in it.
+fn Settings.read_agents(mut s: Settings, v: toml.Value) {
+    let .Table { entries } = v else {
+        s.problems.push("agents: this has to be an [agents] section")
+        return
+    }
+    let taken: Vec<str> = [std.text.lower(Agent.Claude.title()), std.text.lower(Agent.Codex.title()), std.text.lower(ONLY_SHELL)]
+    for e in entries {
+        let name = e.key.trim()
+        if without_blanks(name).is_empty() {
+            s.problems.push("agents: an agent has no name")
+        } else if !is_agent_name(name) {
+            s.problems.push("agents: a name has at most 40 letters, in one line")
+        } else if e.value is .Str { v: command } {
+            let low = std.text.lower(name)
+            if taken.any({ other => other == low }) {
+                s.problems.push("agents.$name: there is already an agent with this name")
+            } else {
+                let agent = own_agent(name, command, std.os.target() is .Windows) catch { BadAgent { why } => {
+                    s.problems.push("agents.$name: $why")
+                    continue
+                } }
+                // Only a good one keeps its name from those after it.
+                taken.push(move low)
+                s.agents.push(move agent)
+            }
+        } else {
+            s.problems.push("agents.$name: this has to be text in quotes")
+        }
+    }
+}
+
 priv const TEMPLATE: str = r##"# Kronidas settings. Changes apply when this file is saved.
 # A line that starts with # is off: delete the # to use it.
 
@@ -226,6 +262,11 @@ priv const TEMPLATE: str = r##"# Kronidas settings. Changes apply when this file
 #accent = "<ACCENT>"
 # The 16 colors programs use: black, red, green, yellow, blue, magenta, cyan, white, then bright.
 #palette = [<PALETTE>]
+
+[agents]
+# Other agents for new tasks: a name, and the command that starts it. {task} is what you write in the box.
+# A path of Windows goes between single quotes: 'C:\Tools\agent.exe {task}'.
+#"OpenCode" = "opencode --prompt {task}"
 
 [keys]
 # One shortcut, a list such as ["ctrl+shift+t", "f2"], or [] for none.

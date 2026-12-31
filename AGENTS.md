@@ -59,6 +59,9 @@ does.
   `session.json`, except for its first words, which are the name of the tab. `task_agent.blood` says where
   it cannot be handed over. After touching its commands, or when a shell or an agent is upgraded, try
   awkward texts from each shell, and `/help` and `exit` in both agents in their interactive mode.
+- The options of an agent of the settings are typed between `"`, so a sign that a shell reads there
+  stays refused in `own_agent.blood`. Only `settings.toml` adds an agent, and none of its options is
+  dropped. After touching its commands, try them from each shell, with an empty text too.
 - An agent starts for a task only by Enter in the box, with no option added. On its own account
   Kronidas never sends a key to a running one: only what the person types or pastes reaches it.
 - `session.json` is not trusted: `session.blood` checks every number and index, and shells are matched

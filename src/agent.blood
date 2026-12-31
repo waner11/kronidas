@@ -28,6 +28,35 @@ pub fn agent_named(text: str) -> Option<Agent> {
     }
 }
 
+/// Who starts a task: an agent whose sessions Kronidas reads, or one of the settings, by its name there.
+@derive(Eq, Show) pub enum Starter { Known(Agent), Own(str) }
+
+/// What the person calls it.
+pub fn Starter.title(s: Starter) -> str {
+    match s {
+        .Known(agent) => agent.title(),
+        .Own(name) => name.clone(),
+    }
+}
+
+/// An agent of the settings can be called `claude` too, so its name is marked.
+priv const OF_SETTINGS: str = "settings:"
+
+/// How the session file names it.
+pub fn Starter.saved(s: Starter) -> str {
+    match s {
+        .Known(agent) => agent.program(),
+        .Own(name) => "$OF_SETTINGS$name",
+    }
+}
+
+pub fn starter_named(text: str) -> Option<Starter> {
+    if agent_named(text) is .Some(agent) { return .Some(.Known(agent)) }
+    if !text.starts_with(OF_SETTINGS) { return .None }
+    let name = text[OF_SETTINGS.len()..text.len()].clone()
+    if is_agent_name(name) { .Some(.Own(move name)) } else { .None }
+}
+
 pub struct AgentSession {
     pub agent: Agent
     /// Not a text, because it goes into a command: this type holds two numbers and nothing else.

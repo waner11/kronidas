@@ -1,0 +1,109 @@
+namespace kronidas
+
+/// Why `command` is no agent, or nothing when it is one.
+priv fn why_bad(command: str, windows: bool) -> str {
+    let _ = own_agent("Mine", command, windows) catch { BadAgent { why } => { return why } }
+    ""
+}
+
+/// The program and the options of `command`, one after another, or why there are none.
+priv fn parts_of_command(command: str) -> Vec<str> {
+    let a = own_agent("Mine", command, true) catch { BadAgent { why } => { return [why] } }
+    let out: Vec<str> = [a.program.clone()]
+    for option in a.options { out.push(option.clone()) }
+    move out
+}
+
+test "a command is split where its quotes say" {
+    try {
+        let a = own_agent("My agent", "myagent --model \"gpt 5\" '--x=a b' {task}", true)?
+        assert a.name == "My agent" && a.program == "myagent"
+        assert a.options == ["--model", "gpt 5", "--x=a b", "{task}"]
+        assert a.takes_task()
+        let empty = own_agent("Mine", "mine --chat", true)?
+        assert !empty.takes_task()
+    } catch { BadAgent { .. } => assert false }
+    assert parts_of_command("another") == ["another"]
+    assert parts_of_command("x my\"a b\"c") == ["x", "mya bc"]
+    assert parts_of_command("  x  \t --a \t") == ["x", "--a"]
+    assert parts_of_command("x \"it's\"") == ["x", "it's"]
+    assert parts_of_command("x \"--p=\"{task}") == ["x", "--p={task}"]
+    assert parts_of_command("C:\\Tools\\a.exe --dir C:\\x") == ["C:\\Tools\\a.exe", "--dir", "C:\\x"]
+}
+
+test "a command that no shell takes exactly is refused, with the reason" {
+    let long = "a ${"b".repeat(998)}"
+    let place = "the program has to be a name or a whole path"
+    for windows in [true, false] {
+        for (why, commands) in [
+            // Bytes count, not letters.
+            ("the command is longer than 1,000 bytes", ["${long}b", "$long$$ \"", "a ${"ñ".repeat(500)}"].to_vec())
+            ("a quote is not closed", ["x \"a", "x it's", "x $$ 'a\"", "x {task} {task} 'a"].to_vec())
+            ("this has to be the command that starts the agent", ["", " \t "].to_vec())
+            ("{task} can be there once, alone or at the end of an option", [
+                "{task}", "x{task} --a", "x {task} {task}", "x --a={task}{task}", "x --x={task}y", "x {task} {task} $$", "./x {task}y", "x --d=/{task}y"
+            ].to_vec())
+            ("a word of the command is empty", ["x \"\"", "'' x", "x '' $$"].to_vec())
+            ("a word cannot end in \\ or have \\\\", ["x a\\", "x \"C:\\my dir\\\"", "x a\\\\b", "x $$\\", "\\\\server\\x"].to_vec())
+            ("$$ cannot be in a command", ["x $$ ''", "./$$x"].to_vec())
+            ("the program has to be a name or a whole path", ["./x", "tools/x", "../x", "~/x", ".\\x", "\\x"].to_vec())
+        ] {
+            for command in commands { assert why_bad(command, windows) == why }
+        }
+        for sign in ["$$", "`", "%", "!", "^", "&", "|", "<", ">", "“", "”", "‘", "’", "–", "…", "€", "🙂"] {
+            assert why_bad("x a${sign}b", windows) == "$sign cannot be in a command"
+            assert why_bad("x \"a $sign\"", windows) == "$sign cannot be in a command"
+        }
+        assert why_bad("x 'a\"b'", windows) == "\" cannot be in a command"
+        let hidden: [u32] = [1, 27, 127, 0x9B, 0x202E, 0xAD, 0x200B, 0x200D, 0x2060]
+        for c in hidden { assert why_bad("x a${std.text.from_scalar(c)}b", windows) == "a hidden character cannot be in a command" }
+        let blanks: [u32] = [9, 10, 13, 0xA0, 0x2028, 0x3000]
+        for c in blanks { assert why_bad("x 'a${std.text.from_scalar(c)}b'", windows) == "a hidden character cannot be in a command" }
+        for command in [
+            long.clone(), "x --x={task}", "x \"a\"", "x ñ", "ñandú 日本", "x a\\b", "x \"it's #'()*+,-./09:;=?@AZ[]_az{}~\""
+        ] { assert why_bad(command, windows) == "" }
+    }
+    for command in ["\"C:/a b/x.exe\"", "C:\\Tools\\x.exe"] {
+        assert why_bad(command, true) == ""
+        assert why_bad(command, false) == place
+    }
+    for command in ["/opt/x", "//server/x", "C:x/y"] { assert why_bad(command, true) == place }
+    assert why_bad("/opt/x", false) == ""
+}
+
+test "an option with the task in it has no path" {
+    for windows in [true, false] {
+        for option in ["--dir=C:\\{task}", "--dir=C:\\x{task}", "--x/{task}", "--x=a/b{task}", "\\{task}", "--d=$$/{task}"] {
+            assert why_bad("x $option", windows) == "an option with {task} in it cannot have / or \\"
+        }
+        for options in ["--dir C:\\x {task}", "--dir /x {task}", "--x: {task}", "--x:{task}"] { assert why_bad("x $options", windows) == "" }
+    }
+}
+
+test "an option of the person is never lost with the task" {
+    for (command, alone) in [
+        ("x --chat -v", ["--chat", "-v"].to_vec())
+        ("x", [])
+        ("x --a --prompt={task} --b", ["--a", "--prompt=", "--b"].to_vec())
+        ("x --read-only {task}", ["--read-only", ""].to_vec())
+        ("x -- {task}", ["--", ""].to_vec())
+        ("x --model x {task}", ["--model", "x"].to_vec())
+        ("x {task} --last", ["--last"].to_vec())
+        ("x run {task}", ["run"].to_vec())
+    ] {
+        try {
+            assert own_agent("Mine", command, true)?.options_alone() == alone
+        } catch { BadAgent { .. } => assert false }
+    }
+}
+
+test "a name of an agent is one short line" {
+    assert is_agent_name("ñ".repeat(40)) && !is_agent_name("ñ".repeat(41))
+    // An accent of its own is part of the letter before it.
+    assert is_agent_name("e${std.text.from_scalar(0x301)}".repeat(40))
+    for name in ["a", "My agent", "日本", "settings:x"] { assert is_agent_name(name) }
+    for name in ["", " ", " a", "a ", "a\nb", "a\r\nb", "a\tb"] { assert !is_agent_name(name) }
+    assert !is_agent_name(std.text.from_scalar(0xA0).repeat(2))
+    let hidden: [u32] = [0, 31, 127, 159, 0x2028, 0x2029]
+    for c in hidden { assert !is_agent_name("a${std.text.from_scalar(c)}b") }
+}

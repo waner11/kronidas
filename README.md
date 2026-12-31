@@ -266,7 +266,7 @@ in the shell or run, and no agent gets it.
 also in `/opt/homebrew/bin` and `/usr/local/bin`. On Windows that is an `.exe` or a `.cmd`. With WSL as
 your usual shell, also through the `bash.exe` of Windows, it offers only the shell. Choose with a click,
 or with the arrows or Space. Kronidas remembers the one you chose when you press Enter, also if git then
-fails, and the first time it is only the shell.
+fails, and the first time it is only the shell. You can also add [other agents](#other-agents).
 
 With an agent, the box has two more things to fill. *Task* is what you want done, and *Name* is made
 from its first words, up to 40 letters, until you change it. Press Enter, and the agent starts in the
@@ -312,6 +312,47 @@ change your usual shell after Enter:
 - A `.cmd` with a text that has `"`, `%` or `!` or ends in `\`, or whose own path has `"`, `%` or `!`.
 - A text that is too long: more than 15,000 bytes, or 7,500 in Command Prompt or for a `.cmd`. The space
   before it counts, and in Command Prompt and Windows PowerShell each `"` counts twice.
+
+### Other agents
+
+Add an agent in the [settings](#settings) with a name and the command that starts it:
+
+```toml
+[agents]
+"OpenCode" = "opencode --prompt {task}"
+"My agent" = "myagent --chat"
+```
+
+*Start with* shows them after Claude Code and Codex, by the name you gave them, up to 40 letters. With
+more than three choices, an arrow on each side shows the others.
+
+- `{task}` stands for what you write in *Task*. Put it once, alone or at the end of an option, and then
+  with no `/` or `\` in that option. As with the other agents, the text goes in a variable, never in what
+  Kronidas types, and the options count toward its length.
+- Without `{task}` the agent opens empty, and the box says `Opens empty:` and
+  `Its command in the settings has no {task}.`
+- When no text is sent, no option is dropped: `--prompt {task}` gives `--prompt` an empty text, and
+  `--prompt={task}` becomes `--prompt=`. A `{task}` alone that follows no option with `-` is left out.
+- Spaces split the command into words. `"` or `'` keep one together. A path of Windows goes in a text
+  between single quotes, as in `'"C:\My tools\agent.exe" {task}'`.
+- No word can be empty, end in `\`, or have `\\`, `$`, `%`, `!`, `^`, `&`, `|`, `<`, `>`, a backtick, a `"`
+  inside it, a hidden character, or a sign outside ASCII that is not a letter or a digit. When you need
+  one, put the command in a script of your own.
+- The program is a name, looked for in the folders above, or a whole path. On Windows that is an `.exe`,
+  a `.cmd` or a `.bat`. A file that an option names, as in `python agent.py`, is looked for in the new
+  folder, which has what the repository has: write its whole path.
+- An agent shows even when its program is not found. The box then says so, and Enter makes nothing.
+- A tab has a mark for one of these agents only if the agent reports its state with
+  [OSC 7501](https://www.superlogical.com/rex/docs/build/program-status). The search does not find or
+  resume the sessions of other agents.
+- The options are typed in the shell, so they stay on the screen and in its history: put no keys there.
+- In fish on Windows, or a shell Kronidas does not know, an agent starts only when its program and
+  options have nothing but ASCII letters, digits and `-_./:=`.
+- Git Bash changes an option that starts with `/`, or has such a path after `=`, into a Windows path.
+  With it, or another bash, zsh or sh on Windows, a `.cmd` in a folder with a space cannot take an option
+  that is empty or has a space.
+- The limits of a `.cmd` are those of a `.bat` too.
+- Only your `settings.toml` adds agents. Nothing in a repository does.
 
 ## Worktrees
 
@@ -396,6 +437,9 @@ task_branch = "main"          # new tasks start here, or from the current branch
 background = "#fdf6e3"
 accent = "#cb4b16"
 
+[agents]                      # more agents for new tasks
+"OpenCode" = "opencode --prompt {task}"
+
 [keys]
 new_tab = ["ctrl+shift+t", "f2"]
 copy = "ctrl+c"               # with nothing to copy it still stops the running program
@@ -410,6 +454,8 @@ The light theme, with its usual colors:
 - Changes apply about a second after you save, except the shell, which is for new tabs.
 - A setting Kronidas cannot use keeps its usual value, and a notice in the corner says which one and why.
   If the file cannot be read as TOML at all, the settings in use stay.
+- An [agent](#other-agents) that Kronidas cannot use is left out, and the notice says why. The same name
+  written twice makes the whole file unreadable as TOML.
 - A shortcut needs Ctrl, Alt or Cmd, unless it is a function key, or Shift with a key such as Insert.
   Giving it to one action takes it from any other.
 - `new_group` is the shortcut that puts the open tab in a new group. The button beside **+** opens a new
@@ -434,10 +480,10 @@ changing them. WSL, sh and shells reached over SSH have no blocks unless they se
 
 One file, `kronidas/session.json`, in `%LOCALAPPDATA%` on Windows and in `$XDG_STATE_HOME` or
 `~/.local/state` elsewhere. It holds tab and group names, folders, shell names, the window's look
-and the agent you last chose for a [new task](#new-tasks). It never holds what was on the screen or
-what you typed, other than those names, and running programs do not come back. It does not hold the
-state of programs either, and nothing about worktrees: that is read from the folders again. Delete it to
-start over.
+and the agent you last chose for a [new task](#new-tasks), by its name if it is one from your
+settings. It never holds what was on the screen or what you typed, other than those names, and running
+programs do not come back. It does not hold the state of programs either, and nothing about worktrees:
+that is read from the folders again. Delete it to start over.
 
 In each worktree it makes, Kronidas leaves a file `kronidas` where git keeps what belongs to that
 worktree alone, outside the folder you work in. It is how Kronidas knows which ones it may offer to
@@ -491,7 +537,8 @@ Blood is pre-alpha and changes without notice, so `package.blood` pins the exact
 | `src/picker.blood` | The box of the command palette and the search: what it lists, how typing narrows it and its keys |
 | `src/task.blood` | The names of a new task, its branch and its folder, and the branch it starts from |
 | `src/task_box.blood` | The box of a new task: who starts it, its fields, its keys and what it says |
-| `src/task_agent.blood` | Which agents are installed, the command that starts one with a task, and when a task is not sent |
+| `src/own_agent.blood` | Reading an agent of the settings: its name and its command |
+| `src/task_agent.blood` | Which agents are installed, with those of the settings, the command that starts one with a task, and when a task is not sent |
 | `src/git.blood` | Runs git in a thread: reads a repository, makes a worktree or undoes one, says what deleting one would lose, deletes it and counts its changed files |
 | `src/worktree.blood` | Whether a folder is in a worktree, on which branch, and whether Kronidas made it |
 | `src/tree_watch.blood` | The thread that reads that for the folders of the panes |

@@ -423,8 +423,11 @@ fn App.use_settings(mut app: App, move next: Settings) needs { std.sys.Env, std.
     app.model.search_key = if opens.is_empty() { "" } else { opens[0].clone() }
     let (shells, found) = find_shells(app.settings.shell)
     app.shells = move shells
-    let first = app.shells[0].clone()
-    app.in_task({ mut b => b.use_shell(first) })
+    // Only an open box needs the agents, and looking for them reads the disk.
+    if app.model.task is .Some {
+        let starters = app.starters()
+        app.in_task({ mut b => b.use_starters(starters) })
+    }
     app.model.menu = .None
     // Closing the box here would send what is being typed in it to the shell.
     let open = std.mem.replace(mut app.model.picker, .None)
@@ -787,10 +790,21 @@ fn App.command(mut app: App, c: Command) needs { std.sys.Env, std.sys.Fs, std.sy
         app.in_task({ mut b => b.go_to(field) })
         return
     }
-    if c is .TaskAgent(agent) {
+    if c is .TaskAgent(place) {
         app.in_task({ mut b =>
-            b.choose_agent(agent)
-            b.go_to(if agent is .Some(_) { .Task } else { .Name })
+            let choices = b.choices()
+            if place < choices.len() {
+                let next: TaskField = if choices[place] is .Some(_) { .Task } else { .Name }
+                b.choose_agent(choices[place].clone())
+                b.go_to(next)
+            }
+        })
+        return
+    }
+    if c is .TaskTurn(forward) {
+        app.in_task({ mut b =>
+            b.go_to(.Agent)
+            b.turn_choice(forward)
         })
         return
     }
@@ -842,7 +856,7 @@ fn App.command(mut app: App, c: Command) needs { std.sys.Env, std.sys.Fs, std.sy
             app.model.menu = .Some(Menu { x: app.x, y: app.y, items: move items })
         }
         .NewTask => { if !removing && app.drag is .None { app.open_task(active, focused, cwd) } }
-        .TaskAgent(_) | .TaskField(_) | .TaskBranch(_) | .CloseChoice(_) => {}
+        .TaskAgent(_) | .TaskTurn(_) | .TaskField(_) | .TaskBranch(_) | .CloseChoice(_) => {}
         .ToggleStrip => {
             app.model.strip = if app.model.strip == .Vertical { .Horizontal } else { .Vertical }
             app.model.scroll = 0
@@ -1054,9 +1068,9 @@ fn codex_home_here() -> Option<str> needs { std.sys.Env, std.sys.Fs } {
     full_codex_home(std.sys.Env.var("CODEX_HOME") ?? "", std.os.target() is .Windows)
 }
 
-/// What a shell needs besides its own variables so that `agent` finds its files in any folder.
-fn agent_home(agent: Agent) -> Vec<(str, str)> needs { std.sys.Env, std.sys.Fs } {
-    if agent is .Codex && codex_home_here() is .Some(full) { [("CODEX_HOME", full)] } else { [] }
+/// What a shell needs besides its own variables so that Codex, when `codex`, finds its files in any folder.
+fn agent_home(codex: bool) -> Vec<(str, str)> needs { std.sys.Env, std.sys.Fs } {
+    if codex && codex_home_here() is .Some(full) { [("CODEX_HOME", full)] } else { [] }
 }
 
 fn App.stop_sessions(mut app: App) {
@@ -1123,7 +1137,7 @@ fn App.resume_sessions(mut app: App, now: u64) needs { DesktopSys, std.sys.Env, 
                     else if due is .Type && !surely_in(cwd, folder, windows, temp, { path => on_network_drive(path) }) { "Your shell went to another folder when it started." }
                     else { "" }
                 if !why.is_empty() {
-                    app.not_started(app.resumed[i].agent, app.resumed[i].name.clone(), why)
+                    app.not_started(app.resumed[i].agent.clone(), app.resumed[i].name.clone(), why)
                     app.dirty = true
                     due = .Over
                 }
@@ -1136,9 +1150,9 @@ fn App.resume_sessions(mut app: App, now: u64) needs { DesktopSys, std.sys.Env, 
         if due is .Type {
             let line = "${app.resumed[i].command}\r"
             app.send(pane, std.bytes.of_str(line))
-            let (agent, name, unsent) = (app.resumed[i].agent, app.resumed[i].name.clone(), app.resumed[i].unsent.clone())
+            let (agent, name, unsent) = (app.resumed[i].agent.clone(), app.resumed[i].name.clone(), app.resumed[i].unsent.clone())
             if !unsent.is_empty() {
-                app.notice_failure("${agent.title()} opened empty in \"$name\".", unsent, "")
+                app.notice_failure("${agent.title()} opened empty in \"$name\".", in_lines(unsent, app.model.notice_letters()), "")
                 app.dirty = true
             }
         }
@@ -1156,13 +1170,13 @@ fn App.resume_sessions(mut app: App, now: u64) needs { DesktopSys, std.sys.Env, 
         .Gone => app.model.notice = [FOLDER_GONE]
         .Here(at) => {
             let (_, pane) = app.model.ws.add_tab(.None)
-            app.start_pane(pane, 0, at, agent_home(chosen.agent))
+            app.start_pane(pane, 0, at, agent_home(chosen.agent is .Codex))
             let cwd = if app.model.pane(pane) is .Some(p) { app.model.panes[p].cwd.clone() } else { "" }
             match opened_in(app.running_index(pane) is .Some(_), cwd, at) {
                 .ThatFolder => {
                     let kind: ShellKind = if app.model.pane(pane) is .Some(p) { app.model.panes[p].kind } else { .Other }
                     let command = resume_command(chosen.agent, chosen.id, kind)
-                    app.resumed.push(Resumed { agent: chosen.agent, id: .Some(chosen.id), pane, folder: at, command, name: "", unsent: "", step: .Waiting { since: now } })
+                    app.resumed.push(Resumed { agent: .Known(chosen.agent), id: .Some(chosen.id), pane, folder: at, command, name: "", unsent: "", step: .Waiting { since: now } })
                 }
                 .AnotherFolder => app.model.notice = [FOLDER_GONE]
                 // The pane says so itself.
@@ -1176,11 +1190,15 @@ fn App.resume_sessions(mut app: App, now: u64) needs { DesktopSys, std.sys.Env, 
 
 priv const NO_THREAD: str = "The system could not start git."
 
+/// What a box of a new task can start its task with, as of now.
+fn App.starters(app: App) -> Starters needs { std.sys.Env, std.sys.Fs } {
+    Starters { agents: installed_agents(app.settings.agents), shell: app.shells[0].clone(), windows: std.os.target() is .Windows }
+}
+
 /// Opens the box at once, so that nothing typed next goes to the shell. git reads the repository of
 /// `folder` meanwhile.
 fn App.open_task(mut app: App, tab: TabId, pane: PaneId, folder: str) needs { std.sys.Env, std.sys.Fs } {
-    let starters = Starters { agents: installed_agents(), shell: app.shells[0].clone(), windows: std.os.target() is .Windows }
-    let b = TaskBox.new(tab, app.settings.task_branch, starters, app.model.agent)
+    let b = TaskBox.new(tab, app.settings.task_branch, app.starters(), app.model.agent)
     if app.model.pane(pane) is .Some(p) && is_wsl(app.model.panes[p].shell) { b.refused = "Kronidas cannot start a task from WSL." }
     else if !can_look_in(folder, std.os.target() is .Windows) { b.refused = "Kronidas cannot start a task in a network folder." }
     else { app.look_in = .Some(folder.clone()) }
@@ -1212,23 +1230,24 @@ fn Making.stop(move m: Making) -> std.sys.Thread<()> {
     work.stop()
 }
 
-fn App.notice_failure(mut app: App, what: str, why: str, left: str) {
+fn App.notice_failure(mut app: App, what: str, why: Vec<str>, left: str) {
     // First, because a notice shows only its first lines and another task can have left some.
-    let lines = [what.clone(), why.clone()].to_vec()
+    let lines = [what.clone()].to_vec()
+    for line in why { lines.push(line.clone()) }
     if !left.is_empty() { lines.push("Left behind: $left") }
     for line in app.model.notice { lines.push(line.clone()) }
     app.model.notice = move lines
 }
 
-fn App.not_started(mut app: App, agent: Agent, name: str, why: str) {
-    app.notice_failure("${agent.title()} was not started in \"$name\".", why, "")
+fn App.not_started(mut app: App, agent: Starter, name: str, why: str) {
+    app.notice_failure("${agent.title()} was not started in \"$name\".", in_lines(why, app.model.notice_letters()), "")
 }
 
 /// Says why there is no task, in the box if it is still open. The repository is read again, because
 /// its branches and folders can have changed since the box opened.
 fn App.task_failed(mut app: App, name: str, why: str, left: str, shown: bool) {
     if !shown {
-        app.notice_failure("The task \"$name\" was not made.", why, left)
+        app.notice_failure("The task \"$name\" was not made.", [why.clone()].to_vec(), left)
         return
     }
     app.in_task({ mut b => b.failed(why, left) })
@@ -1281,16 +1300,18 @@ fn App.follow_tasks(mut app: App, now: u64) needs { std.sys.Env, std.sys.Fs, std
                 let (_, pane) = app.model.ws.add_task(from, name, repository, shown)
                 let folder = if std.os.target() is .Windows { path.replace("/", "\\") } else { path }
                 if agent is .Some(wanted) {
-                    let who = wanted.program.agent
-                    // The settings can have changed the first shell since the box was open.
-                    if app.shells[0].is_wsl() {
+                    let who = wanted.program.who.clone()
+                    let windows = std.os.target() is .Windows
+                    let why = not_started_why(wanted.program, app.shells[0], windows)
+                    if !why.is_empty() {
                         app.start_pane(pane, 0, folder)
-                        app.not_started(who, name, "The first shell is WSL now.")
+                        app.not_started(who, name, why)
                     } else {
                         // In full, as the pane has it, or a link in the path would pass for another folder.
                         let at = start_folder(folder, "")
-                        let start = AgentStart.of(wanted, app.shells[0], std.os.target() is .Windows)
-                        let more = agent_home(who)
+                        let codex = is_codex(wanted.program)
+                        let start = AgentStart.of(wanted, app.shells[0], windows)
+                        let more = agent_home(codex)
                         for one in start.env { more.push(one.clone()) }
                         app.start_pane(pane, 0, at, more)
                         let cwd = if app.model.pane(pane) is .Some(p) { app.model.panes[p].cwd.clone() } else { "" }
@@ -1427,7 +1448,7 @@ fn App.not_removed(mut app: App, tab: TabId, top: str, why: str, left: str) {
     if app.model.closing is .Some(b) && b.tab == tab { app.leave_close_box() }
     let folder = folder_words(top)
     // The line of the notice is short, and the whole path would push out what is wrong.
-    app.notice_failure("T${folder[1..folder.len()]} was not deleted.", why.replace(top, file_name(top)), left)
+    app.notice_failure("T${folder[1..folder.len()]} was not deleted.", [why.replace(top, file_name(top))].to_vec(), left)
     app.dirty = true
 }
 
@@ -1924,7 +1945,7 @@ fn App.key(mut app: App, ev: ui.engine.HostEvent) needs { std.sys.Env, std.sys.F
             .Stay => {}
             .Close => app.close_task()
             .Make(task) => {
-                if app.model.task is .Some(b) && b.picked { app.model.agent = b.agent }
+                if app.model.task is .Some(b) && b.picked { app.model.agent = b.agent.clone() }
                 app.to_make.push((move task, true))
             }
         }

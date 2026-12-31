@@ -10,7 +10,7 @@ pub enum ResumeStep {
 
 /// A session or a task whose command goes into a shell.
 pub struct Resumed {
-    pub agent: Agent
+    pub agent: Starter
     /// The session it opens again, or nothing for a new task.
     pub id: Option<std.Uuid>
     pub pane: PaneId
@@ -62,7 +62,7 @@ priv fn latest_mark(t: vt.Terminal) -> Option<u64> {
 
 /// The pane where that session is waiting or running.
 pub fn resumed_in(all: [Resumed], agent: Agent, id: std.Uuid) -> Option<PaneId> {
-    for i in 0..all.len() { if all[i].agent == agent && all[i].id == .Some(id) { return .Some(all[i].pane) } }
+    for i in 0..all.len() { if all[i].agent == .Known(agent) && all[i].id == .Some(id) { return .Some(all[i].pane) } }
     .None
 }
 

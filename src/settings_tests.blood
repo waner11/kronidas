@@ -149,6 +149,7 @@ test "a shortcut is written as a person reads it" {
 test "no settings mean the usual ones" {
     let s = Settings.parse("", false)?
     assert s.problems.is_empty() && s.dark && s.font.is_empty() && s.shell.is_empty() && s.font_pt == FONT_PT && s.keys == usual_keys(false)
+    assert s.agents.is_empty()
 }
 
 test "settings are read" {
@@ -224,13 +225,16 @@ test "the file made for a new person says what the usual settings are" {
     for mac in [false, true] {
         let text = settings_template(mac, !mac)
         let off = Settings.parse(text, mac)?
-        assert off.problems.is_empty() && off.keys == usual_keys(mac)
+        assert off.problems.is_empty() && off.keys == usual_keys(mac) && off.agents.is_empty()
+        assert (text.find("\n[agents]\n") ?? text.len()) < (text.find("\n[keys]\n") ?? 0)
         assert text.contains("#prompt = \"bottom\"") && text.contains("#agent_attention = true")
         let on = ""
         for row in text.split("\n") { on = if row.starts_with("#") && !row.starts_with("# ") { "$on${row[1..row.len()]}\n" } else { "$on$row\n" } }
         let s = Settings.parse(on, mac)?
         assert s.problems.is_empty() && s.theme == ui.terminal.Theme.dark() && s.accent == usual_accent(true) && s.font_pt == FONT_PT
         assert !s.font.is_empty() && !s.shell.is_empty() && s.keys == usual_keys(mac) && s.prompt_low && s.agent_attention
+        assert s.agents.len() == 1 && s.agents[0].name == "OpenCode" && s.agents[0].program == "opencode"
+        assert s.agents[0].options == ["--prompt", "{task}"]
     }
 }
 
@@ -240,4 +244,50 @@ test "the branch a new task starts from is read, and a value that is no text kee
     assert s.task_branch == "main" && s.problems.is_empty()
     let bad = Settings.parse("task_branch = 3", false)?
     assert bad.task_branch == "" && bad.problems.len() == 1
+}
+
+test "agents are read, and a bad one costs nothing else" {
+    let long = "n".repeat(41)
+    let text = "font_size = 15\n[agents]\nOne = \"one --x {task}\"\nTwo = \"two\"\nThree = 3\nFour = \"a $$b\"\n\"\" = \"x\"\n$long = \"x\"\n\"a\\nb\" = \"x\""
+    let s = Settings.parse(text, false)?
+    assert s.font_pt == 15.0 && s.agents.len() == 2
+    assert s.agents[0].name == "One" && s.agents[0].program == "one" && s.agents[0].options == ["--x", "{task}"]
+    assert s.agents[1].name == "Two" && s.agents[1].program == "two" && s.agents[1].options.is_empty()
+    assert s.problems == [
+        "agents.Three: this has to be text in quotes", "agents.Four: $$ cannot be in a command", "agents: an agent has no name"
+        "agents: a name has at most 40 letters, in one line", "agents: a name has at most 40 letters, in one line"
+    ]
+    let flat = Settings.parse("agents = 3\nfont_size = 15", false)?
+    assert flat.agents.is_empty() && flat.font_pt == 15.0 && flat.problems == ["agents: this has to be an [agents] section"]
+    // TOML reads a key with a dot as a section of its own.
+    assert Settings.parse("[agents]\nmy.agent = \"x\"", false)?.problems == ["agents.my: this has to be text in quotes"]
+    let blank = std.text.from_scalar(0xA0)
+    let none = Settings.parse("[agents]\n\" \" = \"x\"\n\"$blank\" = 3", false)?
+    assert none.agents.is_empty() && none.problems == ["agents: an agent has no name", "agents: an agent has no name"]
+    // A name that breaks the line of the notice is not in it, whatever its value is.
+    assert Settings.parse("[agents]\n\"a\\nb\" = 3", false)?.problems == ["agents: a name has at most 40 letters, in one line"]
+    let spaced = Settings.parse("[agents]\n\" My agent \" = \"x\"\n\"${"n".repeat(40)}\" = \"y\"", false)?
+    assert spaced.problems.is_empty() && spaced.agents.len() == 2 && spaced.agents[0].name == "My agent"
+}
+
+test "a name can be there once" {
+    let taken = "there is already an agent with this name"
+    let text = "[agents]\nOne = \"a\"\none = \"b\"\n\" ONE \" = \"a $$\"\ncodex = 3\nCodex = \"a $$\"\n\"CLAUDE CODE\" = \"c\"\n\"only the shell\" = \"d\"\nBad = \"\"\nbad = \"e\"\nClaude = \"f\""
+    let s = Settings.parse(text, false)?
+    assert s.problems == [
+        "agents.one: $taken", "agents.ONE: $taken", "agents.codex: this has to be text in quotes", "agents.Codex: $taken"
+        "agents.CLAUDE CODE: $taken", "agents.only the shell: $taken", "agents.Bad: this has to be the command that starts the agent"
+    ]
+    let names: Vec<str> = []
+    for a in s.agents { names.push("${a.name}=${a.program}") }
+    assert names == ["One=a", "bad=e", "Claude=f"]
+    assert Settings.parse("[agents]\n\"Ñandú\" = \"a\"\n\"ñandÚ\" = \"b\"", false)?.problems == ["agents.ñandÚ: $taken"]
+}
+
+test "the same name twice is no settings file" {
+    let why = try {
+        let _ = Settings.parse("[agents]\nOne = \"a\"\nOne = \"b\"", false)?
+        ""
+    } catch { Unreadable { why } => why }
+    assert why == "line 3: duplicate key"
 }

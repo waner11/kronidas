@@ -348,3 +348,15 @@ test "attention is asked for once, and not later for what happened while the win
         assert !m.asks_attention(in_use, wanting(wanted)) && !m.asks_attention(false, wanting(true))
     }
 }
+
+test "a long reason goes on in the next line, whole" {
+    assert in_lines("", 5).is_empty() && in_lines("one", 5) == ["one"] && in_lines("ab cd", 5) == ["ab cd"]
+    assert in_lines("ab cde", 5) == ["ab", "cde"] && in_lines("ñandú y más", 7) == ["ñandú y", "más"]
+    assert in_lines("a bcdefgh i", 3) == ["a", "bcd", "efg", "h i"]
+    // A letter of Japanese takes the room of two.
+    assert in_lines("日本語 is", 6) == ["日本語", "is"] && in_lines("日本語", 4) == ["日本", "語"]
+    // The longest reason fits the two lines of the box in the smallest window.
+    let why = "From bash.exe, a .cmd in a folder with a space cannot take an option that is empty or has a space."
+    let lines = in_lines(why, letters_in(std.f32.min(TASK_W, WINDOW_MIN_W - 24.0) - 36.0))
+    assert lines.len() == 2 && "${lines[0]} ${lines[1]}" == why
+}

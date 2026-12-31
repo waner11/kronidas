@@ -82,7 +82,7 @@ pub struct Model {
     /// The box of a new task. Never open together with the other one.
     pub task: Option<TaskBox>
     /// Who starts a new task, as last chosen. Nothing is only the shell.
-    pub agent: Option<Agent>
+    pub agent: Option<Starter>
     /// What was last read about the folders of the panes.
     pub trees: Vec<FolderTree>
     /// The box that asks about the folder of a worktree. Never open together with another one.
@@ -637,6 +637,9 @@ fn Model.editing(m: Model, target: RenameTarget) -> Option<str> {
     if m.rename is .Some(r) && r.target == target { .Some("${r.text}▏") } else { .None }
 }
 
+/// How many letters fit in a line of the notice.
+pub fn Model.notice_letters(m: Model) -> u64 { letters_in(std.f32.min(NOTICE_W, m.content().w - 24.0) - 24.0) }
+
 /// Where the notice is, in the lower right corner of the panes.
 pub fn Model.notice_rect(m: Model) -> Option<Rect> {
     if m.notice.is_empty() { return .None }
@@ -660,7 +663,7 @@ fn draw_notice(m: Model, r: Rect, p: Palette, mut v: ui.View<Command>) {
             let text = if i == NOTICE_MOST { "and ${m.notice.len() - NOTICE_MOST} more" } else { m.notice[i].clone() }
             place(mut v, "notice_line", i, Rect { x: 12.0, y: 8.0 + i.to_f32() * NOTICE_ROW, w: r.w - 24.0, h: NOTICE_ROW }, ui.StyleId.none()) { mut v =>
                 v.row("text", ui.Box { h: .Fill, align: .Center }) { mut v =>
-                    v.text("t", ui.tokens.fit(text, ((r.w - 24.0) / 6.75).to_u64(), .Right), ink)
+                    v.text("t", ui.tokens.fit(text, letters_in(r.w - 24.0), .Right), ink)
                 }
             }
         }
@@ -838,9 +841,17 @@ fn draw_kinds(kind: SearchKind, width: f32, other: ui.StyleId, chosen: ui.StyleI
 fn centred_text(mut v: ui.View<Command>, r: Rect, text: str, color: ui.Color) {
     let font = ui.Font.sized(12.0, ui.FACE_REGULAR)
     let ink = v.style(ui.Style { overlay: true, blocks_input: false, color: .Some(color), font })
-    let taken = v.measure_text(text, font)
+    let most = std.f32.max(1.0, r.w / (12.0 * 0.54)).to_u64()
+    let said = ui.tokens.fit(text, most, .Right)
+    let taken = v.measure_text(said, font)
+    // Wide letters, such as those of Japanese, take more than the usual room.
+    while taken > r.w && most > 1 {
+        most -= 1
+        said = ui.tokens.fit(text, most, .Right)
+        taken = v.measure_text(said, font)
+    }
     place(mut v, "title", 0, Rect { x: r.x + (r.w - taken) / 2.0, y: r.y, w: taken, h: r.h }, ui.StyleId.none()) { mut v =>
-        v.row("text", ui.Box { h: .Fill, align: .Center }) { mut v => v.text("t", text, ink) }
+        v.row("text", ui.Box { h: .Fill, align: .Center }) { mut v => v.text("t", said, ink) }
     }
 }
 
@@ -919,14 +930,28 @@ fn draw_task(b: TaskBox, w: f32, h: f32, look: Palette, mut v: ui.View<Command>)
                 task_text(mut v, "label", 0, Rect { x: 10.0, y: 0.0, w: 80.0, h: at.h }, label, if here { look.text } else { look.muted }, false)
                 if one == .Agent {
                     let choices = b.choices()
-                    for k in 0..choices.len() {
+                    let picked: Option<u64> = .None
+                    for k in 0..choices.len() { if choices[k] == b.agent { picked = .Some(k) } }
+                    let (first, shown) = task_choices(choices.len(), picked)
+                    let turns = shown < choices.len()
+                    for k in first..first + shown {
                         let choice = choices[k]
-                        let button = task_choice_rect(k, choices.len(), shape, r.w)
-                        let title = if choice is .Some(agent) { agent.title().clone() } else { "Only the shell" }
+                        let button = task_choice_rect(k - first, shown, shape, r.w, turns)
+                        let title = if choice is .Some(agent) { agent.title() } else { ONLY_SHELL.clone() }
                         let on = choice == b.agent
                         place(mut v, "task_choice", k, Rect { x: button.x - at.x, y: button.y - at.y, ..button }, if on { chosen } else { field }) { mut v =>
-                            v.on_click(.TaskAgent(choice))
+                            v.on_click(.TaskAgent(k))
                             centred_text(mut v, Rect { x: 0.0, y: 0.0, w: button.w, h: button.h }, title, if on { look.text } else { look.muted })
+                        }
+                    }
+                    if turns {
+                        for k in 0..2u64 {
+                            let forward = k == 1
+                            let arrow = task_turn_rect(forward, shape, r.w)
+                            place(mut v, "task_turn", k, Rect { x: arrow.x - at.x, y: arrow.y - at.y, ..arrow }, field) { mut v =>
+                                v.on_click(.TaskTurn(forward))
+                                centred_text(mut v, Rect { x: 0.0, y: 0.0, w: arrow.w, h: arrow.h }, if forward { "›" } else { "‹" }, look.muted)
+                            }
                         }
                     }
                 } else {
@@ -952,9 +977,17 @@ fn draw_task(b: TaskBox, w: f32, h: f32, look: Palette, mut v: ui.View<Command>)
         let (place_line, state_line) = b.lines()
         // The first line can be a reason or what git left instead, and those keep their start.
         let is_place = b.repo is .Some(repo) && place_line.starts_with("${repo.place}/")
+        state_line = state_line.trim()
+        let said = in_lines(state_line, letters_in(r.w - 36.0))
+        // A reason that needs both lines gets them: the fields already say where the folder goes.
+        let both = is_place && said.len() > 1
+        if both {
+            place_line = said[0].clone()
+            state_line = state_line[place_line.len()..state_line.len()].trim()
+        }
         for i in 0..2u64 {
-            let wrong = i == 1 && !b.said.is_empty()
-            task_text(mut v, "task_note", i, Rect { x: 18.0, y: foot + 6.0 + i.to_f32() * 22.0, w: r.w - 36.0, h: 22.0 }, if i == 0 { place_line } else { state_line }, if wrong { look.text } else { look.muted }, i == 0 && is_place)
+            let wrong = (i == 1 || both) && !b.said.is_empty()
+            task_text(mut v, "task_note", i, Rect { x: 18.0, y: foot + 6.0 + i.to_f32() * 22.0, w: r.w - 36.0, h: 22.0 }, if i == 0 { place_line } else { state_line }, if wrong { look.text } else { look.muted }, if i == 0 { is_place && !both } else { both })
         }
     }
 }
@@ -1008,10 +1041,24 @@ fn draw_close(b: CloseBox, w: f32, h: f32, look: Palette, mut v: ui.View<Command
     }
 }
 
+/// How many letters fit in `w`, more or less.
+pub fn letters_in(w: f32) -> u64 { std.f32.max(1.0, w / (12.5 * 0.54)).to_u64() }
+
+/// `text` in lines that fit `most` letters, broken at blanks. Only a word longer than that is cut.
+pub fn in_lines(text: str, most: u64) -> Vec<str> {
+    let out: Vec<str> = []
+    let at = 0u64
+    while !text.is_empty() && at <= text.len() {
+        let line = ui.tokens.next_wrapped_line(text, most, mut at)
+        out.push(text[line.start..line.end].clone())
+    }
+    out
+}
+
 /// One line of the box. One that does not fit loses its start with `keeps_end`, else its end.
 fn task_text(mut v: ui.View<Command>, key: str, id: u64, r: Rect, text: str, color: ui.Color, keeps_end: bool) {
     let ink = v.style(ui.Style { overlay: true, blocks_input: false, color: .Some(color), font: ui.Font.sized(12.5, ui.FACE_REGULAR) })
     place(mut v, key, id, r, ui.StyleId.none()) { mut v =>
-        v.row("text", ui.Box { h: .Fill, align: .Center }) { mut v => v.text("t", ui.tokens.fit(text, std.f32.max(1.0, r.w / (12.5 * 0.54)).to_u64(), if keeps_end { .Left } else { .Right }), ink) }
+        v.row("text", ui.Box { h: .Fill, align: .Center }) { mut v => v.text("t", ui.tokens.fit(text, letters_in(r.w), if keeps_end { .Left } else { .Right }), ink) }
     }
 }
