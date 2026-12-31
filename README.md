@@ -316,10 +316,10 @@ that of the agent.
 - An agent can be a script that looks in `PATH` for the program that runs it, such as `node`. A relative
   folder there, such as `bin` or `.`, is read from the folder of the new tab, so a repository can have a
   `node` of its own started, and that program gets the text of the task. To avoid it, have only whole
-  paths in `PATH`, also in what the start-up files of your shell add. On Linux and macOS, and in Git Bash,
-  an empty part of `PATH`, as in `:/usr/bin`, counts as a relative folder. This holds for the
+  paths in `PATH`, also in what the start-up files of your shell add. This holds for the
   [agents of the settings](#other-agents) too, and for a resumed session, where that program gets the id
-  of the session.
+  of the session. On Linux and macOS, and in Git Bash, an empty part of `PATH`, as in `:/usr/bin`, counts
+  as a relative folder.
 - If you type or paste in the new tab before the agent starts, it is not started. It is not started
   either when the folder is gone, when your shell goes to another folder as it starts, when it shows no
   prompt in 30 seconds, or when by the time the folder is ready your usual shell is WSL or one where the
