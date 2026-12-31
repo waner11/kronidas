@@ -484,6 +484,26 @@ test "the box says what an own agent cannot do" {
     }
 }
 
+test "the box says when the shell would change the path of a .cmd" {
+    let enter = ui.engine.HOST_KEY_ENTER
+    let shim = AgentProgram { who: .Known(.Claude), path: "C:\\R&D\\claude.cmd" }
+    let mine = agent_of("mine --chat", "C:\\R&D\\mine.bat", true)
+    for (agent, name) in [(shim, "Claude Code"), (mine, "My agent")] {
+        let b = if agent.own is .Some(_) { own_box([agent.clone()], "bash.exe") } else { TaskBox.new(TabId { raw: 1 }, "", starters_of([agent.clone()], "bash.exe"), .Some(agent.who.clone())) }
+        if agent.own is .None { b.ready(repository_with(REFS, ["old"])) }
+        let refused = "From bash.exe, the .cmd of $name cannot start with & in its path."
+        assert b.lines().1 == refused && b.said == ""
+        b.write("Fix it")
+        assert press(mut b, enter) is .Stay && !b.making && b.said == refused
+        b.use_starters(starters_of([agent.clone()], "pwsh.exe"))
+        assert b.said == "" && b.problem() == ""
+        b.use_starters(starters_of([agent.clone()], "bash.exe"))
+        assert b.lines().1 == refused && press(mut b, enter) is .Stay
+        b.use_starters(starters_of([agent.clone()], "pwsh.exe"))
+        assert press(mut b, enter) is .Make(_)
+    }
+}
+
 test "a choice counts when the person made it" {
     let kept = box_for([.Claude, .Codex], .Some(.Codex))
     assert press(mut kept, ui.engine.HOST_KEY_ENTER) is .Make(_) && !kept.picked
