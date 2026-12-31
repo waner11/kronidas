@@ -314,8 +314,8 @@ that of the agent.
 - On Windows, an agent that is a `.cmd` starts only when its path has no sign that Windows would read there:
   `!` in Command Prompt, two `%` in any other shell, and in one that is not PowerShell either, such as Git
   Bash, also `&` or `^`, or, when the path has no plain space, one of `(),;=` or another blank, such as the
-  wide space of Japanese. The box says why here too, and Enter makes nothing. From Git Bash, such a path can
-  make Windows run a file of the repository in place of the agent.
+  wide space of Japanese. The box says why here too, and Enter makes nothing: from Git Bash, Windows
+  could otherwise run a file of the repository in place of the agent.
 - An agent can be a script that looks in `PATH` for the program that runs it, such as `node`. A relative
   folder there, such as `bin` or `.`, is read from the folder of the new tab, so a repository can have a
   `node` of its own started, and that program gets the text of the task. To avoid it, have only whole
