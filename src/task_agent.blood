@@ -270,6 +270,22 @@ pub fn AgentStart.of(wanted: AgentTask, shell: Shell, windows: bool) -> AgentSta
     AgentStart { command, env, unsent }
 }
 
+/// The sign in `path` that keeps `shell` from starting that file, or nothing. Command Prompt runs a batch
+/// file for any shell, and reads the path again before it does.
+priv fn lost_sign(path: str, shell: Shell, windows: bool) -> str {
+    if !windows || !is_batch(path) { return "" }
+    let handing = handing_of(shell, windows)
+    // Its command lets variables stand between `!`, and the file then misses them in the path of its own folder.
+    if handing is .CommandPrompt { return if path.contains("!") { "!" } else { "" } }
+    if path.split("%").len() > 2 { return "%" }
+    if handing is .Posix || handing is .Unsafe {
+        for sign in ["&", "^"] { if path.contains(sign) { return sign.clone() } }
+        // Git Bash puts quotes around a path only when it has a space.
+        if !path.contains(" ") { for sign in ["(", ")", ",", ";", "="] { if path.contains(sign) { return sign.clone() } } }
+    }
+    ""
+}
+
 /// Why a session is not resumed.
 pub struct NotResumed { pub why: str }
 
@@ -282,6 +298,8 @@ pub fn resume_start(agent: Agent, id: std.Uuid, programs: [AgentProgram], shell:
         if program.who != .Known(agent) { continue }
         let why = cannot_start(program, shell, windows)
         if !why.is_empty() { fail NotResumed { why } }
+        let sign = lost_sign(program.path, shell, windows)
+        if !sign.is_empty() { fail NotResumed { why: "From ${shell.name}, the .cmd of ${agent.title()} cannot start with $sign in its path." } }
         // The two words go as the options of an agent of the settings do.
         let words = OwnAgent { name: agent.title(), program: agent.program(), options: agent.resume_words(id) }
         return AgentStart.of(AgentTask { program: AgentProgram { own: .Some(words), ..program.clone() }, task: "", unsent: "" }, shell, windows)

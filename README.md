@@ -160,10 +160,13 @@ another Kronidas window, is opened again in a new tab. One whose folder is gone,
 network, is not resumed, nor is any when your shell goes to another folder as it starts. A session is
 not resumed either when Kronidas does not find the agent, when your usual shell is WSL, whose Linux
 cannot use the agent of Windows, or when the path cannot be typed safely in your usual shell, which is
-one Kronidas does not know or fish on Windows. No tab opens then. A notice says why. In `sh` and shells
-Kronidas does not know, a session counts as running until its shell ends. Sessions of Codex's subagents
-and archived ones are not listed. A Claude Code conversation that you brought into Codex shows twice,
-once for each agent, because each can go on with its own copy.
+one Kronidas does not know or fish on Windows. The same goes for an agent that is a `.cmd` with a sign in
+its path that Windows would read there: `!` in Command Prompt, two `%` in any other shell, and in one that
+is not PowerShell either, such as Git Bash, also `&` or `^`, or one of `(),;=` when the path has no space.
+No tab opens then. A notice says why. In `sh` and shells Kronidas does not know, a session counts as running
+until its shell ends. Sessions of Codex's subagents and archived ones are not listed. A Claude Code
+conversation that you brought into Codex shows twice, once for each agent, because each can go on with its
+own copy.
 
 With three letters or more, a moment after you stop typing, the search also looks in the
 conversations of the sessions it lists, newest first. Every word has to be in the conversation, in any
@@ -283,8 +286,10 @@ in the shell or run, and no agent gets it.
 ### Starting with Claude Code or Codex
 
 *Start with* lists the agents that Kronidas finds in `PATH` and in `~/.local/bin`, and on Linux and macOS
-also in `/opt/homebrew/bin` and `/usr/local/bin`. On Windows that is an `.exe` or a `.cmd`. With WSL as
-your usual shell, also through the `bash.exe` of Windows, it offers only the shell. Choose with a click,
+also in `/opt/homebrew/bin` and `/usr/local/bin`. That is the `PATH` Kronidas was started with: a folder
+that only a start-up file of your shell adds, as nvm does, does not count when you open Kronidas from the
+desktop, neither here nor when a session is resumed. On Windows an agent is an `.exe` or a `.cmd`. With
+WSL as your usual shell, also through the `bash.exe` of Windows, it offers only the shell. Choose with a click,
 or with the arrows or Space. Kronidas remembers the one you chose when you press Enter, also if git then
 fails, and the first time it is only the shell. You can also add [other agents](#other-agents).
 

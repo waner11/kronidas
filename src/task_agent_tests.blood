@@ -660,3 +660,34 @@ test "a session that cannot be resumed says why" {
         }
     }
 }
+
+test "a session is not resumed by a .cmd whose path its shell would change" {
+    for (agent, title) in [(Agent.Claude, "Claude Code"), (Agent.Codex, "Codex")] {
+        for (folder, program, sign) in [
+            ("R&D", "bash.exe", "&"), ("R & D", "zsh.exe", "&"), ("a^b", "sh.exe", "^"), ("a ^b", "bash.exe", "^"),
+            ("x(86", "bash.exe", "("), ("x)", "bash.exe", ")"), ("a,b", "bash.exe", ","), ("a;b", "bash.exe", ";"), ("a=b", "bash.exe", "="),
+            // Only a plain space makes Git Bash put quotes around the path.
+            ("x${std.text.from_scalar(0xA0)}(86", "bash.exe", "("),
+            ("x (86)", "bash.exe", ""), ("a, b", "bash.exe", ""), ("a; b", "sh.exe", ""), ("a = b", "zsh.exe", ""), ("wow!", "bash.exe", ""),
+
+            ("%USERNAME%", "bash.exe", "%"), ("my %USERNAME%", "bash.exe", "%"), ("%USERNAME%", "pwsh.exe", "%"), ("%USERNAME%", "powershell.exe", "%"),
+            ("%USERNAME%", "cmd.exe", ""), ("100%", "bash.exe", ""), ("100%", "pwsh.exe", ""), ("100%", "powershell.exe", ""),
+
+            ("wow!", "cmd.exe", "!"), ("wow!", "pwsh.exe", ""), ("wow!", "powershell.exe", ""),
+            ("R&D ^(a),;=", "cmd.exe", ""), ("R&D ^(a),;=", "pwsh.exe", ""), ("R&D ^(a),;=", "powershell.exe", ""),
+
+            ("a=b", "fish.exe", "="), ("a=b", "nu.exe", "="), ("a-b", "fish.exe", ""),
+        ] {
+            let shim = AgentProgram { who: .Known(agent), path: "C:\\$folder\\a.cmd" }
+            let why = if sign.is_empty() { "" } else { "From $program, the .cmd of $title cannot start with $sign in its path." }
+            assert not_resumed_among(agent, [shim], program, true)? == why
+        }
+        // Command Prompt has no part in how an .exe starts.
+        for program in ["bash.exe", "zsh.exe", "sh.exe", "pwsh.exe", "powershell.exe", "cmd.exe"] {
+            let exe = AgentProgram { who: .Known(agent), path: "C:\\R&D^(a),;=!%USERNAME%\\a.exe" }
+            assert not_resumed_among(agent, [exe], program, true)? == ""
+        }
+        assert not_resumed_among(agent, [AgentProgram { who: .Known(agent), path: "C:\\a=b\\a.exe" }], "nu.exe", true)? == ""
+        assert not_resumed_among(agent, [AgentProgram { who: .Known(agent), path: "/R&D/a.cmd" }], "bash", false)? == ""
+    }
+}
