@@ -1366,7 +1366,8 @@ fn App.not_removed(mut app: App, tab: TabId, top: str, why: str, left: str) {
 /// Looks at the folder of the open box when the box waits for that, and takes what git has answered. Only
 /// here are shells ended to delete a folder: once a person chose it, and the folder is still as it was shown.
 fn App.follow_closing(mut app: App, now: u64) needs { std.sys.Fs, std.sys.Process, std.sys.Clock, std.sys.Threads, std.os.Libc, pty.PtySys, ui.WindowHost } {
-    if app.inspecting is .None && app.model.closing is .Some(b) && b.step is (.Looking | .Checking) {
+    // While another folder is unread, a look before deleting would only have to be made again.
+    if app.inspecting is .None && app.model.closing is .Some(b) && (b.step is .Looking || (b.step is .Checking && !app.awaits_trees(b.tab))) {
         let started = GitWork.start(.Inspect { top: b.tree.top.clone() })
         if started is .None { app.in_closing({ mut b => b.refuse(NO_THREAD) }) }
         if std.mem.replace(mut app.inspecting, move started) is .Some(w) { app.leaving.push(w.stop()) }
@@ -1382,7 +1383,7 @@ fn App.follow_closing(mut app: App, now: u64) needs { std.sys.Fs, std.sys.Proces
                 app.in_closing({ mut b =>
                     if b.step != .Checking { b.ready(losses.clone()) }
                     else if b.seen != .Some(losses.clone()) { b.changed(losses.clone()) }
-                    // The step stays, so the folder is looked at again.
+                    // The step stays, so the folder is looked at again once the others are read.
                     else if unread {}
                     else if !still { b.refuse("The tab left this folder, or another tab is in it now.") }
                     else {

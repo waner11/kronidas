@@ -300,12 +300,13 @@ or Tab and then Enter. Escape, or a click beside the box, cancels.
 - *Delete the folder* ends the shells of the tab, and what runs in them, such as an agent. Git looks
   again before they end and once more before deleting. If the folder has changed, nothing is deleted: the
   box shows what is in it now, or, when you have closed the box, a notice says so. That is also so when a
-  file it had counted was written again. What is written in ignored files, other repositories or
-  submodules does not count.
+  file it had counted was written again. A write to an ignored file does not count, and one inside
+  another repository or a submodule may not.
 - While git deletes, Escape closes the box and the deletion goes on. The tab closes when the folder is
   gone, and `<repository>-worktrees` goes with the last folder in it. Until then the tab cannot be split,
   and new tabs opened from it start in your home folder. If you close Kronidas, a deletion that git has
-  begun is finished first; before that, the folder stays.
+  begun is finished first, and a window you open in the meantime starts clean and is not remembered.
+  Before git has begun, the folder stays.
 - A shell that ends by itself in the last pane of such a tab, as with `exit`, leaves the pane open. Press
   Enter and the box opens.
 
