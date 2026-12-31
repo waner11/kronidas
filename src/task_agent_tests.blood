@@ -310,17 +310,17 @@ test "each shell gets the options of an own agent between quotes" {
             "\"$$KRONIDAS_AGENT\" \"--chat\"",
             "\"$$KRONIDAS_AGENT\" \"--model\" \"gpt 5\" \"--prompt\" \"$$KRONIDAS_TASK\" \"--last\""),
         (["bash", "zsh", "fish", "sh"].to_vec(), false, false,
-            "\"mine\" \"--model\" \"gpt 5\" \"--prompt=$$KRONIDAS_TASK\"",
-            "\"mine\" \"--model\" \"gpt 5\" \"--prompt=\"",
-            "\"mine\" \"--prompt\" \"\"",
-            "\"mine\" \"--chat\"",
-            "\"mine\" \"--model\" \"gpt 5\" \"--prompt\" \"$$KRONIDAS_TASK\" \"--last\""),
+            "\"$$KRONIDAS_AGENT\" \"--model\" \"gpt 5\" \"--prompt=$$KRONIDAS_TASK\"",
+            "\"$$KRONIDAS_AGENT\" \"--model\" \"gpt 5\" \"--prompt=\"",
+            "\"$$KRONIDAS_AGENT\" \"--prompt\" \"\"",
+            "\"$$KRONIDAS_AGENT\" \"--chat\"",
+            "\"$$KRONIDAS_AGENT\" \"--model\" \"gpt 5\" \"--prompt\" \"$$KRONIDAS_TASK\" \"--last\""),
         (["pwsh"].to_vec(), false, false,
-            "& { $$PSNativeCommandArgumentPassing = 'Standard'; & \"mine\" \"--model\" \"gpt 5\" \"--prompt=$$env:KRONIDAS_TASK\" }",
-            "& \"mine\" \"--model\" \"gpt 5\" \"--prompt=\"",
-            "& { $$PSNativeCommandArgumentPassing = 'Standard'; & \"mine\" \"--prompt\" \"\" }",
-            "& \"mine\" \"--chat\"",
-            "& { $$PSNativeCommandArgumentPassing = 'Standard'; & \"mine\" \"--model\" \"gpt 5\" \"--prompt\" \"$$env:KRONIDAS_TASK\" \"--last\" }"),
+            "& { $$PSNativeCommandArgumentPassing = 'Standard'; & $$env:KRONIDAS_AGENT \"--model\" \"gpt 5\" \"--prompt=$$env:KRONIDAS_TASK\" }",
+            "& $$env:KRONIDAS_AGENT \"--model\" \"gpt 5\" \"--prompt=\"",
+            "& { $$PSNativeCommandArgumentPassing = 'Standard'; & $$env:KRONIDAS_AGENT \"--prompt\" \"\" }",
+            "& $$env:KRONIDAS_AGENT \"--chat\"",
+            "& { $$PSNativeCommandArgumentPassing = 'Standard'; & $$env:KRONIDAS_AGENT \"--model\" \"gpt 5\" \"--prompt\" \"$$env:KRONIDAS_TASK\" \"--last\" }"),
     ] {
         let path = if windows { "C:/my dir/mine.exe" } else { "/my dir/mine" }
         for program in shells {
@@ -329,8 +329,7 @@ test "each shell gets the options of an own agent between quotes" {
                 ("mine --prompt {task}", "", empty.clone()), ("mine --chat", "", chat.clone()),
                 ("mine --model \"gpt 5\" --prompt {task} --last", "zq\"%x", between.clone()),
             ] {
-                let env: Vec<(str, str)> = []
-                if windows { env.push((AGENT_ENV, "C:\\my dir\\mine.exe")) }
+                let env: Vec<(str, str)> = [(AGENT_ENV, if windows { "C:\\my dir\\mine.exe" } else { path.clone() })]
                 if !task.is_empty() { env.push((TASK_ENV, if escaped { " zq\\\"%x" } else { " zq\"%x" })) }
                 let start = own_start(command, path, task, program, windows)
                 assert start.command == whole && start.env == env && start.unsent == ""
@@ -339,22 +338,54 @@ test "each shell gets the options of an own agent between quotes" {
         }
     }
 
-    for (program, windows) in [("nu.exe", true), ("nu", false)] {
+    for (program, windows, path, typed_path) in [("nu.exe", true, "C:\\x\\mine.exe", "C:/x/mine.exe"), ("nu", false, "/opt/mine", "/opt/mine")] {
         let env: Vec<(str, str)> = []
         if windows { env.push(("NoDefaultCurrentDirectoryInExePath", "1")) }
-        for (command, whole) in [("mine --chat", "mine --chat"), ("mine --x={task} --chat", "mine --x= --chat")] {
-            let start = own_start(command, "/my dir/mine", "zq\"%x", program, windows)
+        for (command, whole) in [("mine --chat", "$typed_path --chat"), ("mine --x={task} --chat", "$typed_path --x= --chat")] {
+            let start = own_start(command, path, "zq\"%x", program, windows)
             assert start.command == whole && start.env == env && !start.unsent.is_empty()
             typed.push(start.command.clone())
         }
     }
     for command in typed { assert !command.contains("zq") && !command.contains("my dir") }
 
-    // Elsewhere a whole path is typed as the settings have it.
-    assert own_start("\"/opt/my tools/x\" --chat", "/opt/my tools/x", "", "zsh", false).command == "\"/opt/my tools/x\" \"--chat\""
+    let whole = own_start("\"/opt/my tools/x\" --chat", "/opt/my tools/x", "", "zsh", false)
+    assert whole.command == "\"$$KRONIDAS_AGENT\" \"--chat\"" && whole.env == [(AGENT_ENV, "/opt/my tools/x")]
     let far = AgentProgram { reach: "/bin:/far", ..agent_of("mine {task}", "/far/mine", false) }
     let start = AgentStart.of(AgentTask { program: far, task: "fix", unsent: "" }, shell_for("bash"), false)
-    assert start.env == [("PATH", "/bin:/far"), (TASK_ENV, " fix")]
+    assert start.env == [(AGENT_ENV, "/far/mine"), ("PATH", "/bin:/far"), (TASK_ENV, " fix")]
+}
+
+test "a shell starts the file that was found, not one of the repository with its name" {
+    // PATH has `bin` first, which in the new worktree is a folder of the repository.
+    for program in ["bash", "zsh", "fish", "sh", "pwsh", "nu"] {
+        for task in ["", "fix"] {
+            let start = own_start("mine run {task}", "/usr/bin/mine", task, program, false)
+            if program == "nu" {
+                assert start.command == "/usr/bin/mine run"
+            } else {
+                assert start.command.contains("$$KRONIDAS_AGENT\" \"run\"") || start.command.contains("& $$env:KRONIDAS_AGENT \"run\"")
+                assert start.env.any({ one => one.0 == AGENT_ENV && one.1 == "/usr/bin/mine" })
+            }
+        }
+    }
+}
+
+test "a .cmd gets an option whole from PowerShell when batch files split at one of its signs" {
+    for program in ["pwsh.exe", "powershell.exe"] {
+        for file in ["C:\\x\\a.cmd", "C:\\my tools\\a.BAT"] {
+            for option in ["--model=x", "a,b", "a;b"] {
+                assert own_start("a $option", file, "", program, true).command == "& $$env:KRONIDAS_AGENT --% \"$option\""
+            }
+            let sent = own_start("a --x=y {task} --last", file, "a & b", program, true)
+            assert sent.command == "& $$env:KRONIDAS_AGENT --% \"--x=y\" \"%KRONIDAS_TASK%\" \"--last\""
+            assert sent.env.any({ one => one.0 == TASK_ENV && one.1 == " a & b" })
+            assert own_start("a --prompt={task}", file, "", program, true).command == "& $$env:KRONIDAS_AGENT --% \"--prompt=\""
+            assert own_start("a --chat", file, "", program, true).command == "& $$env:KRONIDAS_AGENT \"--chat\""
+        }
+    }
+    let exe = own_start("a --x=y {task}", OWN_EXE, "fix", "pwsh.exe", true)
+    assert exe.command == "& { $$PSNativeCommandArgumentPassing = 'Standard'; & $$env:KRONIDAS_AGENT \"--x=y\" \"$$env:KRONIDAS_TASK\" }"
 }
 
 test "an own agent that cannot start says why" {
@@ -374,7 +405,10 @@ test "an own agent that cannot start says why" {
         ("C:\\t\\a.exe", "C:\\t\\a.exe", "nu.exe", true, "$typed.exe."),
         ("\"/opt/a;b/x\"", "/opt/a;b/x", "nu", false, "$typed."),
         ("C:/t/a.exe --x=y", "C:/t\\a.exe", "nu.exe", true, ""),
-        ("mine {task} --a_b:c", "/my dir/mine", "nu", false, ""),
+        ("mine", "/my dir/mine", "nu", false, "$typed."),
+        ("mine", "C:\\my tools\\mine.exe", "nu.exe", true, "$typed.exe."),
+        ("mine", "C:\\x\\mine.exe", "nu.exe", true, ""),
+        ("mine {task} --a_b:c", "/opt/mine", "nu", false, ""),
         ("mine --prompt={task}", "/bin/mine", "nu", false, ""),
         ("\"/opt/a;b/x\" \"gpt 5\"", "/opt/a;b/x", "bash", false, ""),
 

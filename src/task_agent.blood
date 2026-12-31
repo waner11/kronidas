@@ -1,8 +1,9 @@
 /// Which agents this computer has, and how a shell starts one with the task a person wrote. No letter of
-/// a task is ever in a command: it goes in a variable of the new shell, so no shell reads it, and on Windows
-/// so does the path that was found. A space goes before the task, or an agent would take one that starts
-/// with `-` for an option and one like `mcp` for a command. What the settings say is typed, between `"` where
-/// the shell is a known one: `own_agent` lets no sign through that a shell reads there.
+/// a task is ever in a command: it goes in a variable of the new shell, so no shell reads it. So does the
+/// path that was found, on Windows and for an agent of the settings. A space goes before the task, or an
+/// agent would take one that starts with `-` for an option and one like `mcp` for a command. What the
+/// settings say is typed, between `"` where the shell is a known one: `own_agent` lets no sign through that
+/// a shell reads there.
 namespace kronidas
 
 /// An agent of this computer and the file that starts it.
@@ -163,7 +164,7 @@ pub fn cannot_start(program: AgentProgram, shell: Shell, windows: bool) -> str {
     if program.path.is_empty() { return "${own.program} was not found." }
     let options = own.options_alone()
     let handing = handing_of(shell, windows)
-    if handing is .Unsafe && (!is_bare_word(own.program) || options.any({ option => !is_bare_word(option) })) {
+    if handing is .Unsafe && (!is_bare_word(own.program) || !is_bare_word(bare_path(program.path, windows)) || options.any({ option => !is_bare_word(option) })) {
         return "The command of ${own.name} cannot be typed safely in ${shell.name}."
     }
     // Git Bash puts quotes around both, and Command Prompt then takes the wrong ones away.
@@ -180,6 +181,9 @@ pub fn not_started_why(program: AgentProgram, shell: Shell, windows: bool) -> st
     cannot_start(program, shell, windows)
 }
 
+/// The path of an agent as it is typed where no variable is known to work.
+priv fn bare_path(path: str, windows: bool) -> str { if windows { forward(path) } else { path.clone() } }
+
 /// Whether any shell takes `word` for one word and nothing else, without quotes.
 priv fn is_bare_word(word: str) -> bool {
     for c in word.chars() {
@@ -187,6 +191,9 @@ priv fn is_bare_word(word: str) -> bool {
     }
     !word.is_empty()
 }
+
+/// Whether a batch file that reads its options one by one gets `option` in parts when it has no quotes.
+priv fn splits_in_batch(option: str) -> bool { ["=", ",", ";"].any({ sign => option.contains(sign) }) }
 
 priv fn has_blank(text: str) -> bool {
     for c in text.chars() { if is_blank(c) { return true } }
@@ -199,15 +206,20 @@ priv const NOT_FROM_HERE: str = "NoDefaultCurrentDirectoryInExePath"
 
 pub fn AgentStart.of(wanted: AgentTask, shell: Shell, windows: bool) -> AgentStart {
     let path = wanted.program.path.clone()
-    let handing = handing_of(shell, windows)
     let unsent = if wanted.unsent.is_empty() { why_unsent(wanted.program, wanted.task, shell, windows) } else { wanted.unsent.clone() }
     let sent = unsent.is_empty() && !without_blanks(wanted.task).is_empty()
+    // By its name a shell could find another file: PATH can have a folder like `bin`, which in a
+    // worktree is one of the repository.
     let name = match wanted.program.who {
         .Known(agent) => agent.program(),
-        .Own(_) => if wanted.program.own is .Some(own) { own.program.clone() } else { "" },
+        .Own(_) => bare_path(path, windows),
     }
     let own = wanted.program.own is .Some(_)
     let options: Vec<str> = if wanted.program.own is .Some(mine) { if sent { mine.options.clone() } else { mine.options_alone() } } else { [] }
+    let known = handing_of(shell, windows)
+    // PowerShell takes the quotes off an option without a blank. Only after `--%` do they reach the batch file.
+    let split = windows && is_batch(path) && options.any({ option => splits_in_batch(option) })
+    let handing = if split && known is .PowerShell { Handing.OldPowerShell } else { known }
     let task = match handing {
         .PowerShell => "$$env:$TASK_ENV",
         .OldPowerShell => "%$TASK_ENV%",
@@ -222,10 +234,10 @@ pub fn AgentStart.of(wanted: AgentTask, shell: Shell, windows: bool) -> AgentSta
     }
     if sent && !own { rest = if handing is .PowerShell { " $task" } else { " \"$task\"" } }
     // Both PowerShells can lose an empty text too.
-    let careful = sent || options.any({ option => option.is_empty() })
+    let careful = sent || split || options.any({ option => option.is_empty() })
     let command = match handing {
         .PowerShell => {
-            let program = if windows { "& $$env:$AGENT_ENV" } else if own { "& \"$name\"" } else { name }
+            let program = if windows || own { "& $$env:$AGENT_ENV" } else { name }
             // A profile can choose the old way to hand over texts, which loses quotes.
             if careful { "& { $$PSNativeCommandArgumentPassing = 'Standard'; $program$rest }" } else { "$program$rest" }
         }
@@ -233,7 +245,7 @@ pub fn AgentStart.of(wanted: AgentTask, shell: Shell, windows: bool) -> AgentSta
         .OldPowerShell => if careful { "& $$env:$AGENT_ENV --%$rest" } else { "& $$env:$AGENT_ENV$rest" },
         .CommandPrompt => "\"%ComSpec%\" /d /v:on /c \"set $NOT_FROM_HERE=1&\"!$AGENT_ENV!\"$rest\"",
         .Posix => {
-            let program = if windows { "\"$$$AGENT_ENV\"" } else if own { "\"$name\"" } else { name }
+            let program = if windows || own { "\"$$$AGENT_ENV\"" } else { name }
             "$program$rest"
         }
         .Unsafe => "$name$rest",
@@ -244,7 +256,10 @@ pub fn AgentStart.of(wanted: AgentTask, shell: Shell, windows: bool) -> AgentSta
         if !named { env.push((AGENT_ENV, path.replace("/", "\\"))) }
         // By its name alone, the shell can find a .cmd too.
         if named || (is_batch(path) && !(handing is .CommandPrompt)) { env.push((NOT_FROM_HERE, "1")) }
-    } else if !wanted.program.reach.is_empty() { env.push(("PATH", wanted.program.reach.clone())) }
+    } else {
+        if own && !(handing is .Unsafe) { env.push((AGENT_ENV, path.clone())) }
+        if !wanted.program.reach.is_empty() { env.push(("PATH", wanted.program.reach.clone())) }
+    }
     if sent { env.push((TASK_ENV, handed_text(wanted.task, handing))) }
     AgentStart { command, env, unsent }
 }

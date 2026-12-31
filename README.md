@@ -346,11 +346,15 @@ more than three choices, an arrow on each side shows the others.
   [OSC 7501](https://www.superlogical.com/rex/docs/build/program-status). The search does not find or
   resume the sessions of other agents.
 - The options are typed in the shell, so they stay on the screen and in its history: put no keys there.
-- In fish on Windows, or a shell Kronidas does not know, an agent starts only when its program and
-  options have nothing but ASCII letters, digits and `-_./:=`.
+- An option gets `~` and `*` as you write them, because it is typed between quotes: write
+  `--config C:/Users/me/agent.toml`, not `--config ~/agent.toml`.
+- Kronidas starts the file it found, by its whole path. In fish on Windows, or a shell Kronidas does not
+  know, that path and the options are typed without quotes, so an agent starts only when they and its
+  program in the settings have nothing but ASCII letters, digits and `-_./:=`.
 - Git Bash changes an option that starts with `/`, or has such a path after `=`, into a Windows path.
   With it, or another bash, zsh or sh on Windows, a `.cmd` in a folder with a space cannot take an option
-  that is empty or has a space.
+  that is empty or has a space. A script that reads its options one by one, with `%1`, gets one with
+  `=`, `,` or `;` in parts there, as when you type it. With `%*`, as npm writes them, it arrives whole.
 - The limits of a `.cmd` are those of a `.bat` too.
 - Only your `settings.toml` adds agents. Nothing in a repository does.
 

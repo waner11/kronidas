@@ -104,6 +104,6 @@ test "a name of an agent is one short line" {
     for name in ["a", "My agent", "日本", "settings:x"] { assert is_agent_name(name) }
     for name in ["", " ", " a", "a ", "a\nb", "a\r\nb", "a\tb"] { assert !is_agent_name(name) }
     assert !is_agent_name(std.text.from_scalar(0xA0).repeat(2))
-    let hidden: [u32] = [0, 31, 127, 159, 0x2028, 0x2029]
+    let hidden: [u32] = [0, 31, 127, 159, 0x61C, 0x200E, 0x2028, 0x2029, 0x202E, 0x2066]
     for c in hidden { assert !is_agent_name("a${std.text.from_scalar(c)}b") }
 }

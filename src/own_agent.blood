@@ -107,9 +107,7 @@ priv fn refused_sign(word: str) -> Option<str> {
 
 /// Whether a name can be that of an agent: 1 to 40 letters in one line, with no blank at its ends.
 pub fn is_agent_name(name: str) -> bool {
-    for c in name.chars() {
-        if c < 32 || (c >= 127 && c <= 159) || c == 0x2028 || c == 0x2029 { return false }
-    }
+    for c in name.chars() { if is_hidden(c) { return false } }
     let letters: u64 = 0
     let at: u64 = 0
     while at < name.len() {

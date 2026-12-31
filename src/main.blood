@@ -437,7 +437,9 @@ fn App.use_settings(mut app: App, move next: Settings) needs { std.sys.Env, std.
     }
     app.model.look = palette(app.settings)
     app.model.notice = []
-    for p in app.settings.problems { app.model.notice.push(settings_notice(p)) }
+    for p in app.settings.problems {
+        for line in in_lines(settings_notice(p), app.model.notice_letters()) { app.model.notice.push(line.clone()) }
+    }
     if !found { app.model.notice.push(settings_notice("shell: \"${app.settings.shell}\" was not found")) }
     if app.bind_fonts() is .Some(problem) { app.model.notice.push(settings_notice(problem)) }
     let _ = app.sh.set_theme(window_theme(app.settings.dark))

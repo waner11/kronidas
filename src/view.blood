@@ -832,22 +832,23 @@ fn draw_kinds(kind: SearchKind, width: f32, other: ui.StyleId, chosen: ui.StyleI
         let r = kind_rect(i, width)
         place(mut v, "picker_kind", i, r, if one == kind { chosen } else { other }) { mut v =>
             v.on_click(.SearchOnly(one))
-            centred_text(mut v, Rect { x: 0.0, y: 0.0, w: r.w, h: r.h }, one.title(), if one == kind { look.text } else { look.muted })
+            centred_text(mut v, Rect { x: 0.0, y: 0.0, w: r.w, h: r.h }, one.title(), .Right, if one == kind { look.text } else { look.muted })
         }
     }
 }
 
-/// The label of a button, in the middle of `r`.
-fn centred_text(mut v: ui.View<Command>, r: Rect, text: str, color: ui.Color) {
+/// The label of a button, in the middle of `r`. One that does not fit is cut at `cut`: names of agents
+/// can differ only at their end.
+fn centred_text(mut v: ui.View<Command>, r: Rect, text: str, cut: ui.tokens.Cut, color: ui.Color) {
     let font = ui.Font.sized(12.0, ui.FACE_REGULAR)
     let ink = v.style(ui.Style { overlay: true, blocks_input: false, color: .Some(color), font })
     let most = std.f32.max(1.0, r.w / (12.0 * 0.54)).to_u64()
-    let said = ui.tokens.fit(text, most, .Right)
+    let said = ui.tokens.fit(text, most, cut)
     let taken = v.measure_text(said, font)
     // Wide letters, such as those of Japanese, take more than the usual room.
     while taken > r.w && most > 1 {
         most -= 1
-        said = ui.tokens.fit(text, most, .Right)
+        said = ui.tokens.fit(text, most, cut)
         taken = v.measure_text(said, font)
     }
     place(mut v, "title", 0, Rect { x: r.x + (r.w - taken) / 2.0, y: r.y, w: taken, h: r.h }, ui.StyleId.none()) { mut v =>
@@ -941,7 +942,7 @@ fn draw_task(b: TaskBox, w: f32, h: f32, look: Palette, mut v: ui.View<Command>)
                         let on = choice == b.agent
                         place(mut v, "task_choice", k, Rect { x: button.x - at.x, y: button.y - at.y, ..button }, if on { chosen } else { field }) { mut v =>
                             v.on_click(.TaskAgent(k))
-                            centred_text(mut v, Rect { x: 0.0, y: 0.0, w: button.w, h: button.h }, title, if on { look.text } else { look.muted })
+                            centred_text(mut v, Rect { x: 0.0, y: 0.0, w: button.w, h: button.h }, title, .Middle, if on { look.text } else { look.muted })
                         }
                     }
                     if turns {
@@ -950,7 +951,7 @@ fn draw_task(b: TaskBox, w: f32, h: f32, look: Palette, mut v: ui.View<Command>)
                             let arrow = task_turn_rect(forward, shape, r.w)
                             place(mut v, "task_turn", k, Rect { x: arrow.x - at.x, y: arrow.y - at.y, ..arrow }, field) { mut v =>
                                 v.on_click(.TaskTurn(forward))
-                                centred_text(mut v, Rect { x: 0.0, y: 0.0, w: arrow.w, h: arrow.h }, if forward { "›" } else { "‹" }, look.muted)
+                                centred_text(mut v, Rect { x: 0.0, y: 0.0, w: arrow.w, h: arrow.h }, if forward { "›" } else { "‹" }, .Right, look.muted)
                             }
                         }
                     }
