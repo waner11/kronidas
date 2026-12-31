@@ -13,6 +13,8 @@ does.
   has to be the version in `package.blood` and in `VERSION` of `src/main.blood`, so change both
   together. Lint is left out because its accepted warnings make it fail. Update the versions and SHA-256
   sums there when Blood is upgraded.
+- `bucket/kronidas.json` is what Scoop installs. Once a release is published, not before, change its version,
+  its address and its sum, which is in the `SHA256SUMS.txt` of that release. Scoop reads it from `main`.
 - On Windows, `vendor/conpty/conpty.lib` puts Microsoft's newer console under Blood's `pty`, and
   `src/conpty.c` falls back to the one in Windows. To upgrade it, take the `.lib` from the same package
   as the version in `build.yml`, and update `THIRD_PARTY.md`. Try it with and without the two files.
