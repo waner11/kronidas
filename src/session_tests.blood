@@ -84,14 +84,14 @@ test "what a program reports is never saved" {
 }
 
 test "the agent of the last task comes back and nothing else does" {
-    let choices: Vec<Option<Agent>> = [.Some(.Claude), .Some(.Codex), .None]
+    let choices: Vec<Option<Starter>> = [.Some(.Known(.Claude)), .Some(.Known(.Codex)), .Some(.Own("My agent")), .Some(.Own("claude")), .None]
     for i in 0..choices.len() {
         let m = model(Workspace.new())
-        m.agent = choices[i]
+        m.agent = choices[i].clone()
         let .Some(s) = Session.parse(std.json.encode(Session.of(m, 0.0))) else { fail NotFound {} }
         assert s.last_agent() == choices[i]
     }
-    for other in ["Claude", "x"] {
+    for other in ["Claude", "x", "settings:My\\nagent"] {
         let .Some(s) = Session.parse("{\"version\":1,\"agent\":\"$other\"}") else { fail NotFound {} }
         assert s.last_agent() is .None
     }

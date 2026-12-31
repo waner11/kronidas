@@ -28,6 +28,21 @@ test "an agent is read back only from its own name" {
     for name in ["Claude", "claude.exe", "", "gemini"] { assert agent_named(name) is .None }
 }
 
+test "who starts a task is read back from how it is saved" {
+    for agent in [Agent.Claude, Agent.Codex] {
+        assert Starter.Known(agent).title() == agent.title()
+        assert Starter.Known(agent).saved() == agent.program()
+        assert starter_named(agent.program()) == .Some(.Known(agent))
+    }
+    // An own agent can be called as a known program is, and stays the person's own.
+    for name in ["claude", "My agent"] {
+        assert Starter.Own(name.clone()).title() == name
+        assert Starter.Own(name.clone()).saved() == "settings:$name"
+        assert starter_named(Starter.Own(name.clone()).saved()) == .Some(.Own(name.clone()))
+    }
+    for text in ["", "settings:", "Settings:x", "gemini", "Claude", "settings:${std.text.from_scalar(0xA0)}"] { assert starter_named(text) is .None }
+}
+
 test "the command holds nothing but the id" {
     let kinds: [ShellKind] = [.PowerShell, .Bash, .Zsh, .Fish, .Sh, .Other]
     for (agent, command) in [

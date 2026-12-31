@@ -555,11 +555,30 @@ pub fn task_row_rect(i: u64, s: TaskShape, width: f32) -> Rect {
     Rect { x: 104.0, y: TASK_HEAD + (s.fields - 2).to_f32() * s.line + i.to_f32() * TASK_ROW, w: width - 112.0, h: TASK_ROW }
 }
 
-/// Button `i` of `n` in the first field.
-pub fn task_choice_rect(i: u64, n: u64, s: TaskShape, width: f32) -> Rect {
+/// The most choices shown at once in the first field.
+pub const TASK_CHOICES: u64 = 3
+const TASK_TURN_W: f32 = 20.0
+
+/// The first choice on screen and how many: the chosen one is among them, in the middle when it can be.
+pub fn task_choices(n: u64, chosen: Option<u64>) -> (u64, u64) {
+    if n <= TASK_CHOICES { return (0, n) }
+    let at = chosen ?? 0
+    let before: u64 = if at > 0 { at - 1 } else { 0 }
+    (std.num.min(before, n - TASK_CHOICES), TASK_CHOICES)
+}
+
+/// Button `i` of the `n` shown in the first field. With `turns` an arrow stands at each side of them.
+pub fn task_choice_rect(i: u64, n: u64, s: TaskShape, width: f32, turns: bool) -> Rect {
     // Equal parts from the values' margin to the edge of the fields, with 4 points between them.
-    let part = (width - 112.0 - (n - 1).to_f32() * 4.0) / n.to_f32()
-    Rect { x: 104.0 + i.to_f32() * (part + 4.0), y: TASK_HEAD + 3.0, w: part, h: s.line - 6.0 }
+    let arrow = if turns { TASK_TURN_W + 4.0 } else { 0.0 }
+    let part = (width - 112.0 - 2.0 * arrow - (n - 1).to_f32() * 4.0) / n.to_f32()
+    Rect { x: 104.0 + arrow + i.to_f32() * (part + 4.0), y: TASK_HEAD + 3.0, w: part, h: s.line - 6.0 }
+}
+
+/// The arrow at the left or the right of the choices.
+pub fn task_turn_rect(right: bool, s: TaskShape, width: f32) -> Rect {
+    let x = if right { width - 8.0 - TASK_TURN_W } else { 104.0 }
+    Rect { x, y: TASK_HEAD + 3.0, w: TASK_TURN_W, h: s.line - 6.0 }
 }
 
 // The box that asks about the folder of a worktree.

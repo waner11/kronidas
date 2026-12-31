@@ -25,7 +25,7 @@ pub struct TaskBox {
     pub making: bool
     pub field: TaskField
     /// Who starts the task. Nothing is only the shell.
-    pub agent: Option<Agent>
+    pub agent: Option<Starter>
     /// Whether the person chose it in this box.
     pub picked: bool
     /// What the agent has to do, as written.
@@ -41,6 +41,8 @@ pub struct TaskBox {
     pub note: str
     /// Why the last Enter made nothing, or empty, and what git left behind then.
     pub said: str
+    /// Whether `said` has the words of git, which no change of the settings makes untrue.
+    priv from_git: bool
     priv left: str
     /// The names changed by hand. Until then that of the task follows what is written for the agent, and
     /// the other two follow that one.
@@ -50,31 +52,48 @@ pub struct TaskBox {
     /// The branch the settings ask for, or empty.
     priv wanted: str
     priv starters: Starters
-    /// Why the agent of the last task cannot start here, until the person chooses, or empty.
-    priv missing: str
+    /// The agent of the last task when the box could not offer it, until it can or the person chooses.
+    priv missing: Option<Starter>
     priv wheel: Wheel
 }
 
 /// `last` is who started the last task.
-pub fn TaskBox.new(from: TabId, wanted: str, starters: Starters, last: Option<Agent>) -> TaskBox {
-    let own = starters.clone()
-    // The agents found are programs of Windows, and that shell is in Linux.
-    let in_wsl = own.shell.is_wsl()
-    if in_wsl { own.agents = [] }
-    let there = own.agents.any { p => last == .Some(p.agent) }
-    let agent: Option<Agent> = if there { last } else { .None }
-    let missing = if !there && last is .Some(gone) { if in_wsl { not_from_wsl(gone) } else { "${gone.title()} was not found." } } else { "" }
+pub fn TaskBox.new(from: TabId, wanted: str, starters: Starters, last: Option<Starter>) -> TaskBox {
+    let own = offered(starters, .None)
+    let there = own.agents.any { p => last == .Some(p.who.clone()) }
+    let agent: Option<Starter> = if there { last.clone() } else { .None }
+    let missing: Option<Starter> = if there { .None } else { last.clone() }
     let field: TaskField = if there { .Task } else { .Name }
     TaskBox {
-        from, repo: .None, refused: "", making: false, field, agent, picked: false, task: "", start: .None, typed: .None, at: 0, top: 0, note: "", said: "", left: "",
+        from, repo: .None, refused: "", making: false, field, agent, picked: false, task: "", start: .None, typed: .None, at: 0, top: 0, note: "", said: "", from_git: false, left: "",
         own_name: .None, own_branch: .None, own_folder: .None, wanted: wanted.clone(), starters: move own, missing, wheel: Wheel.new(),
     }
 }
 
-priv fn not_from_wsl(agent: Agent) -> str { "${agent.title()} cannot start from WSL." }
+/// What a box can offer while `chosen` is chosen in it.
+priv fn offered(starters: Starters, chosen: Option<Starter>) -> Starters {
+    let out = starters.clone()
+    // The agents found are programs of Windows, and that shell is in Linux.
+    if chosen is .None && out.shell.is_wsl() { out.agents = [] }
+    out
+}
 
-/// The settings can change the shell while the box is open.
-pub fn TaskBox.use_shell(mut b: TaskBox, shell: Shell) { b.starters.shell = shell.clone() }
+priv fn not_from_wsl(agent: Starter) -> str { "${agent.title()} cannot start from WSL." }
+
+priv fn not_offered(agent: Starter) -> str {
+    match agent {
+        .Known(_) => "${agent.title()} was not found.",
+        .Own(_) => "${agent.title()} is not in your settings.",
+    }
+}
+
+/// The settings can also change the agents. The chosen one stays chosen even when it is gone: a change
+/// to another one right before Enter would pass unseen.
+pub fn TaskBox.use_starters(mut b: TaskBox, starters: Starters) {
+    b.starters = offered(starters, b.agent)
+    if b.choices().contains(b.missing) { b.missing = .None }
+    if !b.from_git { b.said = "" }
+}
 
 /// The fields in their order. Only an agent is told what to do.
 pub fn TaskBox.fields(b: TaskBox) -> Vec<TaskField> {
@@ -82,31 +101,35 @@ pub fn TaskBox.fields(b: TaskBox) -> Vec<TaskField> {
 }
 
 /// Who can start the task. Nothing is only the shell.
-pub fn TaskBox.choices(b: TaskBox) -> Vec<Option<Agent>> {
-    let out: Vec<Option<Agent>> = []
-    for p in b.starters.agents { out.push(.Some(p.agent)) }
+pub fn TaskBox.choices(b: TaskBox) -> Vec<Option<Starter>> {
+    let out: Vec<Option<Starter>> = []
+    for p in b.starters.agents { out.push(.Some(p.who.clone())) }
     out.push(.None)
     out
 }
 
-pub fn TaskBox.choose_agent(mut b: TaskBox, agent: Option<Agent>) {
+pub fn TaskBox.choose_agent(mut b: TaskBox, agent: Option<Starter>) {
     if b.making || !b.refused.is_empty() || !b.choices().contains(agent) { return }
-    b.agent = agent
+    b.agent = agent.clone()
     b.picked = true
-    b.missing = ""
+    b.missing = .None
     b.said = ""
     if b.field == .Task && agent is .None { b.field = .Name }
 }
 
-/// The choice before or after, going round at both ends.
-fn TaskBox.turn_choice(mut b: TaskBox, forward: bool) {
+/// The choice before or after, going round at both ends. From one that is gone, the last or the first.
+pub fn TaskBox.turn_choice(mut b: TaskBox, forward: bool) {
     let all = b.choices()
     let n = all.len()
+    let place: Option<u64> = .None
+    for i in 0..n { if all[i] == b.agent { place = .Some(i) } }
+    let .Some(at) = place else {
+        b.choose_agent(all[if forward { 0 } else { n - 1 }].clone())
+        return
+    }
     // A key in the wrong place must not make Kronidas forget an agent that is missing now.
     if n < 2 { return }
-    let at: u64 = 0
-    for i in 0..n { if all[i] == b.agent { at = i } }
-    b.choose_agent(all[(at + if forward { 1 } else { n - 1 }) % n])
+    b.choose_agent(all[(at + if forward { 1 } else { n - 1 }) % n].clone())
 }
 
 /// The name of the task: the one given by hand, or the first words of what is written for the agent. It
@@ -115,7 +138,7 @@ pub fn TaskBox.name(b: TaskBox) -> str {
     if b.own_name is .Some(own) { return own.clone() }
     let short = short_name(b.task)
     if !short.is_empty() { return short }
-    if b.agent is .Some(agent) { agent.title().clone() } else { "" }
+    if b.agent is .Some(agent) { agent.title() } else { "" }
 }
 
 /// Takes what git found. When it is read again after a failure, what was chosen and said stays.
@@ -190,6 +213,12 @@ pub fn TaskBox.problem(b: TaskBox) -> str {
     if !b.refused.is_empty() { return b.refused.clone() }
     let .Some(repo) = b.repo else { return "Kronidas is still reading the repository." }
     if b.typed is .Some(text) && b.found().is_empty() { return "There is no branch \"$text\"." }
+    if b.agent is .Some(agent) {
+        let .Some(program) = b.chosen_program() else { return not_offered(agent) }
+        // With WSL it is the shell that is wrong, and the lines say so.
+        let why = if b.starters.shell.is_wsl() { "" } else { cannot_start(program, b.starters.shell, b.starters.windows) }
+        if !why.is_empty() { return why }
+    }
     if b.name().trim().is_empty() { return NO_NAME }
     if b.start is .None { return "Choose the branch to start from." }
     let wrong = repo.branch_problem(b.branch())
@@ -207,17 +236,21 @@ pub fn TaskBox.lines(b: TaskBox) -> (str, str) {
     // A box just opened has no name yet, and that is nothing to complain about.
     if !wrong.is_empty() && wrong != NO_NAME { return (place, wrong) }
     if b.chosen_program() is .Some(program) {
-        if b.starters.shell.is_wsl() { return (place, not_from_wsl(program.agent)) }
-        let why = b.unsent(program)
+        if b.starters.shell.is_wsl() { return (place, not_from_wsl(program.who)) }
+        // An agent that never gets the task is worth knowing before a text is written.
+        let never = program.own is .Some(own) && !own.takes_task()
+        let why = if never { NO_TASK_WORD.clone() } else { b.unsent(program) }
         if !why.is_empty() { return (place, "Opens empty: $why") }
     }
-    (place, if b.note.is_empty() { b.missing.clone() } else { b.note.clone() })
+    if !b.note.is_empty() { return (place, b.note.clone()) }
+    let .Some(gone) = b.missing else { return (place, "") }
+    (place, if b.starters.shell.is_wsl() { not_from_wsl(gone) } else { not_offered(gone) })
 }
 
 fn TaskBox.unsent(b: TaskBox, program: AgentProgram) -> str { why_unsent(program, b.task, b.starters.shell, b.starters.windows) }
 
 fn TaskBox.chosen_program(b: TaskBox) -> Option<AgentProgram> {
-    for p in b.starters.agents { if b.agent == .Some(p.agent) { return .Some(p.clone()) } }
+    for p in b.starters.agents { if b.agent == .Some(p.who.clone()) { return .Some(p.clone()) } }
     .None
 }
 
@@ -346,6 +379,7 @@ fn TaskBox.enter(mut b: TaskBox) -> TaskAnswer {
         return .Stay
     }
     b.said = b.problem()
+    b.from_git = false
     b.left = ""
     if !b.said.is_empty() { return .Stay }
     let (branch, folder) = (b.branch(), b.folder())
@@ -362,4 +396,5 @@ pub fn TaskBox.failed(mut b: TaskBox, why: str, left: str) {
     b.making = false
     b.left = left.clone()
     b.said = why.clone()
+    b.from_git = true
 }

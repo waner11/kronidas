@@ -2,19 +2,22 @@ namespace kronidas
 
 priv const EXE: str = "C:\\my dir\\claude.exe"
 priv const SHIM: str = "C:\\my dir\\codex.cmd"
+priv const OWN_EXE: str = "C:\\x\\mine.exe"
+priv const OWN_SHIM: str = "C:\\my tools\\a.cmd"
+priv const NOT_FOR_SHIM: str = "A .cmd cannot take \", %, ! or a final \\ safely."
 
 /// The file that starts an agent on a computer that has only the files in `there`.
 priv fn agent_among(there: [str], agent: Agent, folders: [str], windows: bool) -> str {
-    program_in(agent, folders, windows, { path => there.any({ file => file == path }) }) ?? "nothing"
+    program_in(files_of_known(agent, windows), folders, { path => there.any({ file => file == path }) }) ?? "nothing"
 }
 
 /// Why this task stays behind.
 priv fn kept_back(agent: Agent, path: str, task: str, program: str, windows: bool) -> str {
-    why_unsent(AgentProgram { agent, path: path.clone() }, task, shell_for(program), windows)
+    why_unsent(AgentProgram { who: .Known(agent), path: path.clone() }, task, shell_for(program), windows)
 }
 
 priv fn agent_start(agent: Agent, path: str, task: str, program: str, windows: bool) -> AgentStart {
-    AgentStart.of(AgentTask { program: AgentProgram { agent, path: path.clone() }, task: task.clone(), unsent: "" }, shell_for(program), windows)
+    AgentStart.of(AgentTask { program: AgentProgram { who: .Known(agent), path: path.clone() }, task: task.clone(), unsent: "" }, shell_for(program), windows)
 }
 
 priv fn times(text: str, count: u64) -> str {
@@ -30,7 +33,7 @@ test "an .exe is taken before a .cmd, wherever it is" {
 }
 
 test "only a file that can be started counts as installed" {
-    assert agent_among(["C:\\bin\\claude.ps1", "C:\\bin\\claude"], .Claude, ["C:\\bin"], true) == "nothing"
+    assert agent_among(["C:\\bin\\claude.ps1", "C:\\bin\\claude", "C:\\bin\\claude.bat"], .Claude, ["C:\\bin"], true) == "nothing"
     let folders = ["/usr/bin", "/opt/bin", "/usr/local/bin"]
     assert agent_among(["/opt/bin/claude", "/usr/local/bin/claude", "/usr/bin/claude.exe"], .Claude, folders, false) == "/opt/bin/claude"
     assert agent_among(["/opt/bin/claude"], .Codex, folders, false) == "nothing"
@@ -61,7 +64,7 @@ test "a shell gets the folder of an agent that is not in PATH" {
         ("/usr/bin:/bin", "/home/me/.local/bin/claude", "/usr/bin:/bin:/home/me/.local/bin"),
         ("/usr/bin:/home/me/.local/bin", "/home/me/.local/bin/claude", ""), ("/usr/bin", "/usr/bin/claude", ""), ("", "/usr/local/bin/claude", "/usr/local/bin"),
     ] { assert path_to(path, file) == reach }
-    let far = AgentProgram { agent: .Claude, path: "/home/me/.local/bin/claude", reach: "/bin:/home/me/.local/bin" }
+    let far = AgentProgram { who: .Known(.Claude), path: "/home/me/.local/bin/claude", reach: "/bin:/home/me/.local/bin" }
     for (program, env) in [("bash", [("PATH", "/bin:/home/me/.local/bin"), (TASK_ENV, " fix")].to_vec()), ("nu", [("PATH", "/bin:/home/me/.local/bin")].to_vec())] {
         let start = AgentStart.of(AgentTask { program: far.clone(), task: "fix", unsent: "" }, shell_for(program), false)
         assert start.command.starts_with("claude") && start.env == env
@@ -212,7 +215,7 @@ test "a task that is not sent leaves no variable" {
 test "a task that the box said would stay behind does, in any shell" {
     let told = "The task is too long for cmd.exe."
     for program in ["pwsh.exe", "powershell.exe", "cmd.exe", "bash.exe"] {
-        let start = AgentStart.of(AgentTask { program: AgentProgram { agent: .Claude, path: EXE }, task: "fix", unsent: told.clone() }, shell_for(program), true)
+        let start = AgentStart.of(AgentTask { program: AgentProgram { who: .Known(.Claude), path: EXE }, task: "fix", unsent: told.clone() }, shell_for(program), true)
         assert start.unsent == told && start.command == agent_start(.Claude, EXE, "", program, true).command
         assert start.env == [(AGENT_ENV, EXE)]
     }
@@ -223,4 +226,278 @@ test "quotes and backslashes are escaped as Windows wants them" {
         ("a\"b", "a\\\"b"), ("a\\", "a\\\\"), ("a\\\"", "a\\\\\\\""), ("a\\b", "a\\b"), ("a\\\\b", "a\\\\b"),
         ("a\\\\", "a\\\\\\\\"), ("\"\"", "\\\"\\\""), ("a\\\\\"b\\c", "a\\\\\\\\\\\"b\\c"), ("", ""), ("100% & 'x'", "100% & 'x'"),
     ] { assert escaped_for_windows(text) == escaped }
+}
+
+/// The agent of the settings that `command` makes, whose file is `path`. A bad command gives one with
+/// the reason as its name, which no test expects.
+priv fn agent_of(command: str, path: str, windows: bool) -> AgentProgram {
+    let own = own_agent("My agent", command, windows) catch { BadAgent { why } => OwnAgent { name: why, program: "", options: [] } }
+    AgentProgram { who: .Own(own.name.clone()), own: .Some(own), path: path.clone() }
+}
+
+priv fn own_start(command: str, path: str, task: str, program: str, windows: bool) -> AgentStart {
+    AgentStart.of(AgentTask { program: agent_of(command, path, windows), task: task.clone(), unsent: "" }, shell_for(program), windows)
+}
+
+/// The file of the agent of `command` on a computer with only the files in `there`, and what PATH has to be.
+priv fn own_file(command: str, there: [str], search: str, windows: bool) -> (str, str) {
+    let own = agent_of(command, "", windows).own ?? OwnAgent { name: "", program: "", options: [] }
+    let folders = program_folders(search, if windows { "C:\\Users\\me" } else { "/home/me" }, windows)
+    let found = own_program(own, folders, search, windows, { path =>
+        // Asking about it would already sign in to that computer.
+        assert !path.starts_with("\\\\") && !path.starts_with("//")
+        there.any({ file => file == path })
+    })
+    assert found.who == .Own("My agent") && found.own is .Some(_)
+    (found.path.clone(), found.reach.clone())
+}
+
+test "the program of an own agent is found by its name or its path" {
+    let search = "\\\\server\\bin;bin;C:\\npm;C:\\bin;C:\\more"
+    for (command, there, path) in [
+        ("mine {task}", ["C:\\npm\\mine.cmd", "C:\\bin\\mine.bat", "C:\\more\\mine.exe"].to_vec(), "C:\\more\\mine.exe"),
+        ("mine", ["C:\\npm\\mine.bat", "C:\\more\\mine.cmd"].to_vec(), "C:\\more\\mine.cmd"),
+        ("mine", ["C:\\npm\\mine", "C:\\npm\\mine.ps1", "C:\\bin\\mine.bat", "C:\\more\\mine.bat"].to_vec(), "C:\\bin\\mine.bat"),
+        ("my.tool", ["C:\\npm\\my.tool", "C:\\bin\\my.tool.exe"].to_vec(), "C:\\bin\\my.tool.exe"),
+        ("Tool.CMD", ["C:\\npm\\Tool.CMD.exe", "C:\\npm\\Tool.exe", "C:\\bin\\Tool.CMD", "C:\\more\\Tool.CMD"].to_vec(), "C:\\bin\\Tool.CMD"),
+        ("tool.bat", ["C:\\npm\\tool.exe", "C:\\npm\\tool.cmd", "C:\\more\\tool.bat"].to_vec(), "C:\\more\\tool.bat"),
+        ("tool.exe", ["C:\\npm\\tool.exe.exe", "C:\\npm\\tool.cmd"].to_vec(), ""),
+        ("C:/t/tool", ["C:\\npm\\tool.exe", "C:/t\\tool.bat", "C:/t\\tool.cmd"].to_vec(), "C:/t\\tool.cmd"),
+        ("C:\\t\\tool.exe", ["C:\\npm\\tool.exe", "C:\\t\\tool.exe"].to_vec(), "C:\\t\\tool.exe"),
+        ("C:\\t\\tool", ["C:\\npm\\tool.exe"].to_vec(), ""),
+        ("C:\\tool", ["C:\\tool.exe"].to_vec(), "C:\\tool.exe"),
+        ("mine", ["\\\\server\\bin\\mine.exe", "bin\\mine.exe"].to_vec(), ""),
+    ] { assert own_file(command, there, search, true) == (path.clone(), "") }
+
+    for (command, there, path, reach) in [
+        ("mine", ["/bin/mine", "/usr/bin/mine"].to_vec(), "/usr/bin/mine", ""),
+        ("mine", ["/usr/bin/mine.exe", "/home/me/.local/bin/mine"].to_vec(), "/home/me/.local/bin/mine", "bin:/usr/bin:/bin:/home/me/.local/bin"),
+        ("/opt/x", ["/usr/bin/x", "/opt/x"].to_vec(), "/opt/x", ""),
+        ("/x", ["/x"].to_vec(), "/x", ""),
+        ("/opt/a\\b", ["/opt/a/b", "/opt/a\\b"].to_vec(), "/opt/a\\b", ""),
+        ("/opt/x", ["/usr/bin/x"].to_vec(), "", ""),
+        ("mine", ["bin/mine"].to_vec(), "", ""),
+    ] { assert own_file(command, there, "bin:/usr/bin:/bin", false) == (path.clone(), reach.clone()) }
+}
+
+test "each shell gets the options of an own agent between quotes" {
+    let typed: Vec<str> = []
+    // Each command with the task, with `--prompt=` left open, with an empty text, with neither, and
+    // with the task as an option of its own.
+    for (shells, windows, escaped, sent, open, empty, chat, between) in [
+        (["pwsh.exe"].to_vec(), true, false,
+            "& { $$PSNativeCommandArgumentPassing = 'Standard'; & $$env:KRONIDAS_AGENT \"--model\" \"gpt 5\" \"--prompt=$$env:KRONIDAS_TASK\" }",
+            "& $$env:KRONIDAS_AGENT \"--model\" \"gpt 5\" \"--prompt=\"",
+            "& { $$PSNativeCommandArgumentPassing = 'Standard'; & $$env:KRONIDAS_AGENT \"--prompt\" \"\" }",
+            "& $$env:KRONIDAS_AGENT \"--chat\"",
+            "& { $$PSNativeCommandArgumentPassing = 'Standard'; & $$env:KRONIDAS_AGENT \"--model\" \"gpt 5\" \"--prompt\" \"$$env:KRONIDAS_TASK\" \"--last\" }"),
+        (["powershell.exe"].to_vec(), true, true,
+            "& $$env:KRONIDAS_AGENT --% \"--model\" \"gpt 5\" \"--prompt=%KRONIDAS_TASK%\"",
+            "& $$env:KRONIDAS_AGENT \"--model\" \"gpt 5\" \"--prompt=\"",
+            "& $$env:KRONIDAS_AGENT --% \"--prompt\" \"\"",
+            "& $$env:KRONIDAS_AGENT \"--chat\"",
+            "& $$env:KRONIDAS_AGENT --% \"--model\" \"gpt 5\" \"--prompt\" \"%KRONIDAS_TASK%\" \"--last\""),
+        (["cmd.exe"].to_vec(), true, true,
+            "\"%ComSpec%\" /d /v:on /c \"set NoDefaultCurrentDirectoryInExePath=1&\"!KRONIDAS_AGENT!\" \"--model\" \"gpt 5\" \"--prompt=!KRONIDAS_TASK!\"\"",
+            "\"%ComSpec%\" /d /v:on /c \"set NoDefaultCurrentDirectoryInExePath=1&\"!KRONIDAS_AGENT!\" \"--model\" \"gpt 5\" \"--prompt=\"\"",
+            "\"%ComSpec%\" /d /v:on /c \"set NoDefaultCurrentDirectoryInExePath=1&\"!KRONIDAS_AGENT!\" \"--prompt\" \"\"\"",
+            "\"%ComSpec%\" /d /v:on /c \"set NoDefaultCurrentDirectoryInExePath=1&\"!KRONIDAS_AGENT!\" \"--chat\"\"",
+            "\"%ComSpec%\" /d /v:on /c \"set NoDefaultCurrentDirectoryInExePath=1&\"!KRONIDAS_AGENT!\" \"--model\" \"gpt 5\" \"--prompt\" \"!KRONIDAS_TASK!\" \"--last\"\""),
+        (["bash.exe", "zsh.exe", "sh.exe"].to_vec(), true, false,
+            "\"$$KRONIDAS_AGENT\" \"--model\" \"gpt 5\" \"--prompt=$$KRONIDAS_TASK\"",
+            "\"$$KRONIDAS_AGENT\" \"--model\" \"gpt 5\" \"--prompt=\"",
+            "\"$$KRONIDAS_AGENT\" \"--prompt\" \"\"",
+            "\"$$KRONIDAS_AGENT\" \"--chat\"",
+            "\"$$KRONIDAS_AGENT\" \"--model\" \"gpt 5\" \"--prompt\" \"$$KRONIDAS_TASK\" \"--last\""),
+        (["bash", "zsh", "fish", "sh"].to_vec(), false, false,
+            "\"$$KRONIDAS_AGENT\" \"--model\" \"gpt 5\" \"--prompt=$$KRONIDAS_TASK\"",
+            "\"$$KRONIDAS_AGENT\" \"--model\" \"gpt 5\" \"--prompt=\"",
+            "\"$$KRONIDAS_AGENT\" \"--prompt\" \"\"",
+            "\"$$KRONIDAS_AGENT\" \"--chat\"",
+            "\"$$KRONIDAS_AGENT\" \"--model\" \"gpt 5\" \"--prompt\" \"$$KRONIDAS_TASK\" \"--last\""),
+        (["pwsh"].to_vec(), false, false,
+            "& { $$PSNativeCommandArgumentPassing = 'Standard'; & $$env:KRONIDAS_AGENT \"--model\" \"gpt 5\" \"--prompt=$$env:KRONIDAS_TASK\" }",
+            "& $$env:KRONIDAS_AGENT \"--model\" \"gpt 5\" \"--prompt=\"",
+            "& { $$PSNativeCommandArgumentPassing = 'Standard'; & $$env:KRONIDAS_AGENT \"--prompt\" \"\" }",
+            "& $$env:KRONIDAS_AGENT \"--chat\"",
+            "& { $$PSNativeCommandArgumentPassing = 'Standard'; & $$env:KRONIDAS_AGENT \"--model\" \"gpt 5\" \"--prompt\" \"$$env:KRONIDAS_TASK\" \"--last\" }"),
+    ] {
+        let path = if windows { "C:/my dir/mine.exe" } else { "/my dir/mine" }
+        for program in shells {
+            for (command, task, whole) in [
+                ("mine --model \"gpt 5\" --prompt={task}", "zq\"%x", sent.clone()), ("mine --model \"gpt 5\" --prompt={task}", "", open.clone()),
+                ("mine --prompt {task}", "", empty.clone()), ("mine --chat", "", chat.clone()),
+                ("mine --model \"gpt 5\" --prompt {task} --last", "zq\"%x", between.clone()),
+            ] {
+                let env: Vec<(str, str)> = [(AGENT_ENV, if windows { "C:\\my dir\\mine.exe" } else { path.clone() })]
+                if !task.is_empty() { env.push((TASK_ENV, if escaped { " zq\\\"%x" } else { " zq\"%x" })) }
+                let start = own_start(command, path, task, program, windows)
+                assert start.command == whole && start.env == env && start.unsent == ""
+                typed.push(start.command.clone())
+            }
+        }
+    }
+
+    for (program, windows, path, typed_path) in [("nu.exe", true, "C:\\x\\mine.exe", "C:/x/mine.exe"), ("nu", false, "/opt/mine", "/opt/mine")] {
+        let env: Vec<(str, str)> = []
+        if windows { env.push(("NoDefaultCurrentDirectoryInExePath", "1")) }
+        for (command, whole) in [("mine --chat", "$typed_path --chat"), ("mine --x={task} --chat", "$typed_path --x= --chat")] {
+            let start = own_start(command, path, "zq\"%x", program, windows)
+            assert start.command == whole && start.env == env && !start.unsent.is_empty()
+            typed.push(start.command.clone())
+        }
+    }
+    for command in typed { assert !command.contains("zq") && !command.contains("my dir") }
+
+    let whole = own_start("\"/opt/my tools/x\" --chat", "/opt/my tools/x", "", "zsh", false)
+    assert whole.command == "\"$$KRONIDAS_AGENT\" \"--chat\"" && whole.env == [(AGENT_ENV, "/opt/my tools/x")]
+    let far = AgentProgram { reach: "/bin:/far", ..agent_of("mine {task}", "/far/mine", false) }
+    let start = AgentStart.of(AgentTask { program: far, task: "fix", unsent: "" }, shell_for("bash"), false)
+    assert start.env == [(AGENT_ENV, "/far/mine"), ("PATH", "/bin:/far"), (TASK_ENV, " fix")]
+}
+
+test "a shell starts the file that was found, not one of the repository with its name" {
+    // PATH has `bin` first, which in the new worktree is a folder of the repository.
+    for program in ["bash", "zsh", "fish", "sh", "pwsh", "nu"] {
+        for task in ["", "fix"] {
+            let start = own_start("mine run {task}", "/usr/bin/mine", task, program, false)
+            if program == "nu" {
+                assert start.command == "/usr/bin/mine run"
+            } else {
+                assert start.command.contains("$$KRONIDAS_AGENT\" \"run\"") || start.command.contains("& $$env:KRONIDAS_AGENT \"run\"")
+                assert start.env.any({ one => one.0 == AGENT_ENV && one.1 == "/usr/bin/mine" })
+            }
+        }
+    }
+}
+
+test "a .cmd gets an option whole from PowerShell when batch files split at one of its signs" {
+    for program in ["pwsh.exe", "powershell.exe"] {
+        for file in ["C:\\x\\a.cmd", "C:\\my tools\\a.BAT"] {
+            for option in ["--model=x", "a,b", "a;b"] {
+                assert own_start("a $option", file, "", program, true).command == "& $$env:KRONIDAS_AGENT --% \"$option\""
+            }
+            let sent = own_start("a --x=y {task} --last", file, "a & b", program, true)
+            assert sent.command == "& $$env:KRONIDAS_AGENT --% \"--x=y\" \"%KRONIDAS_TASK%\" \"--last\""
+            assert sent.env.any({ one => one.0 == TASK_ENV && one.1 == " a & b" })
+            assert own_start("a --prompt={task}", file, "", program, true).command == "& $$env:KRONIDAS_AGENT --% \"--prompt=\""
+            assert own_start("a --chat", file, "", program, true).command == "& $$env:KRONIDAS_AGENT \"--chat\""
+        }
+    }
+    let exe = own_start("a --x=y {task}", OWN_EXE, "fix", "pwsh.exe", true)
+    assert exe.command == "& { $$PSNativeCommandArgumentPassing = 'Standard'; & $$env:KRONIDAS_AGENT \"--x=y\" \"$$env:KRONIDAS_TASK\" }"
+}
+
+test "an own agent that cannot start says why" {
+    let typed = "The command of My agent cannot be typed safely in nu"
+    let blank = "a .cmd in a folder with a space cannot take an option that is empty or has a space."
+    for (command, path, program, windows, why) in [
+        ("mine --x", "", "pwsh.exe", true, "mine was not found."),
+        ("\"C:\\my tools\\a.exe\"", "", "nu.exe", true, "C:\\my tools\\a.exe was not found."),
+        ("/opt/x", "", "bash", false, "/opt/x was not found."),
+
+        ("mine \"gpt 5\"", "C:\\a.exe", "nu.exe", true, "$typed.exe."),
+        ("mine --prompt {task}", "C:\\a.exe", "nu.exe", true, "$typed.exe."),
+        ("mine --prompt {task}", "/bin/mine", "nu", false, "$typed."),
+        ("mine --ñ", "/bin/mine", "nu", false, "$typed."),
+        ("mine a,b", "/bin/mine", "nu", false, "$typed."),
+        ("\"C:\\my tools\\a.exe\"", "C:\\my tools\\a.exe", "nu.exe", true, "$typed.exe."),
+        ("C:\\t\\a.exe", "C:\\t\\a.exe", "nu.exe", true, "$typed.exe."),
+        ("\"/opt/a;b/x\"", "/opt/a;b/x", "nu", false, "$typed."),
+        ("C:/t/a.exe --x=y", "C:/t\\a.exe", "nu.exe", true, ""),
+        ("mine", "/my dir/mine", "nu", false, "$typed."),
+        ("mine", "C:\\my tools\\mine.exe", "nu.exe", true, "$typed.exe."),
+        ("mine", "C:\\x\\mine.exe", "nu.exe", true, ""),
+        ("mine {task} --a_b:c", "/opt/mine", "nu", false, ""),
+        ("mine --prompt={task}", "/bin/mine", "nu", false, ""),
+        ("\"/opt/a;b/x\" \"gpt 5\"", "/opt/a;b/x", "bash", false, ""),
+
+        ("a \"gpt 5\"", OWN_SHIM, "bash.exe", true, "From bash.exe, $blank"),
+        ("a --prompt {task}", OWN_SHIM, "zsh.exe", true, "From zsh.exe, $blank"),
+        ("a \"-- x\"", OWN_SHIM, "sh.exe", true, "From sh.exe, $blank"),
+        ("a \"gpt 5\"", "C:\\my tools\\a.BAT", "bash.exe", true, "From bash.exe, $blank"),
+        ("a --prompt={task} --x", OWN_SHIM, "bash.exe", true, ""),
+        ("a {task}", OWN_SHIM, "bash.exe", true, ""),
+        ("a \"gpt 5\"", "C:\\tools\\a.cmd", "bash.exe", true, ""),
+        ("a \"gpt 5\"", "C:\\my tools\\a.exe", "bash.exe", true, ""),
+        ("a \"gpt 5\"", OWN_SHIM, "pwsh.exe", true, ""),
+        ("a \"gpt 5\"", OWN_SHIM, "powershell.exe", true, ""),
+        ("a \"gpt 5\"", OWN_SHIM, "cmd.exe", true, ""),
+        ("a \"gpt 5\"", "/my tools/a.cmd", "bash", false, ""),
+    ] { assert cannot_start(agent_of(command, path, windows), shell_for(program), windows) == why }
+    for program in ["nu.exe", "bash.exe"] {
+        assert cannot_start(AgentProgram { who: .Known(.Codex), path: SHIM }, shell_for(program), true) == ""
+    }
+}
+
+test "a task that git made says why its agent does not start" {
+    let wsl = "The first shell is WSL now."
+    for program in ["wsl.exe", "C:\\Windows\\System32\\bash.exe"] {
+        assert not_started_why(agent_of("mine", "C:\\mine.exe", true), shell_for(program), true) == wsl
+        assert not_started_why(agent_of("mine \"gpt 5\"", "", true), shell_for(program), true) == wsl
+        assert not_started_why(AgentProgram { who: .Known(.Claude), path: EXE }, shell_for(program), true) == wsl
+    }
+    for (command, path, program, why) in [
+        ("mine", "", "pwsh.exe", "mine was not found."),
+        ("mine \"gpt 5\"", "C:\\mine.exe", "nu.exe", "The command of My agent cannot be typed safely in nu.exe."),
+        ("mine \"gpt 5\"", "C:\\my dir\\mine.cmd", "bash.exe", "From bash.exe, a .cmd in a folder with a space cannot take an option that is empty or has a space."),
+        ("mine \"gpt 5\"", "C:\\my dir\\mine.cmd", "pwsh.exe", ""),
+    ] { assert not_started_why(agent_of(command, path, true), shell_for(program), true) == why }
+    assert not_started_why(AgentProgram { who: .Known(.Codex), path: SHIM }, shell_for("nu.exe"), true) == ""
+}
+
+test "an agent whose file is codex gets the home of Codex" {
+    assert is_codex(AgentProgram { who: .Known(.Codex), path: SHIM })
+    assert !is_codex(AgentProgram { who: .Known(.Claude), path: EXE })
+    for (name, path, codex) in [
+        ("Mine", "C:\\x\\Codex.CMD", true), ("Mine", "/opt/codex", true), ("Mine", "C:/x\\codex.exe", true),
+        ("codex-like", "C:\\x\\mine.exe", false), ("codex", "C:\\codex\\mine.exe", false), ("Mine", "C:\\x\\codex-like.exe", false), ("Mine", "C:\\x\\claude.exe", false),
+    ] {
+        let own = OwnAgent { name: name.clone(), program: "mine", options: [] }
+        assert is_codex(AgentProgram { who: .Own(name.clone()), own: .Some(own), path: path.clone() }) == codex
+    }
+}
+
+test "an own agent gets the task where it arrives as it was written" {
+    let words = "Its command in the settings has no {task}."
+    // 200 bytes with its space and its quotes.
+    let long = "mine --${times("x", 195)} {task}"
+    for (command, path, task, program, windows, why) in [
+        ("mine", OWN_EXE, "", "nu.exe", true, ""),
+        ("mine", OWN_EXE, " \n ", "pwsh.exe", true, ""),
+
+        ("mine", OWN_EXE, "fix", "pwsh.exe", true, "$words"),
+        ("mine --chat", "C:\\x\\claude.exe", "/help", "nu.exe", true, "$words"),
+
+        ("mine {task}", "C:\\x\\claude.EXE", "/help", "pwsh.exe", true, "Claude Code would run this as its own command."),
+        ("mine {task}", "/opt/claude", " exit ", "bash", false, "Claude Code closes with this word alone."),
+        ("mine {task}", "C:\\x\\Claude.cmd", "100%", "pwsh.exe", true, NOT_FOR_SHIM),
+        ("mine {task}", "C:\\x\\claude.exe", "fix", "pwsh.exe", true, ""),
+        ("mine {task}", "C:\\claude\\mine.exe", "/help", "pwsh.exe", true, ""),
+        ("mine {task}", OWN_EXE, "exit", "pwsh.exe", true, ""),
+
+        ("mine {task}", OWN_EXE, "fix", "nu.exe", true, "No text can be handed over safely from nu.exe."),
+        ("mine {task}", "/opt/mine", "fix", "nu", false, "No text can be handed over safely from nu."),
+        ("mine {task}", OWN_EXE, "100% \"!", "cmd.exe", true, ""),
+        ("mine {task}", "/opt/mine.cmd", "100%", "bash", false, ""),
+        ("mine {task}", OWN_EXE, times("a", 7400), "cmd.exe", true, ""),
+        ("$long", OWN_EXE, times("a", 7400), "cmd.exe", true, "The task is too long for cmd.exe."),
+        ("$long", OWN_EXE, times("a", 7290), "cmd.exe", true, ""),
+        ("$long", OWN_EXE, times("a", 7291), "cmd.exe", true, "The task is too long for cmd.exe."),
+        ("$long", OWN_EXE, times("a", 14790), "pwsh.exe", true, ""),
+        ("$long", OWN_EXE, times("a", 14791), "pwsh.exe", true, "The task is too long for pwsh.exe."),
+    ] { assert why_unsent(agent_of(command, path, windows), task, shell_for(program), windows) == why }
+
+    for file in ["Tool.CMD", "tool.bat", "mine.cmd"] {
+        let path = "C:\\x\\$file"
+        for program in ["pwsh.exe", "powershell.exe", "cmd.exe"] {
+            for (task, why) in [("100%", NOT_FOR_SHIM), ("say \"hi\"", NOT_FOR_SHIM), ("wow!", NOT_FOR_SHIM), ("ends with \\", NOT_FOR_SHIM), ("a & b", ""), (times("a", 7490), ""), (times("a", 7491), "The task is too long for $program.")] {
+                let start = own_start("mine {task}", path, task, program, true)
+                assert start.unsent == why && start.command.contains(TASK_ENV) == why.is_empty()
+                assert start.env.any({ one => one.0 == "NoDefaultCurrentDirectoryInExePath" }) == (program != "cmd.exe")
+                assert start.env.any({ one => one.0 == TASK_ENV }) == why.is_empty()
+            }
+        }
+        assert own_start("mine {task}", path, "fix", "bash.exe", true).unsent == "A .cmd cannot take a text safely from bash.exe."
+    }
 }

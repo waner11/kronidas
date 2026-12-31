@@ -13,15 +13,29 @@ priv fn box_with(wanted: str) -> TaskBox {
 
 priv fn starters_with(agents: [Agent], program: str) -> Starters {
     let found: Vec<AgentProgram> = []
-    for agent in agents { found.push(AgentProgram { agent, path: "C:\\bin\\${agent.program()}.exe" }) }
+    for agent in agents { found.push(AgentProgram { who: .Known(agent), path: "C:\\bin\\${agent.program()}.exe" }) }
     Starters { agents: move found, shell: shell_for(program), windows: true }
 }
 
 priv fn box_for(agents: [Agent], last: Option<Agent>) -> TaskBox {
-    let b = TaskBox.new(TabId { raw: 1 }, "", starters_with(agents, "cmd.exe"), last)
+    let wrapped: Option<Starter> = if last is .Some(agent) { .Some(.Known(agent)) } else { .None }
+    let b = TaskBox.new(TabId { raw: 1 }, "", starters_with(agents, "cmd.exe"), wrapped)
     b.ready(repository_with(REFS, ["old"]))
     move b
 }
+
+priv fn starters_of(agents: [AgentProgram], program: str) -> Starters {
+    Starters { agents: agents.to_vec(), shell: shell_for(program), windows: true }
+}
+
+/// A box that opened with these agents after a task with "My agent".
+priv fn own_box(agents: [AgentProgram], program: str) -> TaskBox {
+    let b = TaskBox.new(TabId { raw: 1 }, "", starters_of(agents, program), .Some(.Own("My agent")))
+    b.ready(repository_with(REFS, ["old"]))
+    move b
+}
+
+priv fn options_of(program: AgentProgram) -> Vec<str> { if program.own is .Some(own) { own.options.clone() } else { [] } }
 
 priv fn press(mut b: TaskBox, key: i32) -> TaskAnswer { b.key(key, NO_MODS, false) }
 
@@ -270,15 +284,15 @@ test "the box starts with the last agent when it is installed" {
     let all: Vec<TaskField> = [.Agent, .Task, .Name, .Start, .Branch, .Folder]
     let first = box_for([.Claude, .Codex], .None)
     assert first.agent is .None && first.fields() == short && first.field == .Name && first.lines().1 == ""
-    assert first.choices() == [.Some(.Claude), .Some(.Codex), .None]
+    assert first.choices() == [.Some(.Known(.Claude)), .Some(.Known(.Codex)), .None]
     for agent in [Agent.Claude, .Codex] {
         let again = box_for([.Claude, .Codex], .Some(agent))
-        assert again.agent == .Some(agent) && again.fields() == all && again.field == .Task && again.lines().1 == ""
+        assert again.agent == .Some(.Known(agent)) && again.fields() == all && again.field == .Task && again.lines().1 == ""
     }
     for (there, gone, line) in [(Agent.Codex, Agent.Claude, "Claude Code was not found."), (.Claude, .Codex, "Codex was not found.")] {
         let b = box_for([there], .Some(gone))
         assert b.agent is .None && b.fields() == short && b.field == .Name && b.lines().1 == line
-        assert b.choices() == [.Some(there), .None]
+        assert b.choices() == [.Some(.Known(there)), .None]
         b.choose_agent(.None)
         assert b.lines().1 == ""
     }
@@ -289,15 +303,15 @@ test "the box starts with the last agent when it is installed" {
     by_program.shell.name = "Linux"
     let by_bash = starters_with([.Claude, .Codex], "C:\\Windows\\System32\\bash.exe")
     for starters in [by_name, by_program, by_bash] {
-        let b = TaskBox.new(TabId { raw: 1 }, "", starters, .Some(.Claude))
+        let b = TaskBox.new(TabId { raw: 1 }, "", starters, .Some(.Known(.Claude)))
         b.ready(repository_with(REFS, []))
         assert b.choices() == [.None] && b.agent is .None && b.fields() == short && b.field == .Name
         assert b.lines().1 == "Claude Code cannot start from WSL."
     }
-    let git = TaskBox.new(TabId { raw: 1 }, "", starters_with([.Claude, .Codex], "C:\\Program Files\\Git\\bin\\bash.exe"), .Some(.Claude))
-    assert git.choices() == [.Some(.Claude), .Some(.Codex), .None] && git.agent == .Some(.Claude)
+    let git = TaskBox.new(TabId { raw: 1 }, "", starters_with([.Claude, .Codex], "C:\\Program Files\\Git\\bin\\bash.exe"), .Some(.Known(.Claude)))
+    assert git.choices() == [.Some(.Known(.Claude)), .Some(.Known(.Codex)), .None] && git.agent == .Some(.Known(.Claude))
     // What the task starts from matters more than who is missing.
-    let both = TaskBox.new(TabId { raw: 1 }, "trunk", starters_with([.Codex], "cmd.exe"), .Some(.Claude))
+    let both = TaskBox.new(TabId { raw: 1 }, "trunk", starters_with([.Codex], "cmd.exe"), .Some(.Known(.Claude)))
     both.ready(repository_with(REFS, []))
     assert both.lines().1 == "There is no branch \"trunk\" here, the one in your settings."
     both.go_to(.Start)
@@ -311,11 +325,11 @@ test "the box follows the settings and Enter keeps what it said" {
     b.write("a".repeat(8000))
     let long = "The task is too long for cmd.exe."
     assert b.lines().1 == "Opens empty: $long"
-    b.use_shell(shell_for("pwsh.exe"))
+    b.use_starters(starters_with([.Claude], "pwsh.exe"))
     assert b.lines().1 == ""
-    b.use_shell(shell_for("wsl.exe"))
+    b.use_starters(starters_with([.Claude], "wsl.exe"))
     assert b.lines().1 == "Claude Code cannot start from WSL."
-    b.use_shell(shell_for("cmd.exe"))
+    b.use_starters(starters_with([.Claude], "cmd.exe"))
     let .Make(task) = press(mut b, ui.engine.HOST_KEY_ENTER) else { assert false; return }
     let .Some(kept) = task.agent else { assert false; return }
     assert kept.unsent == long
@@ -326,18 +340,154 @@ test "the box follows the settings and Enter keeps what it said" {
     assert sent.unsent == ""
 }
 
+test "the box follows the agents of the settings" {
+    let mine = agent_of("mine --prompt {task}", OWN_EXE, true)
+    let now = agent_of("mine --now {task}", OWN_EXE, true)
+    let claude = AgentProgram { who: .Known(.Claude), path: EXE }
+    // Another name, because its capitals are others.
+    let small = AgentProgram { who: .Own("my agent"), path: OWN_EXE }
+    let who: Option<Starter> = .Some(.Own("My agent"))
+    let gone = "My agent is not in your settings."
+    let enter = ui.engine.HOST_KEY_ENTER
+
+    // Taken out and put back, with Enter in between or not. What was written stays.
+    let b = own_box([mine.clone()], "cmd.exe")
+    assert b.agent == who && b.field == .Task && b.lines().1 == ""
+    b.write("Fix it")
+    b.go_to(.Name)
+    b.write("!")
+    b.go_to(.Start)
+    b.write("main")
+    b.go_to(.Task)
+    for program in ["cmd.exe", "wsl.exe"] {
+        for asks in [false, true] {
+            b.use_starters(starters_of([small.clone()], program))
+            assert b.agent == who && b.choices() == [.Some(.Own("my agent")), .None] && b.lines().1 == gone && b.said == ""
+            if asks { assert press(mut b, enter) is .Stay && b.said == gone && b.lines().1 == gone && !b.making }
+            assert b.task == "Fix it" && b.name() == "Fix it!" && b.start_text() == "main" && b.field == .Task && !b.picked
+            b.use_starters(starters_of([mine.clone()], "cmd.exe"))
+            assert b.agent == who && b.said == "" && b.lines().1 == "" && !b.picked
+        }
+    }
+    // One that is still there is not gone with WSL.
+    b.use_starters(starters_of([mine.clone()], "wsl.exe"))
+    assert b.agent == who && b.choices() == [who.clone(), .None] && b.lines().1 == "My agent cannot start from WSL."
+    b.use_starters(starters_of([now.clone()], "cmd.exe"))
+    let .Make(task) = press(mut b, enter) else { assert false; return }
+    let .Some(kept) = task.agent else { assert false; return }
+    assert kept.program.who == .Own("My agent") && options_of(kept.program) == ["--now", "{task}"] && kept.task == "Fix it"
+
+    // While git works the choice stays, and so does what git said after it.
+    b.use_starters(starters_of([claude.clone()], "cmd.exe"))
+    assert b.making && b.agent == who && b.choices() == [.Some(.Known(.Claude)), .None]
+    b.failed("git: no room", "the branch fix-it")
+    b.use_starters(starters_of([claude.clone()], "cmd.exe"))
+    assert b.lines() == ("Left behind: the branch fix-it", "git: no room")
+    assert press(mut b, enter) is .Stay && b.said == gone
+    b.use_starters(starters_of([mine.clone()], "cmd.exe"))
+    assert b.said == "" && b.lines().1 == "" && press(mut b, enter) is .Make(_)
+
+    // From one that is gone the keys go to the first or the last, also when that is the same one.
+    for (forward, first) in [(true, true), (false, false)] {
+        let turned = own_box([mine.clone()], "cmd.exe")
+        turned.use_starters(starters_of([claude.clone(), small.clone()], "cmd.exe"))
+        turned.turn_choice(forward)
+        assert turned.picked && turned.agent == (if first { .Some(.Known(.Claude)) } else { .None }) && turned.lines().1 == ""
+        let alone = own_box([mine.clone()], "cmd.exe")
+        alone.use_starters(starters_of([], "cmd.exe"))
+        alone.turn_choice(forward)
+        assert alone.picked && alone.agent is .None && alone.lines().1 == ""
+        // A choice made by hand is still one after the settings change.
+        alone.use_starters(starters_of([mine.clone()], "cmd.exe"))
+        assert alone.picked && alone.agent is .None
+    }
+
+    // Not there when the box opens: only the shell, until the person chooses.
+    let late = own_box([small.clone()], "cmd.exe")
+    assert late.agent is .None && late.field == .Name && late.lines().1 == gone
+    late.use_starters(starters_of([small.clone(), claude.clone()], "cmd.exe"))
+    assert late.agent is .None && late.lines().1 == gone
+    late.use_starters(starters_of([small.clone(), mine.clone()], "cmd.exe"))
+    assert late.agent is .None && late.lines().1 == "" && !late.picked && late.choices() == [.Some(.Own("my agent")), who.clone(), .None]
+
+    // With WSL it offers none, whether the settings have it or not.
+    for there in [true, false] {
+        let agents = if there { [mine.clone()].to_vec() } else { [] }
+        let linux = own_box(agents, "wsl.exe")
+        assert linux.choices() == [.None] && linux.agent is .None && linux.lines().1 == "My agent cannot start from WSL."
+        linux.use_starters(starters_of([mine.clone()], "wsl.exe"))
+        assert linux.choices() == [.None] && linux.agent is .None && linux.lines().1 == "My agent cannot start from WSL."
+        linux.use_starters(starters_of([claude.clone()], "cmd.exe"))
+        assert linux.choices() == [.Some(.Known(.Claude)), .None] && linux.agent is .None && linux.lines().1 == gone
+        linux.use_starters(starters_of([mine.clone()], "cmd.exe"))
+        assert linux.choices() == [who.clone(), .None] && linux.agent is .None && linux.lines().1 == "" && !linux.picked
+    }
+
+    // A program that was not found can be there after a change.
+    let lost = own_box([agent_of("mine {task}", "", true)], "cmd.exe")
+    assert press(mut lost, enter) is .Stay && lost.said == "mine was not found."
+    lost.use_starters(starters_of([mine.clone()], "cmd.exe"))
+    assert lost.agent == who && lost.said == "" && lost.lines().1 == "" && press(mut lost, enter) is .Make(_)
+
+    let known = box_for([.Claude], .Some(.Claude))
+    known.use_starters(starters_of([mine.clone()], "cmd.exe"))
+    assert known.agent == .Some(.Known(.Claude)) && known.lines().1 == "Claude Code was not found."
+    assert press(mut known, enter) is .Stay && known.said == "Claude Code was not found."
+}
+
+test "the box says what an own agent cannot do" {
+    let claude = AgentProgram { who: .Known(.Claude), path: EXE }
+    let enter = ui.engine.HOST_KEY_ENTER
+    for (command, path, program, why) in [
+        ("mine {task}", "", "cmd.exe", "mine was not found."),
+        ("mine --model \"gpt 5\" {task}", OWN_EXE.clone(), "nu.exe", "The command of My agent cannot be typed safely in nu.exe."),
+    ] {
+        let b = own_box([claude.clone(), agent_of(command, path, true)], program)
+        assert b.lines().1 == why && b.said == ""
+        b.write("Fix it")
+        assert press(mut b, enter) is .Stay && !b.making && b.said == why
+        b.choose_agent(.Some(.Known(.Claude)))
+        assert b.said == "" && b.lines().1 != why && press(mut b, enter) is .Make(_)
+        // It matters more than the name, and less than the branch being looked for.
+        let nameless = own_box([agent_of(command, path, true)], program)
+        nameless.go_to(.Name)
+        while !nameless.name().is_empty() { let _ = press(mut nameless, ui.engine.HOST_KEY_BACKSPACE) }
+        assert nameless.lines().1 == why
+        nameless.go_to(.Start)
+        nameless.write("trunk")
+        assert nameless.lines().1 == "There is no branch \"trunk\"."
+    }
+    // Without the word for it, the task has nowhere to go. That is known before anything is written.
+    let opens = "Opens empty: Its command in the settings has no {task}."
+    let chat = agent_of("mine --chat", OWN_EXE, true)
+    for (text, unsent) in [("", ""), ("Fix it", "Its command in the settings has no {task}.")] {
+        let b = own_box([chat.clone()], "cmd.exe")
+        b.write(text)
+        assert b.lines().1 == opens
+        let .Make(task) = press(mut b, enter) else { assert false; return }
+        let .Some(agent) = task.agent else { assert false; return }
+        assert agent.unsent == unsent
+    }
+    // With WSL the shell is what is wrong, whatever else is.
+    for (command, path) in [("mine --chat", OWN_EXE.clone()), ("mine --model \"gpt 5\" {task}", OWN_EXE.clone()), ("mine {task}", "")] {
+        let linux = own_box([agent_of(command, path, true)], "cmd.exe")
+        linux.use_starters(starters_of([agent_of(command, path, true)], "wsl.exe"))
+        assert linux.lines().1 == "My agent cannot start from WSL." && press(mut linux, enter) is .Make(_)
+    }
+}
+
 test "a choice counts when the person made it" {
     let kept = box_for([.Claude, .Codex], .Some(.Codex))
     assert press(mut kept, ui.engine.HOST_KEY_ENTER) is .Make(_) && !kept.picked
     // What git is making does not change any more.
-    kept.choose_agent(.Some(.Claude))
-    assert !kept.picked && kept.agent == .Some(.Codex)
+    kept.choose_agent(.Some(.Known(.Claude)))
+    assert !kept.picked && kept.agent == .Some(.Known(.Codex))
     let b = box_for([.Claude, .Codex], .Some(.Codex))
     b.go_to(.Agent)
-    assert press(mut b, ui.engine.HOST_KEY_LEFT) is .Stay && b.picked && b.agent == .Some(.Claude)
-    assert press(mut b, ui.engine.HOST_KEY_RIGHT) is .Stay && b.picked && b.agent == .Some(.Codex)
+    assert press(mut b, ui.engine.HOST_KEY_LEFT) is .Stay && b.picked && b.agent == .Some(.Known(.Claude))
+    assert press(mut b, ui.engine.HOST_KEY_RIGHT) is .Stay && b.picked && b.agent == .Some(.Known(.Codex))
     let gone = box_for([.Codex], .Some(.Claude))
-    gone.choose_agent(.Some(.Claude))
+    gone.choose_agent(.Some(.Known(.Claude)))
     assert !gone.picked && gone.agent is .None
     assert press(mut gone, ui.engine.HOST_KEY_ENTER) is .Stay && gone.said == "Give the task a name."
     gone.choose_agent(.None)
@@ -348,7 +498,7 @@ test "a choice counts when the person made it" {
     assert press(mut alone, ui.engine.HOST_KEY_SPACE) is .Stay && !alone.picked
     let refused = box_for([.Claude], .None)
     refused.refused = "This folder is not in a git repository."
-    refused.choose_agent(.Some(.Claude))
+    refused.choose_agent(.Some(.Known(.Claude)))
     assert !refused.picked && refused.agent is .None
 }
 
@@ -359,7 +509,7 @@ test "the name comes from the task until it is changed by hand" {
     assert b.branch() == "claude-code-2" && b.folder() == "claude-code-2"
     b.write("  ")
     assert b.name() == "Claude Code"
-    b.choose_agent(.Some(.Codex))
+    b.choose_agent(.Some(.Known(.Codex)))
     assert b.name() == "Codex" && b.branch() == "codex"
     b.write("Fix the login page of the shop and then")
     assert b.name() == "Fix the login page of the shop and then"
@@ -375,10 +525,12 @@ test "the name comes from the task until it is changed by hand" {
     b.go_to(.Name)
     while !b.name().is_empty() { let _ = press(mut b, ui.engine.HOST_KEY_BACKSPACE) }
     assert b.branch() == "" && press(mut b, ui.engine.HOST_KEY_ENTER) is .Stay && b.said == "Give the task a name."
+    let own = own_box([agent_of("mine {task}", OWN_EXE, true)], "cmd.exe")
+    assert own.name() == "My agent" && own.branch() == "my-agent" && own.folder() == "my-agent"
     // With only the shell nothing gives a name but what is written, before or now.
     let plain = box_for([.Claude], .None)
     assert plain.name() == "" && press(mut plain, ui.engine.HOST_KEY_ENTER) is .Stay && plain.said == "Give the task a name."
-    plain.choose_agent(.Some(.Claude))
+    plain.choose_agent(.Some(.Known(.Claude)))
     plain.go_to(.Task)
     plain.write("Fix it")
     plain.choose_agent(.None)
@@ -394,7 +546,7 @@ test "Enter hands over the task and only the shell gets none" {
     let .Make(task) = press(mut b, ui.engine.HOST_KEY_ENTER) else { assert false; return }
     assert task.name == "Fix \"it\" &" && task.branch == "fix-it"
     let .Some(first) = task.agent else { assert false; return }
-    assert first.task == text && first.program.agent == .Codex && first.program.path == "C:\\bin\\codex.exe"
+    assert first.task == text && first.program.who == .Known(.Codex) && first.program.path == "C:\\bin\\codex.exe"
     b.failed("git: no room", "")
     let .Make(again) = press(mut b, ui.engine.HOST_KEY_ENTER) else { assert false; return }
     let .Some(second) = again.agent else { assert false; return }
@@ -403,7 +555,12 @@ test "Enter hands over the task and only the shell gets none" {
     let waits = box_for([.Claude], .Some(.Claude))
     let .Make(empty) = press(mut waits, ui.engine.HOST_KEY_ENTER) else { assert false; return }
     let .Some(nothing) = empty.agent else { assert false; return }
-    assert empty.name == "Claude Code" && nothing.task == "" && nothing.program.agent == .Claude
+    assert empty.name == "Claude Code" && nothing.task == "" && nothing.program.who == .Known(.Claude)
+    let mine = own_box([agent_of("mine --model \"gpt 5\" {task}", OWN_EXE, true)], "cmd.exe")
+    mine.write(" Fix it")
+    let .Make(third) = press(mut mine, ui.engine.HOST_KEY_ENTER) else { assert false; return }
+    let .Some(own) = third.agent else { assert false; return }
+    assert own.task == " Fix it" && own.unsent == "" && own.program.path == OWN_EXE && options_of(own.program) == ["--model", "gpt 5", "{task}"]
     let shell = box_for([.Claude], .Some(.Claude))
     shell.write("Fix it")
     shell.choose_agent(.None)
@@ -412,13 +569,13 @@ test "Enter hands over the task and only the shell gets none" {
 }
 
 test "the box says before Enter that the agent opens empty" {
-    let b = TaskBox.new(TabId { raw: 1 }, "trunk", starters_with([.Claude, .Codex], "cmd.exe"), .Some(.Claude))
+    let b = TaskBox.new(TabId { raw: 1 }, "trunk", starters_with([.Claude, .Codex], "cmd.exe"), .Some(.Known(.Claude)))
     b.ready(repository_with(REFS, []))
     let note = "There is no branch \"trunk\" here, the one in your settings."
     assert b.lines().1 == note
     b.write("/help")
     assert b.lines() == ("/w/app-worktrees/help", "Opens empty: Claude Code would run this as its own command.")
-    b.choose_agent(.Some(.Codex))
+    b.choose_agent(.Some(.Known(.Codex)))
     assert b.lines().1 == note
     b.write(" ${"a".repeat(8000)}")
     assert b.lines().1 == "Opens empty: The task is too long for cmd.exe."
@@ -434,19 +591,19 @@ test "the keys of Start with" {
     let b = box_for([.Claude, .Codex], .Some(.Claude))
     // Everywhere else the arrows and the space are for what is written there.
     for key in [ui.engine.HOST_KEY_LEFT, ui.engine.HOST_KEY_RIGHT, ui.engine.HOST_KEY_UP, ui.engine.HOST_KEY_DOWN, ui.engine.HOST_KEY_SPACE] { let _ = press(mut b, key) }
-    assert b.agent == .Some(.Claude) && b.task == " "
+    assert b.agent == .Some(.Known(.Claude)) && b.task == " "
     b.go_to(.Agent)
-    let forward: Vec<Option<Agent>> = [.Some(.Codex), .None, .Some(.Claude)]
+    let forward: Vec<Option<Starter>> = [.Some(.Known(.Codex)), .None, .Some(.Known(.Claude))]
     for key in [ui.engine.HOST_KEY_RIGHT, ui.engine.HOST_KEY_DOWN, ui.engine.HOST_KEY_SPACE] {
         for one in forward { assert press(mut b, key) is .Stay && b.agent == one && b.field == .Agent }
     }
-    let back: Vec<Option<Agent>> = [.None, .Some(.Codex), .Some(.Claude)]
+    let back: Vec<Option<Starter>> = [.None, .Some(.Known(.Codex)), .Some(.Known(.Claude))]
     for key in [ui.engine.HOST_KEY_LEFT, ui.engine.HOST_KEY_UP] {
         for one in back { assert press(mut b, key) is .Stay && b.agent == one && b.field == .Agent }
     }
     b.write("x")
     let _ = press(mut b, ui.engine.HOST_KEY_BACKSPACE)
-    assert b.agent == .Some(.Claude) && b.task == " " && b.name() == "Claude Code"
+    assert b.agent == .Some(.Known(.Claude)) && b.task == " " && b.name() == "Claude Code"
     assert b.key(ui.engine.HOST_KEY_ENTER, NO_MODS, true) is .Stay && !b.making
     assert press(mut b, ui.engine.HOST_KEY_ENTER) is .Make(_)
     // With one choice there is nothing to choose.

@@ -5,7 +5,7 @@ priv const SECOND: u64 = 1000000000
 /// A session chosen at `since` that waits for its prompt.
 priv fn chosen(n: u64, pane: u64, since: u64) -> Resumed fails { std.Malformed } {
     let id = made_uuid(n)?
-    Resumed { agent: .Claude, id: .Some(id), pane: PaneId { raw: pane }, folder: "/w", command: "claude --resume ${id.text()}", name: "", unsent: "", step: .Waiting { since } }
+    Resumed { agent: .Known(.Claude), id: .Some(id), pane: PaneId { raw: pane }, folder: "/w", command: "claude --resume ${id.text()}", name: "", unsent: "", step: .Waiting { since } }
 }
 
 test "a session is resumed once the prompt waits" {
@@ -85,7 +85,7 @@ test "a resumed session is over when its command has ended" {
 
 test "a session is looked for among those resumed" {
     let waiting = chosen(1, 7, 0)?
-    let running = Resumed { agent: .Codex, ..chosen(1, 8, 0)? }
+    let running = Resumed { agent: .Known(.Codex), ..chosen(1, 8, 0)? }
     assert running.look(term(10, 20, ""), .Sh, 0) is .Type
     let all: [Resumed] = [move waiting, move running, chosen(2, 9, 0)?]
     assert resumed_in(all, .Claude, made_uuid(1)?) == .Some(PaneId { raw: 7 })

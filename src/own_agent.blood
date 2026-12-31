@@ -1,0 +1,137 @@
+/// An agent that the person wrote in the settings: its name, and the command that starts it taken
+/// apart, or why it cannot be one. Reads no disk: whether the program is there is not known here.
+namespace kronidas
+
+/// What stands for the task in a command.
+pub const TASK_WORD: str = "{task}"
+
+/// The last choice of the box, which no agent can be called.
+pub const ONLY_SHELL: str = "Only the shell"
+
+/// The most bytes of a command.
+priv const COMMAND_MOST: u64 = 1000
+
+/// The most letters of the name of an agent.
+priv const AGENT_NAME_MOST: u64 = 40
+
+/// An agent that the person wrote in the settings.
+pub struct OwnAgent {
+    pub name: str
+    /// A name, or a whole path.
+    pub program: str
+    /// In the order of the command. `TASK_WORD` is in one at most, at its end.
+    pub options: Vec<str>
+}
+
+/// Why a command cannot be that of an agent.
+pub struct BadAgent { pub why: str }
+
+/// The agent that `command` starts. Its options are typed between `"` in any shell, so a sign that
+/// one of them reads there is refused, never escaped.
+pub fn own_agent(name: str, command: str, windows: bool) -> OwnAgent fails { BadAgent } {
+    if command.len() > COMMAND_MOST { fail BadAgent { why: "the command is longer than 1,000 bytes" } }
+    let .Some(words) = command_words(command) else { fail BadAgent { why: "a quote is not closed" } }
+    if words.is_empty() { fail BadAgent { why: "this has to be the command that starts the agent" } }
+    let places: u64 = 0
+    let ends = true
+    for word in words {
+        places += word.split(TASK_WORD).len() - 1
+        // A letter right after the variable of the task would be part of its name for a shell.
+        if word.contains(TASK_WORD) && !word.ends_with(TASK_WORD) { ends = false }
+    }
+    if places > 1 || !ends || words[0].contains(TASK_WORD) {
+        fail BadAgent { why: "$TASK_WORD can be there once, alone or at the end of an option" }
+    }
+    for word in words {
+        // Git Bash rewrites an option with a path, the task in it too, and a `\` would take the sign
+        // of the variable that comes after it.
+        if word.contains(TASK_WORD) && (word.contains("/") || word.contains("\\")) {
+            fail BadAgent { why: "an option with $TASK_WORD in it cannot have / or \\" }
+        }
+    }
+    for word in words {
+        if word.is_empty() { fail BadAgent { why: "a word of the command is empty" } }
+        // The first would take the quote after it, and bash makes one of the second.
+        if word.ends_with("\\") || word.contains("\\\\") { fail BadAgent { why: "a word cannot end in \\ or have \\\\" } }
+        if refused_sign(word) is .Some(sign) { fail BadAgent { why: "$sign cannot be in a command" } }
+    }
+    let program = words[0].clone()
+    // A shell would look for any other path in the worktree, where a repository could put a program.
+    if (program.contains("/") || program.contains("\\")) && !can_look_in(program, windows) {
+        fail BadAgent { why: "the program has to be a name or a whole path" }
+    }
+    OwnAgent { name: name.clone(), program: move program, options: words[1..words.len()].to_vec() }
+}
+
+/// The words of `command` without the quotes that group them, or nothing when one is left open.
+priv fn command_words(command: str) -> Option<Vec<str>> {
+    let out: Vec<str> = []
+    let word = ""
+    // A word can be empty, between two quotes.
+    let in_word = false
+    let open: Option<u32> = .None
+    for c in command.chars() {
+        if open is .Some(quote) {
+            if c == quote { open = .None } else { word.push(std.text.from_scalar(c)) }
+        } else if c == '"' || c == '\'' {
+            open = .Some(c)
+            in_word = true
+        } else if !is_blank(c) {
+            word.push(std.text.from_scalar(c))
+            in_word = true
+        } else if in_word {
+            out.push(word.clone())
+            word = ""
+            in_word = false
+        }
+    }
+    if open is .Some { return .None }
+    if in_word { out.push(word) }
+    .Some(move out)
+}
+
+/// The first sign of `word` that cannot be typed between `"` in every shell, as a person is told of it.
+priv fn refused_sign(word: str) -> Option<str> {
+    for c in word.chars() {
+        if c == ' ' { continue }
+        // The signs without width would show nothing in a notice.
+        let no_width = c == 0xAD || (c >= 0x200B && c <= 0x200D) || c == 0x2060
+        if is_hidden(c) || is_blank(c) || no_width { return .Some("a hidden character") }
+        let sign = std.text.from_scalar(c)
+        // Beyond ASCII only letters and digits: PowerShell reads the curly quotes of a text editor as quotes.
+        let taken = if c < 127 { !"\"$$`%!^&|<>".contains(sign) } else { std.text.is_alphanumeric(c) }
+        if !taken { return .Some(sign) }
+    }
+    .None
+}
+
+/// Whether a name can be that of an agent: 1 to 40 letters in one line, with no blank at its ends.
+pub fn is_agent_name(name: str) -> bool {
+    for c in name.chars() { if is_hidden(c) { return false } }
+    let letters: u64 = 0
+    let at: u64 = 0
+    while at < name.len() {
+        letters += 1
+        at = std.text.next_grapheme(name, at)
+    }
+    letters <= AGENT_NAME_MOST && name == name.trim() && !without_blanks(name).is_empty()
+}
+
+pub fn OwnAgent.takes_task(a: OwnAgent) -> bool {
+    for option in a.options { if option.contains(TASK_WORD) { return true } }
+    false
+}
+
+/// The options when no task goes with them. None is dropped: one that waits for a text gets an empty one.
+pub fn OwnAgent.options_alone(a: OwnAgent) -> Vec<str> {
+    let out: Vec<str> = []
+    for i in 0..a.options.len() {
+        let option = a.options[i]
+        if option != TASK_WORD {
+            out.push(option.replace(TASK_WORD, ""))
+        } else if i > 0 && a.options[i - 1].starts_with("-") {
+            out.push("")
+        }
+    }
+    move out
+}

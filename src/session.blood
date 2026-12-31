@@ -54,7 +54,7 @@ pub struct Opened { pub ws: Workspace, pub waiting: Vec<Waiting> }
 /// Everything worth remembering about a window.
 pub fn Session.of(m: Model, zoom: f32) -> Session {
     let s = Session { version: SESSION_VERSION, horizontal: m.strip == .Horizontal, side_width: m.side_w, zoom, width: m.w, height: m.h, active: m.ws.active }
-    if m.agent is .Some(a) { s.agent = a.program() }
+    if m.agent is .Some(a) { s.agent = a.saved() }
     for i in 0..m.ws.groups.len() {
         s.groups.push(SavedGroup { name: m.ws.groups[i].name.clone(), color: m.ws.groups[i].color, collapsed: m.ws.groups[i].collapsed })
     }
@@ -83,7 +83,7 @@ pub fn Session.parse(text: str) -> Option<Session> {
     .Some(s)
 }
 
-pub fn Session.last_agent(s: Session) -> Option<Agent> { agent_named(s.agent) }
+pub fn Session.last_agent(s: Session) -> Option<Starter> { starter_named(s.agent) }
 
 fn within(x: f32, low: f32, high: f32, usual: f32) -> f32 {
     if !std.f32.is_finite(x) { usual } else { std.f32.min(high, std.f32.max(low, x)) }
