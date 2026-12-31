@@ -42,14 +42,38 @@ test "only a file that can be started counts as installed" {
 test "a folder or a file that cannot run is not an agent" {
     provide { std.sys.MemFs } {
         put(["/bin/claude", "/w/codex/a"])?
-        for windows in [true, false] { assert !can_start("/w/codex", windows) && !can_start("/bin/none", windows) }
-        assert can_start("/bin/claude", true) && !can_start("/bin/claude", false)
+        for windows in [true, false] { assert !starts_for("/w/codex", windows, true) && !starts_for("/bin/none", windows, true) }
+        assert starts_for("/bin/claude", true, false) && !starts_for("/bin/claude", false, true)
         std.sys.Fs.symlink("/bin/claude", "/l")?
         std.sys.Fs.symlink("/w/codex", "/d")?
         provide { AllMayRun } {
-            assert can_start("/bin/claude", false) && can_start("/l", false)
-            assert !can_start("/w/codex", false) && !can_start("/d", false)
+            assert starts_for("/bin/claude", false, true) && starts_for("/l", false, true)
+            assert !starts_for("/w/codex", false, true) && !starts_for("/d", false, true)
+            assert !starts_for("/bin/claude", false, false) && !starts_for("/l", false, false)
         }
+    }
+}
+
+/// Whether the file starts when the system says `allowed` of every file.
+priv fn starts_for(path: str, windows: bool, allowed: bool) -> bool needs { std.sys.Fs } { can_start(path, windows, { _ => allowed }) }
+
+test "an agent that only others may run is passed over for the next one" {
+    if std.os.target() is .Windows { return }
+    provide { std.sys.Host, std.os.Libc } {
+        let dir = std.r#test.TempDir.new()?
+        defer dir.close_quiet()
+        let folders = ["${dir.path()}/theirs", "${dir.path()}/ours"]
+        // 0o011 leaves out the owner, who is the one that runs the tests, and 0o755 nobody.
+        let modes: [u32] = [0x9, 0x1ED]
+        for i in 0..2 {
+            std.sys.Fs.make_dir_all(folders[i])?
+            std.sys.Fs.close(std.sys.Fs.open_mode_os(std.path.OsPath.from_str("${folders[i]}/codex"), .CreateNew, modes[i])?)?
+        }
+        // root may read and run it all the same.
+        let root = try { std.sys.Fs.read("${folders[0]}/codex")?; true } catch { std.sys.IoError { .. } => false }
+        let found = program_in(files_of_known(.Codex, false), folders, { path => can_start(path, false, may_run) }) ?? "nothing"
+        let first = if root { folders[0].clone() } else { folders[1].clone() }
+        assert found == "$first/codex"
     }
 }
 

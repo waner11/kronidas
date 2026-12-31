@@ -303,8 +303,8 @@ that of the agent.
   the task from another usual shell.
 - If you type or paste in the new tab before the agent starts, it is not started. It is not started
   either when the folder is gone, when your shell goes to another folder as it starts, when it shows no
-  prompt in 30 seconds, or when your usual shell is WSL by the time the folder is ready. A notice says
-  why.
+  prompt in 30 seconds, or when by the time the folder is ready your usual shell is WSL or one where the
+  path cannot be typed. A notice says why.
 - Kronidas cannot see the prompt of sh or of a shell it does not know, so there it types the command at
   once.
 - Kronidas does not save the text. Its first words are the name of the tab, which is saved, so a short

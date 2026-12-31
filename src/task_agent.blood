@@ -19,19 +19,19 @@ pub struct AgentProgram {
 }
 
 /// The agents that Kronidas knows and are here, and then all of the settings, here or not.
-pub fn installed_agents(own: [OwnAgent]) -> Vec<AgentProgram> needs { std.sys.Env, std.sys.Fs } {
+pub fn installed_agents(own: [OwnAgent]) -> Vec<AgentProgram> needs { std.sys.Env, std.sys.Fs, std.os.Libc } {
     let windows = std.os.target() is .Windows
     let home = std.sys.Env.var(if windows { "USERPROFILE" } else { "HOME" }) ?? "."
     let search = std.sys.Env.var("PATH") ?? ""
     let folders = program_folders(search, home, windows)
     let out: Vec<AgentProgram> = []
     for agent in [Agent.Claude, Agent.Codex] {
-        if program_in(files_of_known(agent, windows), folders, { path => can_start(path, windows) }) is .Some(path) {
+        if program_in(files_of_known(agent, windows), folders, { path => can_start(path, windows, may_run) }) is .Some(path) {
             let reach = if windows { "" } else { path_to(search, path) }
             out.push(AgentProgram { who: .Known(agent), path, reach })
         }
     }
-    for one in own { out.push(own_program(one, folders, search, windows, { path => can_start(path, windows) })) }
+    for one in own { out.push(own_program(one, folders, search, windows, { path => can_start(path, windows, may_run) })) }
     out
 }
 
@@ -49,13 +49,21 @@ priv fn own_program(own: OwnAgent, folders: [str], search: str, windows: bool, i
     AgentProgram { who: .Own(own.name.clone()), own: .Some(own.clone()), path, reach }
 }
 
-/// Whether `path` is a file that this computer would run.
-priv fn can_start(path: str, windows: bool) -> bool needs { std.sys.Fs } {
+/// Whether `path` is a file that this computer would run. Only outside Windows is `may_run` asked.
+priv fn can_start(path: str, windows: bool, may_run: str -> bool) -> bool needs { std.sys.Fs } {
     try {
         if windows { return file_exists(path) && !(std.sys.Fs.stat(path)?.kind is .Dir) }
         let found = std.sys.Fs.stat(std.sys.Fs.resolve(path)?)?
-        found.kind is .File && found.mode & 0x49 != 0
+        found.kind is .File && found.mode & 0x49 != 0 && may_run(path)
     } catch { std.sys.IoError { .. } => false }
+}
+
+/// Whether the person may run the file at `path`, a whole path: its mode can allow it to others alone,
+/// and a shell then goes on to the next folder of PATH. On Windows the answer is always no.
+priv fn may_run(path: str) -> bool needs { std.os.Libc } {
+    let root = std.os.DirFd.open_dir("/") catch { std.os.Errno { .. } => { return false } }
+    defer root.close_quiet()
+    root.access_bytes(std.bytes.of_str(path), std.os.X_OK)
 }
 
 /// `path`, which is PATH, with the folder of `file` at its end, or empty when it has that folder.
@@ -212,9 +220,9 @@ pub fn AgentStart.of(wanted: AgentTask, shell: Shell, windows: bool) -> AgentSta
     let path = wanted.program.path.clone()
     let unsent = if wanted.unsent.is_empty() { why_unsent(wanted.program, wanted.task, shell, windows) } else { wanted.unsent.clone() }
     let sent = unsent.is_empty() && !without_blanks(wanted.task).is_empty()
-    // By its name a shell could find another file: PATH can have a folder like `bin`, which in a
-    // worktree is one of the repository.
-    let name = bare_path(path, windows)
+    // Never its name, by which a shell could find another file: PATH can have a folder like `bin`,
+    // which in a worktree is one of the repository.
+    let typed = bare_path(path, windows)
     let own = wanted.program.own is .Some(_)
     let options: Vec<str> = if wanted.program.own is .Some(mine) { if sent { mine.options.clone() } else { mine.options_alone() } } else { [] }
     let known = handing_of(shell, windows)
@@ -246,14 +254,14 @@ pub fn AgentStart.of(wanted: AgentTask, shell: Shell, windows: bool) -> AgentSta
         .OldPowerShell => if careful { "& $$env:$AGENT_ENV --%$rest" } else { "& $$env:$AGENT_ENV$rest" },
         .CommandPrompt => "\"%ComSpec%\" /d /v:on /c \"set $NOT_FROM_HERE=1&\"!$AGENT_ENV!\"$rest\"",
         .Posix => "\"$$$AGENT_ENV\"$rest",
-        .Unsafe => "$name$rest",
+        .Unsafe => "$typed$rest",
     }
     let env: Vec<(str, str)> = []
     if windows {
-        let named = handing is .Unsafe
-        if !named { env.push((AGENT_ENV, path.replace("/", "\\"))) }
+        let is_typed = handing is .Unsafe
+        if !is_typed { env.push((AGENT_ENV, path.replace("/", "\\"))) }
         // How a shell that is not known starts a file is not known either, so any file gets this.
-        if named || (is_batch(path) && !(handing is .CommandPrompt)) { env.push((NOT_FROM_HERE, "1")) }
+        if is_typed || (is_batch(path) && !(handing is .CommandPrompt)) { env.push((NOT_FROM_HERE, "1")) }
     } else {
         if !(handing is .Unsafe) { env.push((AGENT_ENV, path.clone())) }
         if !wanted.program.reach.is_empty() { env.push(("PATH", wanted.program.reach.clone())) }
