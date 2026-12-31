@@ -337,7 +337,7 @@ that of the agent.
   a part of it for an option.
 - With an agent that is a `.cmd`, as npm installs it, or on Windows with a shell that cannot hand over a
   text, `cmd /c name` in the tab of a task or a resumed session no longer runs a program of the folder
-  it is in, and needs `.\name`. Command Prompt itself is as always.
+  it is in, and needs `.\name`. It still runs one when `PATH` has `.`. Command Prompt itself is as always.
 
 Some texts cannot reach the agent as written. Then it opens without the task, which is not kept. The box
 says `Opens empty:` and why before you press Enter, and a notice says it again. That stays so when you
