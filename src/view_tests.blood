@@ -82,19 +82,169 @@ test "the second line says the state before the panes and the title" {
     let a = ws.tabs[0].focused
     let one = shown_panes(ws, [(a, "")])
     one.panes[0].title = "claude"
-    assert one.tab_note(0) == "claude"
+    assert one.tab_note(0) == TabNote { said: "", branch: "", rest: "claude" }
     let working = shown_panes(ws, [(a, report("state=working"))])
     working.panes[0].title = "claude"
-    assert working.tab_note(0) == "Working · claude"
+    assert working.tab_note(0) == TabNote { said: "Working", branch: "", rest: "claude" }
 
     let .Some(b) = ws.split(a, .Row) else { fail NotFound {} }
     let two = shown_panes(ws, [(a, ""), (b, "")])
     two.panes[1].title = "claude"
-    assert two.tab_note(0) == "2 panes · claude"
+    assert two.tab_note(0) == TabNote { said: "", branch: "", rest: "2 panes · claude" }
     // The state is that of the pane without the focus, the title that of the one with it.
     let asking = shown_panes(ws, [(a, report("state=blocked:kind=question")), (b, "")])
     asking.panes[1].title = "claude"
-    assert asking.tab_note(0) == "Has a question · 2 panes · claude"
+    assert asking.tab_note(0) == TabNote { said: "Has a question", branch: "", rest: "2 panes · claude" }
+}
+
+priv fn waits_in(id: PaneId, folder: str) -> Waiting { Waiting { id, folder: folder.clone(), shell: "bash" } }
+
+/// `folder` is in the worktree with its top at `top`.
+priv fn tree_at(folder: str, top: str, move head: Head, ours: bool) -> FolderTree {
+    FolderTree { folder: folder.clone(), real: folder.clone(), tree: .Some(Worktree { top: top.clone(), data: "/app/.git/worktrees/x", head, ours }), real_top: top.clone() }
+}
+
+/// `folder` is in no worktree. Without links it is `real`.
+priv fn no_tree_at(folder: str, real: str) -> FolderTree { FolderTree { folder: folder.clone(), real: real.clone(), tree: .None, real_top: "" } }
+
+/// The top of the worktree that closing `tab` asks about, or empty when it asks nothing.
+priv fn asked_top(m: Model, tab: TabId) -> str {
+    if m.tree_to_ask(tab, false) is .Some(tree) { tree.top.clone() } else { "" }
+}
+
+test "a tab shows the branch of the worktree its focused pane is in, else of another pane" {
+    let ws = Workspace.new()
+    let a = ws.tabs[0].focused
+    let .Some(b) = ws.split(a, .Row) else { fail NotFound {} }
+    let (_, other) = ws.add_tab(.None)
+    let m = with_panes(ws, [waits_in(a, "/fix/src"), waits_in(b, "/new"), waits_in(other, "/app")])
+    assert m.tab_tree(0) is .None && m.tab_note(0) == TabNote { said: "", branch: "", rest: "2 panes · bash" }
+    m.trees = [tree_at("/fix/src", "/fix", .Branch("fix-login"), true), tree_at("/new", "/new", .Commit("1a2b3c4"), false), no_tree_at("/app", "/app")]
+    m.ws.tabs[0].focused = b
+    assert m.tab_note(0) == TabNote { said: "", branch: "1a2b3c4", rest: "2 panes · bash" }
+    m.ws.tabs[0].focused = a
+    assert m.tab_note(0) == TabNote { said: "", branch: "fix-login", rest: "2 panes · bash" }
+    // The pane with the focus is in the main folder now.
+    m.waiting[0].folder = "/app"
+    assert m.tab_note(0) == TabNote { said: "", branch: "1a2b3c4", rest: "2 panes · bash" }
+    assert m.tab_tree(1) is .None && m.tab_note(1).branch.is_empty()
+
+    let busy = shown_panes(ws, [(a, report("state=working")), (b, "")])
+    busy.panes[0].cwd = "/fix/src"
+    busy.trees = [tree_at("/fix/src", "/fix", .Unknown, true)]
+    assert busy.tab_note(0) == TabNote { said: "Working", branch: "worktree", rest: "2 panes · bash" }
+}
+
+test "closing asks only for the last tab of a worktree Kronidas made" {
+    let ws = Workspace.new()
+    let a = ws.tabs[0].focused
+    let .Some(b) = ws.split(a, .Row) else { fail NotFound {} }
+    let (_, c) = ws.add_tab(.None)
+    let tab = ws.tabs[0].id
+    ws.tabs[0].focused = a
+    // The second pane of the tab and the one of the other tab wait to be opened.
+    let m = shown_panes(ws, [(a, "")])
+    m.waiting = [waits_in(b, "/app"), waits_in(c, "/app")]
+    m.trees = [
+        tree_at("/fix", "/fix", .Branch("fix"), true)
+        tree_at("/fix/src", "/fix", .Branch("fix"), true)
+        tree_at("/new", "/new", .Branch("new"), true)
+        tree_at("/theirs", "/theirs", .Branch("theirs"), false)
+        no_tree_at("/app", "/app")
+        // Links that lead to the top of the worktree and to a folder in it.
+        FolderTree { real: "/fix", real_top: "/fix", ..tree_at("/link", "/link", .Branch("fix"), true) }
+        no_tree_at("/deep-link", "/fix/src")
+    ]
+    m.panes[0].cwd = "/app"
+    assert asked_top(m, tab) == ""
+    m.panes[0].cwd = "/fix/src"
+    assert asked_top(m, tab) == "/fix"
+    m.panes[0].cwd = "/theirs"
+    assert asked_top(m, tab) == ""
+
+    // Another tab in the worktree: at its top, below it, by links that lead to both, and by one not read yet.
+    m.panes[0].cwd = "/fix"
+    for folder in ["/fix", "/fix/src", "/link", "/deep-link", "/fix/not/read"] {
+        m.waiting[1].folder = folder.clone()
+        assert asked_top(m, tab) == ""
+    }
+    for folder in ["/fix-2", "/new", "/"] {
+        m.waiting[1].folder = folder.clone()
+        assert asked_top(m, tab) == "/fix"
+    }
+    let open = shown_panes(ws, [(a, ""), (c, "")])
+    open.trees = [tree_at("/fix", "/fix", .Branch("fix"), true)]
+    open.panes[0].cwd = "/fix"
+    open.panes[1].cwd = "/fix"
+    assert asked_top(open, tab) == ""
+    open.panes[1].cwd = "/app"
+    assert asked_top(open, tab) == "/fix"
+    // Letters of another case name the same folder on Windows only.
+    open.panes[1].cwd = "/FIX/src"
+    assert asked_top(open, tab) == "/fix" && open.tree_to_ask(tab, true) is .None
+
+    // And the other way round.
+    m.panes[0].cwd = "/link"
+    m.waiting[1].folder = "/app"
+    assert asked_top(m, tab) == "/link"
+    m.waiting[1].folder = "/fix"
+    assert asked_top(m, tab) == ""
+
+    m.waiting[1].folder = "/app"
+    m.panes[0].cwd = "/app"
+    m.waiting[0].folder = "/fix"
+    assert asked_top(m, tab) == "/fix"
+    m.panes[0].cwd = "/new"
+    assert asked_top(m, tab) == "/new"
+    m.ws.tabs[0].focused = b
+    assert asked_top(m, tab) == "/fix"
+}
+
+test "closing a tab waits for the folders that can change what it asks" {
+    let ws = Workspace.new()
+    let a = ws.tabs[0].focused
+    let (_, c) = ws.add_tab(.None)
+    let tab = ws.tabs[0].id
+    let m = shown_panes(ws, [(a, "")])
+    m.waiting = [waits_in(c, "/app")]
+    m.trees = [tree_at("/fix", "/fix", .Branch("fix"), true), no_tree_at("/app", "/app")]
+    m.panes[0].cwd = "/new"
+    assert m.awaits_trees(tab, false)
+    for folder in ["/fix", "/app"] {
+        m.panes[0].cwd = folder.clone()
+        assert !m.awaits_trees(tab, false)
+    }
+    // The other tab counts only when this one would ask.
+    m.waiting[0].folder = "/new"
+    assert !m.awaits_trees(tab, false)
+    m.panes[0].cwd = "/fix"
+    assert m.awaits_trees(tab, false)
+    // Folders that are never read hold nothing up.
+    m.waiting[0].folder = "//server/share"
+    m.panes[0].cwd = ""
+    assert !m.awaits_trees(tab, true)
+    m.panes[0].cwd = "//server/share"
+    assert !m.awaits_trees(tab, true)
+}
+
+test "a remembered tab that was not opened yet has its mark" {
+    let ws = Workspace.new()
+    let (_, later) = ws.add_tab(.None)
+    let m = shown_panes(ws, [(ws.tabs[0].focused, "")])
+    m.waiting = [waits_in(later, "/fix")]
+    m.trees = [tree_at("/fix", "/fix", .Branch("fix-login"), true)]
+    assert m.pane(later) is .None
+    let .Some(tree) = m.tree_of(later) else { fail NotFound {} }
+    assert tree.top == "/fix" && m.tab_tree(1) == .Some(tree) && m.tab_note(1).branch == "fix-login"
+}
+
+test "the mark of a worktree stays inside its square and differs from the marks of states" {
+    let bits = tree_bits()
+    for i in 0..bits.len() {
+        let r = bits[i].rect
+        assert r.x >= 0.0 && r.y >= 0.0 && r.w > 0.0 && r.h > 0.0 && r.x + r.w <= 10.0 && r.y + r.h <= 10.0
+    }
+    for state in [Status.Working, .Done, .Failed, .Waiting(.Question)] { assert mark_bits(state).len() != bits.len() }
 }
 
 test "each state has a shape and a color of its own" {

@@ -1,8 +1,18 @@
-/// Runs git in a thread: it reads the branches of a repository, and makes the branch and the worktree
-/// of a task. Nothing typed goes through a shell: each part is an argument of its own.
+/// Runs git in a thread: it reads the branches of a repository, makes the branch and the worktree of a
+/// task, says what deleting a worktree would lose, deletes it, and counts its changed files. Nothing
+/// typed goes through a shell: each part is an argument of its own.
 namespace kronidas
 
-pub enum GitJob { Look { folder: str }, Make { task: NewTask } }
+pub enum GitJob {
+    Look { folder: str }
+    Make { task: NewTask }
+    /// Says what deleting the worktree in `top` would lose.
+    Inspect { top: str }
+    /// Counts the changed files of the worktree in `top`.
+    Count { top: str }
+    /// Deletes the worktree in `top`, when that still loses only what is in `seen`.
+    Remove { top: str, seen: Losses }
+}
 
 pub enum GitAnswer {
     Found(Repository)
@@ -13,6 +23,13 @@ pub enum GitAnswer {
     /// Why nothing was done, and what is still there: what git had made and could not be taken away, or
     /// what another program put in its place.
     LeftBehind(str, str)
+    Inspected(Losses)
+    /// Nothing when they were not counted.
+    Counted(Option<u64>)
+    /// Nothing was deleted, because this is lost now and not what was shown.
+    Changed(Losses)
+    /// The worktree is gone.
+    Removed
 }
 
 pub linear struct GitWork {
@@ -58,6 +75,16 @@ pub fn GitWork.stop(move w: GitWork) -> std.sys.Thread<()> {
     thread
 }
 
+/// Says stop, waits for the thread and gives the answer that nobody took.
+pub fn GitWork.finish(move w: GitWork) -> Option<GitAnswer> {
+    let GitWork { stop_asked, answers, thread } = move w
+    std.sync.Sink.release(move stop_asked)
+    std.sys.Thread.join(move thread)
+    let answer = answers.try_recv().ok()
+    std.sync.Channel.release(move answers)
+    answer
+}
+
 priv fn work(move stopped: std.sync.Channel<()>, move answers: std.sync.Sink<GitAnswer>, job: GitJob) needs { std.sys.Fs, std.sys.Process, std.sys.Clock } {
     defer std.sync.Channel.release(move stopped)
     defer std.sync.Sink.release(move answers)
@@ -74,6 +101,12 @@ priv fn work(move stopped: std.sync.Channel<()>, move answers: std.sync.Sink<Git
                 if !taken { let _ = take_away(task, had_place, .Some(commit)) }
             }
         }
+        .Inspect { top } => {
+            let answer: GitAnswer = try { .Inspected(inspect(top, stopped)?) } catch { Unmade { why } => .Refused(why) }
+            let _ = answers.send(move answer)
+        }
+        .Count { top } => { let _ = answers.send(.Counted(count(top, stopped))) }
+        .Remove { top, seen } => { let _ = answers.send(remove_worktree(top, seen, stopped)) }
     }
 }
 
@@ -224,11 +257,19 @@ priv fn make_worktree(task: NewTask, had_place: bool, stopped: view std.sync.Cha
         let tree = run_git(task.root, ["worktree", "add", "-q", path.clone(), task.branch.clone()], .Some(stopped))?
         // The box has one line for this, and the whole path would push out what is wrong.
         if !tree.ok { fail Unmade { why: reason(tree.err).replace(path, task.folder) } }
+        // Before the answer, so that no worktree of a task is without it when Kronidas ends in between.
+        if !leave_mark(path) { fail Unmade { why: "The worktree was not marked as made by Kronidas." } }
         if stopped.is_closed() { fail Unmade { why: STOPPED } }
         return (.Made(path), made)
     } catch { Unmade { why: said } => why = said }
     let left = take_away(task, had_place, made)
     (if left.is_empty() { .Refused(why) } else { .LeftBehind(why, left) }, .None)
+}
+
+priv fn leave_mark(path: str) -> bool needs { std.sys.Fs } {
+    let .Some(tree) = read_worktree(path, std.os.target() is .Windows) else { return false }
+    try { std.sys.Fs.write("${tree.data}/$MADE_FILE", std.bytes.of_str(path))? } catch { std.sys.IoError { .. } => return false }
+    true
 }
 
 /// Undoes the task, and takes away the folder for worktrees too when it was made for this one.
@@ -255,8 +296,15 @@ priv fn undo(task: NewTask, path: str, made: Option<str>) -> str needs { std.sys
         }
         if !remove_branch(task.root, task.branch, commit) { left.push("the branch ${task.branch}") }
     } else { let _ = remove_empty(path) }
-    if is_there(path) { left.push("the folder ${task.folder} in ${task.place[(task.place.rfind("/") ?? 0) + 1..task.place.len()]}") }
+    if is_there(path) { left.push(folder_words(path)) }
     std.text.join(left, ", ")
+}
+
+/// Names a folder and the one around it, as in "the folder fix in app-worktrees".
+priv fn folder_words(path: str) -> str {
+    let cut = path.rfind("/") ?? 0
+    let around = path[0..cut].clone()
+    "the folder ${path[cut + 1..path.len()]} in ${around[(around.rfind("/") ?? 0) + 1..around.len()]}"
 }
 
 /// Whether the worktree in the folder is the one of the task. Another program can have put one there
@@ -307,4 +355,354 @@ priv fn remove_all(path: str) -> bool needs { std.sys.Fs } {
 priv fn remove_empty(path: str) -> bool needs { std.sys.Fs } {
     try { std.sys.Fs.remove(path)? } catch { std.sys.IoError { .. } => return false }
     true
+}
+
+/// An answer of git that has to be good: a look that failed must never read as nothing to lose.
+priv fn ask_git(folder: str, args: [str], stopped: view std.sync.Channel<()>) -> str needs { std.sys.Process } fails { Unmade } {
+    let ran = run_git(folder, args, .Some(stopped))?
+    if !ran.ok { fail Unmade { why: reason(ran.err) } }
+    ran.out
+}
+
+/// The parts of an answer that git gives with `-z`. The names in it are as they are on the disk.
+priv fn parts_of(said: str) -> Vec<str> {
+    let parts: Vec<str> = []
+    for part in said.split("\0") { if !part.is_empty() { parts.push(part.clone()) } }
+    move parts
+}
+
+/// The changed and new files of a worktree, as `git status` lists them. It does not start the program of
+/// `core.fsmonitor`, writes nothing, and keeps its warnings about line ends to itself.
+priv fn changes_in(top: str, more: [str], stopped: view std.sync.Channel<()>) -> Vec<str> needs { std.sys.Process } fails { Unmade } {
+    let args: Vec<str> = ["--no-optional-locks", "-c", "core.fsmonitor=false", "-c", "core.safecrlf=false", "status", "--porcelain", "-z", "--no-renames", "--untracked-files=all"].to_vec()
+    for a in more { args.push(a.clone()) }
+    let ran = run_git(top, args, .Some(stopped))?
+    // git ends well when it could not open a folder, and only says so here.
+    if !ran.ok || !ran.err.trim().is_empty() { fail Unmade { why: reason(ran.err) } }
+    parts_of(ran.out)
+}
+
+struct ListedTree { path: str, locked: bool }
+
+/// The worktrees in `git worktree list --porcelain`. The first is the main folder.
+priv fn listed_trees(said: str) -> Vec<ListedTree> {
+    let trees: Vec<ListedTree> = []
+    for line in lines_of(said) {
+        if line.starts_with("worktree ") { trees.push(ListedTree { path: line[9..line.len()].clone(), locked: false }) }
+        else if (line == "locked" || line.starts_with("locked ")) && !trees.is_empty() { trees[trees.len() - 1].locked = true }
+    }
+    move trees
+}
+
+priv fn is_same_folder(a: str, b: str, windows: bool) -> bool needs { std.sys.Fs } {
+    if same_path(a, b, windows) { return true }
+    if !can_look_in(a, windows) || !can_look_in(b, windows) { return false }
+    try { return same_path(std.sys.Fs.resolve(a)?, std.sys.Fs.resolve(b)?, windows) } catch { std.sys.IoError { .. } => return false }
+}
+
+/// A worktree Kronidas made. `path` is where git has it, and `trees[at]` what git says of it.
+struct MadeTree { path: str, data: str, head: Head, trees: Vec<ListedTree>, at: u64 }
+
+/// Fails for any other folder. The main folder of a repository has no mark, so it is never given.
+priv fn find_made(top: str, stopped: view std.sync.Channel<()>) -> MadeTree needs { std.sys.Fs, std.sys.Process } fails { Unmade } {
+    let windows = std.os.target() is .Windows
+    if !is_there(top) { fail Unmade { why: "The folder is no longer there." } }
+    let tree = read_worktree(top, windows)
+    let .Some(Worktree { top: own, data, head, ours }) = move tree else { fail Unmade { why: NOT_OURS } }
+    if !ours || !same_path(own, trimmed_path(top), windows) { fail Unmade { why: NOT_OURS } }
+    // The pane can have come here through a junction or by a short name of Windows. git lists the real
+    // path, and with that one two looks give the same names.
+    let real = lines_of(ask_git(own, ["rev-parse", "--show-toplevel"], stopped)?)
+    let trees = listed_trees(ask_git(own, ["worktree", "list", "--porcelain"], stopped)?)
+    let at: Option<u64> = .None
+    for i in 0..trees.len() { if at is .None && real.len() == 1 && is_same_folder(trees[i].path, real[0], windows) { at = .Some(i) } }
+    let found = at ?? 0
+    if found == 0 { fail Unmade { why: "git does not know this worktree." } }
+    MadeTree { path: trees[found].path.clone(), data, head, trees: move trees, at: found }
+}
+
+/// Everything that deleting the worktree in `top` would lose.
+priv fn inspect(top: str, stopped: view std.sync.Channel<()>) -> Losses needs { std.sys.Fs, std.sys.Process } fails { Unmade } {
+    let windows = std.os.target() is .Windows
+    let MadeTree { path, data, head, trees, at: found } = find_made(top, stopped)?
+    let locked = trees[found].locked
+    let nested: Vec<str> = []
+    for i in 0..trees.len() {
+        // git can have the same folder twice.
+        if i != found && trees[i].path.len() > path.len() && is_inside(trees[i].path, path, windows) { nested.push(trees[i].path[path.len() + 1..trees[i].path.len()].clone()) }
+    }
+
+    let entries = changes_in(path, ["--ignored=matching", "--ignore-submodules=none"], stopped)?
+    let (files, ignored): (Vec<str>, Vec<str>) = ([], [])
+    for entry in entries { if entry.starts_with("!! ") { ignored.push(entry.clone()) } else { files.push(entry.clone()) } }
+
+    let tracked: Set<str> = Set.new()
+    let hidden: Vec<str> = []
+    for line in parts_of(ask_git(path, ["ls-files", "-v", "-z"], stopped)?) {
+        let name = line[2..line.len()].clone()
+        // The letter of a file that neither `git status` nor `git worktree remove` looks at.
+        let unwatched = line.byte(0) == 'S' || (line.byte(0) >= 'a' && line.byte(0) <= 'z')
+        if unwatched && is_there("$path/$name") { hidden.push(name.clone()) }
+        let _ = tracked.insert(move name)
+    }
+
+    let unlisted = find_unlisted(path, tracked, entries, stopped)?
+    for file in unlisted.files { files.push(file.clone()) }
+    for name in unlisted.nested { nested.push(name.clone()) }
+    let (repositories, unsearched) = find_nested(path, entries, SEARCHED_MOST, stopped)?
+    for name in repositories { nested.push(name.clone()) }
+
+    let loose: u64 = 0
+    let commit = run_git(path, ["rev-parse", "-q", "--verify", "HEAD"], .Some(stopped))?
+    // Without a word, the branch has no commit yet.
+    if commit.ok || !commit.err.trim().is_empty() {
+        let counted = ask_git(path, ["rev-list", "--count", "HEAD", "--not", "--branches", "--tags", "--remotes", "--"], stopped)?
+        loose = std.num.parse_u64(counted.trim()) catch { _ => fail Unmade { why: reason("") } }
+    }
+    let unfinished = false
+    for name in ["MERGE_HEAD", "CHERRY_PICK_HEAD", "REVERT_HEAD", "BISECT_LOG", "rebase-merge", "rebase-apply", "sequencer"] {
+        if is_there("$data/$name") { unfinished = true }
+    }
+    files.sort()
+    ignored.sort()
+    nested.sort()
+    hidden.sort()
+    files.dedup()
+    nested.dedup()
+    let written: Vec<(u64, i64)> = []
+    for entry in files { written.push(written_at("$path/${entry[3..entry.len()]}")) }
+    for name in hidden { written.push(written_at("$path/$name")) }
+    Losses { head, files, ignored, loose, nested, unsearched, hidden, written, modules: unlisted.modules || is_there("$data/modules"), unfinished, locked }
+}
+
+/// The length of a file and when it was last written. Zeros for one that is gone.
+priv fn written_at(path: str) -> (u64, i64) needs { std.sys.Fs } {
+    let file = std.sys.Fs.stat(trimmed_path(path)) catch { std.sys.IoError { .. } => return (0, 0) }
+    (file.len, file.modified.ns)
+}
+
+priv const NOT_OURS: str = "Kronidas did not make this worktree."
+
+/// The most folders that are searched for repositories in one look.
+priv const SEARCHED_MOST: u64 = 20_000
+
+struct Unlisted { files: Vec<str>, nested: Vec<str>, modules: bool }
+
+/// What is in the worktree and in no list of git. `git status` says nothing of files where a submodule
+/// goes, of a repository in a folder with tracked files or of one that is damaged, and `git worktree
+/// remove` deletes them all the same. So the disk is read too, and what git did not name would be lost.
+priv fn find_unlisted(top: str, tracked: Set<str>, entries: Vec<str>, stopped: view std.sync.Channel<()>) -> Unlisted needs { std.sys.Fs } fails { Unmade } {
+    let found = Unlisted { files: [], nested: [], modules: false }
+    let (named, whole): (Set<str>, Set<str>) = (Set.new(), Set.new())
+    for entry in entries {
+        if entry.ends_with("/") { let _ = whole.insert(entry[3..entry.len() - 1].clone()) } else { let _ = named.insert(entry[3..entry.len()].clone()) }
+    }
+    let folders: Vec<str> = [""]
+    while (try folders.pop()).ok() is .Some(at) {
+        if stopped.is_closed() { fail Unmade { why: STOPPED } }
+        let before = if at.is_empty() { "" } else { "$at/" }
+        // Names that are not UTF-8 are left out of the plain list without a word.
+        let listing = std.sys.Fs.list_lossless("$top/$before") catch {
+            std.sys.IoError { .. } => fail Unmade { why: "Kronidas cannot read the folder ${shown_path(if at.is_empty() { top } else { at })}." }
+        }
+        let std.os.DirListing { entries: here, invalid } = move listing
+        for name in move invalid { found.files.push("?? $before${std.bytes.Bytes.into_str_lossy(std.bytes.Bytes.from_vec(move name))}") }
+        for item in here {
+            let path = "$before${item.name}"
+            if path == ".git" || whole.contains(path) { continue }
+            if !(item.kind is .Dir) {
+                // git goes through some links, and then names what is behind them.
+                let through = item.kind is .Symlink && entries.any({ e => e[3..e.len()].starts_with("$path/") })
+                if !tracked.contains(path) && !named.contains(path) && !through { found.files.push("?? $path") }
+                continue
+            }
+            let git = try { std.sys.Fs.stat("$top/$path/.git")?.kind } catch { std.sys.IoError { .. } => std.sys.FileKind.Other }
+            if git is .File { found.modules = true }
+            else if git is .Dir && is_there("$top/$path/.git/HEAD") { found.nested.push(path) }
+            else { folders.push(path) }
+        }
+    }
+    found
+}
+
+/// The repositories in the folders that `git status` names whole, up to three folders below them, and
+/// whether some were not searched. All folders of one depth come before the next, so that a big one
+/// does not hide the others.
+priv fn find_nested(top: str, entries: Vec<str>, limit: u64, stopped: view std.sync.Channel<()>) -> (Vec<str>, bool) needs { std.sys.Fs } fails { Unmade } {
+    let (found, unsearched): (Vec<str>, bool) = ([], false)
+    let level: Vec<str> = []
+    for entry in entries {
+        if !entry.ends_with("/") { continue }
+        let path = entry[3..entry.len() - 1].clone()
+        let kind = try { std.sys.Fs.stat("$top/$path")?.kind } catch { std.sys.IoError { .. } => std.sys.FileKind.Other }
+        if kind is .Dir { level.push(move path) } else if !(kind is .Symlink) { unsearched = true }
+    }
+    let searched: u64 = 0
+    for depth in 0..4u64 {
+        let below: Vec<str> = []
+        for path in level {
+            if stopped.is_closed() { fail Unmade { why: STOPPED } }
+            if searched == limit { return (found, true) }
+            searched += 1
+            try {
+                if std.sys.Fs.exists("$top/$path/.git")? {
+                    found.push(path.clone())
+                    continue
+                }
+                if depth == 3 { continue }
+                let listing = std.sys.Fs.list_lossless("$top/$path")?
+                if !listing.invalid.is_empty() { unsearched = true }
+                for item in listing.entries { if item.kind is .Dir { below.push("$path/${item.name}") } }
+            } catch { std.sys.IoError { .. } => unsearched = true }
+        }
+        level = move below
+    }
+    (found, unsearched)
+}
+
+/// Windows lets go of what a program held a moment after it ends, so what it refuses is tried for 5 s.
+priv const TRIES: u64 = 25
+
+/// What tells the folder of a worktree from another one that is put in its place.
+struct Known { id: Option<std.sys.FileId>, link: Option<str>, names: Vec<str> }
+
+/// Nothing when the folder cannot be read.
+priv fn known_at(path: str) -> Option<Known> needs { std.sys.Fs } {
+    let names: Vec<str> = []
+    try {
+        let id = std.sys.Fs.stat(path)?.file_id()
+        for entry in std.sys.Fs.list(path)? { names.push(entry.name.clone()) }
+        // A repository of its own has a folder there, which has no text.
+        let link: Option<str> = try { .Some(std.sys.Fs.read_text("$path/.git")?) } catch {
+            std.sys.IoError { .. } => .None
+            std.Malformed { .. } => .None
+        }
+        return .Some(Known { id, link, names: move names })
+    } catch { std.sys.IoError { .. } => return .None }
+}
+
+/// Whether `now` is what is left of the folder `was`, with nothing new beside it.
+priv fn is_rest_of(now: Known, was: Known) -> bool {
+    if now.id is .None || now.id != was.id { return false }
+    if now.names.contains(".git") && now.link != was.link { return false }
+    !now.names.any({ name => !was.names.contains(name) })
+}
+
+/// Deletes what git left of the folder `was`, for as long as nothing else is in its place. `data` is there
+/// again when that is another worktree.
+priv fn remove_rest(path: str, data: str, was: Known) needs { std.sys.Fs, std.sys.Clock } {
+    for turn in 0..TRIES {
+        if turn > 0 { std.sys.Clock.sleep(std.time.millis(200)) }
+        if !is_there(path) || is_there(data) { return }
+        let .Some(now) = known_at(path) else { continue }
+        if !is_rest_of(now, was) { return }
+        let _ = remove_all(path)
+    }
+}
+
+/// Deletes the worktree in `top` when that still loses only what is in `seen`. Until git is told to,
+/// nothing is deleted and `stopped` ends it. From then on it runs to its end, because half a deletion is
+/// worse than a late one. The branch stays.
+priv fn remove_worktree(top: str, seen: Losses, stopped: view std.sync.Channel<()>) -> GitAnswer needs { std.sys.Fs, std.sys.Process, std.sys.Clock } {
+    let (main, path, data) = ("", "", "")
+    let was = Known { id: .None, link: .None, names: [] }
+    try {
+        let tree = find_made(top, stopped)?
+        main = tree.trees[0].path.clone()
+        path = tree.path.clone()
+        data = tree.data.clone()
+        let kind = try { std.sys.Fs.stat(path)?.kind } catch { std.sys.IoError { .. } => std.sys.FileKind.Other }
+        // git would delete only the link, and say that the worktree is gone.
+        if !(kind is .Dir) { fail Unmade { why: "Its folder is a link to another one." } }
+        if std.os.target() is .Windows && rename_and_back(path, stopped)? is .Some(left) {
+            return .LeftBehind("Windows did not give the folder its name back.", left)
+        }
+        let .Some(known) = known_at(path) else { fail Unmade { why: "Kronidas cannot read the folder." } }
+        was = move known
+        // After the wait: the programs that just ended can have written files.
+        let now = inspect(path, stopped)?
+        if now != seen { return .Changed(move now) }
+        if now.locked { fail Unmade { why: "git has this worktree locked." } }
+        if stopped.is_closed() { fail Unmade { why: STOPPED } }
+    } catch { Unmade { why } => return .Refused(why) }
+
+    // Its own look at the files, right before it deletes them, would leave out the new ones where a
+    // setting hides those.
+    let args = ["-c", "core.fsmonitor=false", "-c", "status.showUntrackedFiles=all", "worktree", "remove"].to_vec()
+    if !seen.files.is_empty() || !seen.nested.is_empty() || seen.modules { args.push("--force") }
+    args.push(path.clone())
+    // On Windows git also ends well when a junction is left, and the folder with it.
+    let why = "git did not delete all of it."
+    try {
+        // In the main folder, because a program cannot delete the one it is in.
+        let ran = run_git(main, args, .None)?
+        if !ran.ok { why = reason(ran.err) }
+    } catch { Unmade { why: said } => why = said }
+    // git looks before it deletes anything, and forgets the worktree once it has begun.
+    if is_there(data) && is_there("$path/.git") { return .Refused(why) }
+    if is_there(path) && is_forgotten(main, path) { remove_rest(path, data, was) }
+    if is_there(path) { return .LeftBehind(why, folder_words(path)) }
+    if is_there(data) { return .LeftBehind(why, folder_words(data)) }
+    removed(path)
+}
+
+/// The folder for worktrees goes with the last one in it.
+priv fn removed(path: str) -> GitAnswer needs { std.sys.Fs } {
+    let place = path[0..(path.rfind("/") ?? 0)].clone()
+    let kind = try { std.sys.Fs.stat(place)?.kind } catch { std.sys.IoError { .. } => std.sys.FileKind.Other }
+    // A link would go even with worktrees behind it.
+    if place.ends_with("-worktrees") && kind is .Dir { let _ = remove_empty(place) }
+    .Removed
+}
+
+/// Whether git answers in the main folder and lists no worktree in `path`. That its data is not there
+/// says less: the whole repository can be on a drive that is no longer connected.
+priv fn is_forgotten(main: str, path: str) -> bool needs { std.sys.Process } {
+    try {
+        let known = run_git(main, ["worktree", "list", "--porcelain"], .None)?
+        return known.ok && !listed_trees(known.out).any({ t => t.path == path })
+    } catch { Unmade { .. } => return false }
+}
+
+/// Gives the folder another name and its own back. Windows refuses that, and changes nothing, while a
+/// program is in the folder or holds a file in it, where git would delete the rest and then fail.
+/// Returns where the folder is when it did not get its name back.
+priv fn rename_and_back(path: str, stopped: view std.sync.Channel<()>) -> Option<str> needs { std.sys.Fs, std.sys.Clock } fails { Unmade } {
+    let spare = "$path.closing"
+    for n in 2..100u64 { if is_there(spare) { spare = "$path.closing-$n" } }
+    let moved = false
+    for turn in 0..TRIES {
+        if turn > 0 { std.sys.Clock.sleep(std.time.millis(200)) }
+        if stopped.is_closed() { fail Unmade { why: STOPPED } }
+        moved = has_moved(path, spare)
+        if moved { break }
+    }
+    if !moved { fail Unmade { why: "A program still uses it." } }
+    for turn in 0..TRIES {
+        if turn > 0 { std.sys.Clock.sleep(std.time.millis(200)) }
+        if has_moved(spare, path) { return .None }
+    }
+    .Some(folder_words(spare))
+}
+
+priv fn has_moved(from: str, to: str) -> bool needs { std.sys.Fs } {
+    try { std.sys.Fs.rename(from, to)? } catch { std.sys.IoError { .. } => return false }
+    true
+}
+
+/// How many files changed in a worktree Kronidas made, or nothing. Nobody asked for this number, so it
+/// must not start what the repository chose: a filter, or the download of what a partial clone lacks.
+/// Where the repository sets one of those, nothing is counted.
+priv fn count(top: str, stopped: view std.sync.Channel<()>) -> Option<u64> needs { std.sys.Fs, std.sys.Process } {
+    let .Some(tree) = read_worktree(top, std.os.target() is .Windows) else { return .None }
+    if !tree.ours { return .None }
+    try {
+        let set = run_git(tree.top, ["config", "--includes", "--show-scope", "--name-only", "--get-regexp", "^(filter\\..*\\.(clean|process)|remote\\..*\\.promisor|extensions\\.partialclone)$$"], .Some(stopped))?
+        // git fails without a word when there are none.
+        if !set.ok && !(set.out.is_empty() && set.err.is_empty()) { return .None }
+        for line in lines_of(set.out) {
+            if !(line.starts_with("global\t") || line.starts_with("system\t") || line.starts_with("command\t")) { return .None }
+        }
+        return .Some(changes_in(tree.top, ["--ignore-submodules=all"], stopped)?.len())
+    } catch { Unmade { .. } => return .None }
 }

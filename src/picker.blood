@@ -587,7 +587,7 @@ pub fn Picker.key(mut p: Picker, key: i32, mods: vt.KeyMods, held: bool) -> Answ
 
 /// Which box is open.
 @derive(Copy, Eq, Show)
-pub enum OpenBox { Find(Finds), Task }
+pub enum OpenBox { Find(Finds), Task, Close }
 
 /// The keys held down, and whether the box took them, so that none acts on both sides of its
 /// opening or closing.

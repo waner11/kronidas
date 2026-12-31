@@ -47,6 +47,14 @@ does.
   shell. When a task cannot be made it takes away what that task made and nothing else, so look at what
   git leaves behind before changing the order of its steps. Its tests use repositories in temporary
   folders.
+- What a folder is comes from reading its `.git`, never from starting git: a program can report any
+  folder. Besides *New task* and the question about a folder, git runs only to count changes, after a
+  person typed or pasted in the pane, in a worktree with the mark of Kronidas, with `core.fsmonitor` off,
+  and not where the repository sets filters or is a partial clone.
+- A worktree is deleted only after a person chose it, only with the mark of Kronidas in its data folder,
+  and only as it was last shown. `--force` only when the box said that files, other repositories or
+  submodules would be lost. On Windows the folder is first renamed and back, because git deletes part of
+  a folder in use and then forgets it.
 - `session.json` is not trusted: `session.blood` checks every number and index, and shells are matched
   by name, never run from the file. Never save terminal output. Change `SESSION_VERSION` when old
   files would be misread.

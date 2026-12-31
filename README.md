@@ -32,6 +32,8 @@ A light terminal with vertical and horizontal tabs, tab groups and split panes, 
 - One shortcut goes to the next agent that needs you, in any tab.
 - A new task gets its own branch, folder and tab, so you can work on several things in one repository
   at once. You name it, and Kronidas runs git.
+- A tab in a git worktree shows a branch icon and the branch. Closing the last tab of a task asks what
+  to do with its folder.
 - On Windows, the taskbar button flashes when an agent needs you while you use another program.
 - New tabs and panes open in the folder you are in. WSL, and plain sh outside Linux, do not report it.
 - Your tabs, groups, panes, folders, text size and layout come back when you reopen it. Each shell
@@ -247,12 +249,77 @@ folder: it is never typed in the shell or run.
 - Escape closes the box while git works, and the tab opens when it is ready. If you close Kronidas
   before that, the task is not made.
 - When git fails, what the task had made is removed, and Kronidas tells you what it could not remove.
-  The branches and folders of your tasks stay until you remove them, with `git worktree remove` and
-  `git branch -d`.
+  The branch of a task stays until you remove it with `git branch -d`. Its folder stays until you delete
+  it when you [close its tab](#closing-a-task), or with `git worktree remove`.
 - The hooks of the repository run, as when you use git yourself. When a `post-checkout` hook leaves a
   program running, send its output to a file or to `/dev/null`: nothing reads it once git ends, and the
   program can fail when it writes.
-- It needs git 2.31 or newer. It does not work in WSL, or in a network folder without a drive letter.
+- It needs git 2.31 or newer. It does not work in WSL, or in a network folder without a drive letter. It
+  was not tried on a network drive that has one.
+
+## Worktrees
+
+A tab in a [git worktree](https://git-scm.com/docs/git-worktree) has a branch icon. In the sidebar the
+name of the branch comes with it, beside the state of the program; the top bar has only the icon. This is
+so for any worktree, also one made with git or with `claude --worktree`, and not for the main folder of a
+repository.
+
+- A tab with several panes shows the worktree of the focused one, or of another when that one is in none.
+- When someone switches the branch, the tab follows within about a second. On a commit without a branch
+  it shows the first seven digits of the commit, and `worktree` when it cannot tell, as in a repository
+  that keeps its branches in a reftable.
+- Kronidas reads this from the files of git, without starting git. A pane in a network folder without a
+  drive letter has no icon, and one in WSL has that of the folder it started in.
+
+The line above the prompt says `worktree on branch` and its name, or `worktree at commit` and its digits,
+after the folder when the prompt does not show it. It is there only with the prompt at the bottom, and
+where command blocks work and the shell reports its folder, so WSL and sh do not get it.
+
+In a worktree that *New task* made, the line also says how many files are changed or new, as in `1 file
+changed` or `no changes`. Git counts them at the first new prompt after you type or paste in the pane, so
+what a program changes by itself does not move the number until then. Submodules are not counted. There
+is no number when the repository's own configuration sets a `clean` or `process` filter, when it is a
+partial clone, or when counting takes more than 2 seconds.
+
+### Closing a task
+
+Closing the last tab in a worktree that *New task* made opens a box before any shell is ended. It has the
+path of the folder, what deleting it would lose, and *Delete the folder*, *Keep the folder* and *Cancel*.
+Read the path: a program can report a folder that it is not in. Choose with a click, or with the arrows
+or Tab and then Enter. Escape, or a click beside the box, cancels.
+
+- Enter takes *Delete the folder* when everything is committed, and *Keep the folder* when something
+  would be lost. Ignored files alone leave *Delete the folder*. Until git has looked, nothing is chosen.
+- Deleting takes the folder with all that is in it: changed and new files, ignored ones such as `.env`,
+  files marked `--assume-unchanged` or `--skip-worktree`, commits on no branch, other repositories inside,
+  all that is only in submodules, and an unfinished merge or rebase. The box says which of these it found.
+  It does not name a repository more than three folders below an ignored folder, such as one in
+  `node_modules/a/b/c/d`, only the ignored folder. *Delete the folder* can then be what Enter takes.
+- The branch stays, with its commits.
+- A worktree that git has locked, or cannot look at, cannot be deleted from the box.
+- *Delete the folder* ends the shells of the tab, and what runs in them, such as an agent. Git looks
+  again before they end and once more before deleting. If the folder has changed, nothing is deleted: the
+  box shows what is in it now, or, when you have closed the box, a notice says so. That is also so when a
+  file it had counted was written again. A write to an ignored file does not count, and one inside
+  another repository or a submodule may not.
+- While git deletes, Escape closes the box and the deletion goes on. The tab closes when the folder is
+  gone, and `<repository>-worktrees` goes with the last folder in it. Until then the tab cannot be split,
+  and new tabs opened from it start in your home folder. If you close Kronidas, a deletion that git has
+  begun is finished first, and a window you open in the meantime starts clean and is not remembered.
+  Before git has begun, the folder stays.
+- A shell that ends by itself in the last pane of such a tab, as with `exit`, leaves the pane open. Press
+  Enter and the box opens.
+
+When the folder cannot be deleted, a notice names it and says why. The tab stays, with its shells ended,
+so you can still read it and copy from it, and closing it asks again. On Windows, a folder that a program
+still uses is left as it was. On Linux and macOS Kronidas does not look for such a program, and deletes
+the folder all the same.
+
+Kronidas asks nothing when you close a group, Kronidas itself or a pane that is not the last of its tab,
+or when another tab of the window is in the worktree. A tab with panes in two worktrees of tasks asks
+about one, that of the focused pane first. It never offers to delete the main folder, a worktree made
+otherwise, or one that a task made in an earlier version of Kronidas. Remove those with
+`git worktree remove`.
 
 ## Settings
 
@@ -292,8 +359,9 @@ The light theme, with its usual colors:
 - `new_group` is the shortcut that puts the open tab in a new group. The button beside **+** opens a new
   tab instead.
 - With the prompt at the bottom, a line above it shows the folder, unless the prompt already has it:
-  whole, with ~ or by its last part. It needs the marks of command blocks and a shell that reports
-  its folder, so WSL and sh do not get it.
+  whole, with ~ or by its last part. In a [worktree](#worktrees) the line says that too, also when the
+  prompt has the folder. It needs the marks of command blocks and a shell that reports its folder, so
+  WSL and sh do not get it.
 - Zooming with the keyboard is added to `font_size`, and Ctrl+0 (Cmd+0) goes back to it.
 
 ## How command blocks work
@@ -311,7 +379,12 @@ changing them. WSL, sh and shells reached over SSH have no blocks unless they se
 One file, `kronidas/session.json`, in `%LOCALAPPDATA%` on Windows and in `$XDG_STATE_HOME` or
 `~/.local/state` elsewhere. It holds tab and group names, folders, shell names and the window's
 look. It never holds what was on the screen or what you typed, and running programs do not come
-back. It does not hold the state of programs either. Delete it to start over.
+back. It does not hold the state of programs either, and nothing about worktrees: that is read from the
+folders again. Delete it to start over.
+
+In each worktree it makes, Kronidas leaves a file `kronidas` where git keeps what belongs to that
+worktree alone, outside the folder you work in. It is how Kronidas knows which ones it may offer to
+delete.
 
 The `kronidas/shell` folder beside it holds the start-up files Kronidas hands to bash and zsh. It writes
 them again when they are missing or changed.
@@ -361,7 +434,10 @@ Blood is pre-alpha and changes without notice, so `package.blood` pins the exact
 | `src/picker.blood` | The box of the command palette and the search: what it lists, how typing narrows it and its keys |
 | `src/task.blood` | The names of a new task's branch and folder, and the branch it starts from |
 | `src/task_box.blood` | The box of a new task: its fields, its keys and what it says |
-| `src/git.blood` | Runs git to read a repository and to make a worktree, or to undo one, in a thread |
+| `src/git.blood` | Runs git in a thread: reads a repository, makes a worktree or undoes one, says what deleting one would lose, deletes it and counts its changed files |
+| `src/worktree.blood` | Whether a folder is in a worktree, on which branch, and whether Kronidas made it |
+| `src/tree_watch.blood` | The thread that reads that for the folders of the panes |
+| `src/close_box.blood` | The box that asks about the folder of a worktree: what would be lost, its choices and keys |
 | `src/files.blood` | Which files the search lists, and how their paths are written for each shell |
 | `src/finder.blood` | The thread that looks for those files |
 | `src/agent.blood` | What the sessions of any agent need: finding the newest, the folder and the command that resumes one |

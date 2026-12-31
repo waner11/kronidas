@@ -1,0 +1,251 @@
+/// The box that asks what to do with the folder of a worktree: what deleting it would lose, the choices
+/// and their keys. It reads no disk and runs nothing.
+namespace kronidas
+
+/// What deleting a worktree would take with it. The lists are sorted and hold paths from its top, so
+/// that two looks can be compared.
+@derive(Eq, Show)
+pub struct Losses {
+    pub head: Head
+    /// Entries of `git status`, such as `?? a b`.
+    pub files: Vec<str>
+    pub ignored: Vec<str>
+    /// The commits that are on no branch.
+    pub loose: u64
+    /// Other repositories inside.
+    pub nested: Vec<str>
+    /// A folder could not be read, or there were too many to search. Not set for the folders that are too
+    /// deep in an ignored one to be searched.
+    pub unsearched: bool
+    /// The files git was told not to watch.
+    pub hidden: Vec<str>
+    /// The length of each of `files` and `hidden`, and when it was last written: a file that was counted
+    /// can change once more.
+    pub written: Vec<(u64, i64)>
+    pub modules: bool
+    pub unfinished: bool
+    pub locked: bool
+}
+
+@derive(Copy, Eq, Show)
+pub enum CloseChoice { Delete, Keep, Cancel }
+
+@derive(Copy, Eq, Show)
+pub enum CloseStep { Looking, Asking, Checking, Deleting }
+
+/// `Hide` drops the box and lets the deletion go on. `Check` asks to look again before deleting.
+@derive(Copy, Eq, Show)
+pub enum CloseAnswer { Stay, Cancel, Keep, Hide, Check }
+
+pub struct CloseBox {
+    pub tab: TabId
+    pub name: str
+    pub tree: Worktree
+    pub step: CloseStep
+    /// What the last look found.
+    pub seen: Option<Losses>
+    /// Why nothing can be deleted, or empty.
+    pub refused: str
+    pub chosen: Option<CloseChoice>
+    pub said: str
+}
+
+/// Whether there is something to lose that is not a changed file.
+priv fn Losses.holds_more(l: Losses) -> bool {
+    l.loose > 0 || !l.nested.is_empty() || l.unsearched || !l.hidden.is_empty() || l.modules || l.unfinished
+}
+
+/// Ignored files are said, but are no reason to keep the folder.
+pub fn Losses.usual(l: Losses) -> CloseChoice {
+    if l.locked || !l.files.is_empty() || l.holds_more() { .Keep } else { .Delete }
+}
+
+/// What the box says. What would be lost comes first, because a low window cuts the last lines.
+pub fn Losses.lines(l: Losses, tree: Worktree) -> Vec<str> {
+    let out: Vec<str> = []
+    if l.locked { out.push("git has this worktree locked, so Kronidas does not delete it.") }
+    let files = l.files.len()
+    if files == 1 { out.push("1 changed or new file would be lost.") }
+    else if files > 1 { out.push("$files changed or new files would be lost.") }
+    else if !l.holds_more() { out.push("Everything is committed.") }
+    if l.loose == 1 { out.push("1 commit is on no branch and would be lost.") }
+    else if l.loose > 1 { out.push("${l.loose} commits are on no branch and would be lost.") }
+    if !l.nested.is_empty() { out.push(with_names("Other repositories in it would be lost: ", l.nested)) }
+    if l.unsearched { out.push("Some folders could not be searched for other repositories.") }
+    let hidden = l.hidden.len()
+    if hidden == 1 { out.push("1 file git was told not to watch would be lost.") }
+    else if hidden > 1 { out.push("$hidden files git was told not to watch would be lost.") }
+    if l.modules { out.push("It has submodules. All that is only in them would be lost.") }
+    if l.unfinished { out.push("An unfinished merge or rebase would be lost.") }
+    if !l.ignored.is_empty() {
+        let names: Vec<str> = []
+        for entry in l.ignored { names.push(if entry.starts_with("!! ") { entry[3..entry.len()].clone() } else { entry.clone() }) }
+        out.push(with_names("Ignored files would go too: ", names))
+    }
+    match tree.head {
+        .Branch(name) => {
+            let (before, after) = ("The branch ", " stays, with its commits.")
+            let room = NAMED_MOST - letters(before) - letters(after)
+            out.push("$before${end_of(name, room)}$after")
+        }
+        .Commit(_) | .Unknown => if l.loose == 0 { out.push("Its commits stay in the repository.") }
+    }
+    out
+}
+
+/// The most letters of a line that holds names.
+priv const NAMED_MOST: u64 = 62
+
+priv fn letters(text: str) -> u64 {
+    let n: u64 = 0
+    for _c in text.chars() { n += 1 }
+    n
+}
+
+/// `name`, or `…` and as much of its end as makes `most` letters.
+priv fn end_of(name: str, most: u64) -> str {
+    let n = letters(name)
+    if n <= most { return name.clone() }
+    let out = "…"
+    let i: u64 = 0
+    for c in name.chars() {
+        if i > n - most { out.push(std.text.from_scalar(c)) }
+        i += 1
+    }
+    out
+}
+
+priv fn and_more(rest: u64) -> str { if rest == 0 { "." } else { " and $rest more." } }
+
+/// `before` and as many of the names as the line holds, the others counted. A name that would show as
+/// another one is only counted.
+priv fn with_names(before: str, names: Vec<str>) -> str {
+    let shown: Vec<str> = []
+    for name in names { if can_be_shown(name) { shown.push(name.clone()) } }
+    let all = names.len()
+    if shown.is_empty() { return "$before$all not shown." }
+    let (list, out) = (before.clone(), "")
+    // A later name can fit where an earlier one did not, because the last one needs no count after it.
+    for i in 0..shown.len() {
+        list = if i == 0 { "$list${shown[i]}" } else { "$list, ${shown[i]}" }
+        // There can be thousands of names, and the box is drawn often.
+        if letters(list) > NAMED_MOST { break }
+        let line = "$list${and_more(all - i - 1)}"
+        if letters(line) <= NAMED_MOST { out = line }
+    }
+    if !out.is_empty() { return out }
+    let rest = and_more(all - 1)
+    let first = end_of(shown[0], NAMED_MOST - letters(before) - letters(rest))
+    "$before$first$rest"
+}
+
+pub fn CloseBox.new(tab: TabId, name: str, move tree: Worktree) -> CloseBox {
+    CloseBox { tab, name: name.clone(), tree, step: .Looking, seen: .None, refused: "", chosen: .None, said: "" }
+}
+
+/// Takes what a look found. Keep or Cancel, chosen while git looked, stays.
+pub fn CloseBox.ready(mut b: CloseBox, move losses: Losses) {
+    b.step = .Asking
+    b.refused = ""
+    b.said = ""
+    b.tree.head = losses.head.clone()
+    if !(b.chosen == .Some(.Keep) || b.chosen == .Some(.Cancel)) { b.chosen = .Some(losses.usual()) }
+    b.seen = .Some(move losses)
+}
+
+/// Nothing can be deleted, for the reason `why`.
+pub fn CloseBox.refuse(mut b: CloseBox, why: str) {
+    b.step = .Asking
+    b.refused = why.clone()
+    b.said = ""
+    b.chosen = .Some(.Keep)
+}
+
+/// The folder is not as the box showed it, so what was chosen counts no more.
+pub fn CloseBox.changed(mut b: CloseBox, move losses: Losses) {
+    b.chosen = .None
+    b.ready(move losses)
+    b.said = "The folder changed while this was open. Look again."
+}
+
+pub fn CloseBox.choices(b: CloseBox) -> Vec<CloseChoice> {
+    let locked = if b.seen is .Some(losses) { losses.locked } else { false }
+    if locked || !b.refused.is_empty() { [.Keep, .Cancel] } else { [.Delete, .Keep, .Cancel] }
+}
+
+/// The choices that can be moved to and taken now. Delete only when the box shows what it would lose.
+priv fn CloseBox.open_choices(b: CloseBox) -> Vec<CloseChoice> {
+    match b.step {
+        .Looking => [.Keep, .Cancel],
+        .Asking => b.choices(),
+        .Checking | .Deleting => [],
+    }
+}
+
+/// A click on a choice, and what Enter does with the chosen one.
+pub fn CloseBox.choose(mut b: CloseBox, choice: CloseChoice) -> CloseAnswer {
+    if !b.open_choices().contains(choice) { return .Stay }
+    b.chosen = .Some(choice)
+    match choice {
+        .Delete => {
+            b.step = .Checking
+            .Check
+        }
+        .Keep => .Keep,
+        .Cancel => .Cancel,
+    }
+}
+
+/// `held` is a key that repeats: the Enter that closed an ended pane must not answer as well.
+pub fn CloseBox.key(mut b: CloseBox, key: i32, mods: vt.KeyMods, held: bool) -> CloseAnswer {
+    if key == ui.engine.HOST_KEY_ESCAPE { return if b.step == .Deleting { .Hide } else { .Cancel } }
+    if key == ui.engine.HOST_KEY_ENTER {
+        if held { return .Stay }
+        let .Some(choice) = b.chosen else { return .Stay }
+        return b.choose(choice)
+    }
+    let tab = key == ui.engine.HOST_KEY_TAB && !mods.ctrl && !mods.alt && !mods.super_key
+    if key == ui.engine.HOST_KEY_UP || (tab && mods.shift) { b.step_choice(false) }
+    else if key == ui.engine.HOST_KEY_DOWN || tab { b.step_choice(true) }
+    .Stay
+}
+
+/// One choice up or down, going round at both ends.
+priv fn CloseBox.step_choice(mut b: CloseBox, down: bool) {
+    let open = b.open_choices()
+    let n = open.len()
+    if n == 0 { return }
+    let at: Option<u64> = .None
+    for i in 0..n { if b.chosen == .Some(open[i]) { at = .Some(i) } }
+    let next = match at {
+        .Some(i) => if down { (i + 1) % n } else { (i + n - 1) % n },
+        .None => if down { 0 } else { n - 1 },
+    }
+    b.chosen = .Some(open[next])
+}
+
+/// The path, with a mark in place of what would make it read as another one.
+priv fn shown_path(path: str) -> str {
+    let out = ""
+    for c in path.chars() { out.push(if is_hidden(c) { "?" } else { std.text.from_scalar(c) }) }
+    out
+}
+
+/// The lines of the box. The first is the folder it is about: what a program reports can choose the
+/// folder of a pane.
+pub fn CloseBox.text(b: CloseBox) -> Vec<str> {
+    let out: Vec<str> = [shown_path(b.tree.top)]
+    match b.step {
+        .Looking => out.push("Looking at what is in the folder…")
+        .Checking => out.push("Looking again before deleting…")
+        .Deleting => out.push("Deleting the folder. Escape closes this box and it goes on.")
+        .Asking => {
+            if !b.refused.is_empty() { out.push(b.refused.clone()) }
+            else {
+                if b.seen is .Some(losses) { for line in losses.lines(b.tree) { out.push(line.clone()) } }
+                if !b.said.is_empty() { out.push(b.said.clone()) }
+            }
+        }
+    }
+    out
+}

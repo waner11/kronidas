@@ -1,0 +1,213 @@
+namespace kronidas
+
+/// Writes a file, with the folders above it.
+priv fn put_file(path: str, text: str) needs { std.sys.Fs } fails { std.sys.IoError } {
+    std.sys.Fs.make_dir_all(path[0..(path.rfind("/") ?? 0)].clone())?
+    std.sys.Fs.write(path, std.bytes.of_str(text))?
+}
+
+/// The data a repository in `$base/app` keeps for a worktree named `fix`.
+priv fn put_worktree_data(base: str) needs { std.sys.Fs } fails { std.sys.IoError } {
+    put_file("$base/app/.git/HEAD", "ref: refs/heads/dev\n")?
+    put_file("$base/app/.git/worktrees/fix/HEAD", "ref: refs/heads/fix\n")?
+    put_file("$base/app/.git/worktrees/fix/commondir", "../..\n")?
+}
+
+/// Nothing when the folder is in no worktree.
+priv fn ours_at(folder: str, windows: bool) -> Option<bool> needs { std.sys.Fs } {
+    let .Some(tree) = read_worktree(folder, windows) else { return .None }
+    .Some(tree.ours)
+}
+
+priv fn worktree_on(move head: Head) -> Worktree {
+    Worktree { top: "/w/fix", data: "/w/app/.git/worktrees/fix", head: move head, ours: true }
+}
+
+test "a worktree is told from a main folder, a submodule and a folder without a repository" {
+    provide { std.sys.Host } {
+        let dir = std.r#test.TempDir.new()?
+        defer dir.close_quiet()
+        let base = dir.path().replace("\\", "/")
+        let windows = std.os.target() is .Windows
+        put_worktree_data(base)?
+        let data = "$base/app/.git/worktrees/fix"
+        let link = "gitdir: $data\n"
+        put_file("$base/fix/.git", link)?
+
+        // No repository, and the main folder of one.
+        std.sys.Fs.make_dir_all("$base/none/sub/deep")?
+        std.sys.Fs.make_dir_all("$base/app/sub/deep")?
+        for folder in ["$base/none", "$base/none/sub/deep", "$base/app", "$base/app/sub/deep"] {
+            assert read_worktree(folder, windows) is .None
+        }
+
+        std.sys.Fs.make_dir_all("$base/fix/sub/deep")?
+        for folder in ["$base/fix", "$base/fix/sub/deep", "$base/fix/sub/deep/"] {
+            assert read_worktree(folder, windows) == .Some(Worktree { top: "$base/fix", data: data.clone(), head: .Branch("fix"), ours: false })
+        }
+
+        // A submodule, or a repository with its data elsewhere, is part of what is around it.
+        put_file("$base/app/.git/modules/lib/HEAD", "ref: refs/heads/main\n")?
+        for top in ["$base/fix/lib", "$base/app/lib"] {
+            put_file("$top/.git", "gitdir: $base/app/.git/modules/lib\n")?
+            std.sys.Fs.make_dir_all("$top/sub/deep")?
+        }
+        for folder in ["$base/fix/lib", "$base/fix/lib/sub/deep"] { assert read_worktree(folder, windows) == .Some(Worktree { top: "$base/fix", data: data.clone(), head: .Branch("fix"), ours: false }) }
+        for folder in ["$base/app/lib", "$base/app/lib/sub/deep"] { assert read_worktree(folder, windows) is .None }
+
+        // Inside a worktree, so that going on above would show.
+        let padding = std.text.repeat(" ", 5000)
+        for (name, text) in [("other", "hello\n"), ("empty", ""), ("long", "gitdir: $data$padding")] {
+            put_file("$base/fix/$name/.git", text)?
+            std.sys.Fs.make_dir_all("$base/fix/$name/sub/deep")?
+            assert read_worktree("$base/fix/$name", windows) is .None
+            assert read_worktree("$base/fix/$name/sub/deep", windows) is .None
+        }
+
+        // A repository of its own is not part of the worktree around it.
+        put_file("$base/fix/inner/.git/HEAD", "ref: refs/heads/main\n")?
+        std.sys.Fs.make_dir_all("$base/fix/inner/sub")?
+        for folder in ["$base/fix/inner", "$base/fix/inner/sub"] { assert read_worktree(folder, windows) is .None }
+
+        put_file("$base/far/.git", "gitdir: //kronidas.invalid/share/x\n")?
+        std.sys.Fs.make_dir_all("$base/far/sub/deep")?
+        for folder in ["$base/far", "$base/far/sub/deep"] { assert read_worktree(folder, windows) is .None }
+
+        // The rules of the other system refuse the folder, though the worktree is there.
+        for folder in ["$base/fix", "$base/fix/sub/deep"] { assert read_worktree(folder, !windows) is .None }
+        if windows {
+            // Windows finds the worktree by this path too, but it starts as one on another computer does.
+            assert std.sys.Fs.exists("//?/$base/fix/.git")?
+            assert read_worktree("//?/$base/fix", true) is .None
+        }
+    }
+}
+
+test "the branch shown follows the one in the folder" {
+    provide { std.sys.Host } {
+        let dir = std.r#test.TempDir.new()?
+        defer dir.close_quiet()
+        let base = dir.path().replace("\\", "/")
+        let windows = std.os.target() is .Windows
+        put_worktree_data(base)?
+        put_file("$base/fix/.git", "gitdir: $base/app/.git/worktrees/fix\n")?
+        let cases: [(str, Head); 9] = [
+            ("ref: refs/heads/fix\n", .Branch("fix")),
+            ("ref: refs/heads/feature/x\r\n", .Branch("feature/x")),
+            ("7527549aaaabbbbccccddddeeeeffff000011112\n", .Commit("7527549")),
+            ("752754\n", .Unknown),
+            ("7527549aaaabbbbccccddddeeeeffff00001111z\n", .Unknown),
+            ("ref: refs/heads/.invalid\n", .Unknown),
+            ("ref: refs/heads/a\u{202E}b\n", .Unknown),
+            ("ref: refs/heads/\n", .Unknown),
+            ("ref: refs/remotes/origin/dev\n", .Unknown),
+        ]
+        for (text, head) in cases {
+            put_file("$base/app/.git/worktrees/fix/HEAD", text)?
+            let .Some(tree) = read_worktree("$base/fix", windows) else { assert false; return }
+            assert tree.head == head
+        }
+        std.sys.Fs.remove("$base/app/.git/worktrees/fix/HEAD")?
+        let .Some(tree) = read_worktree("$base/fix", windows) else { assert false; return }
+        assert tree.head == .Unknown
+    }
+}
+
+test "a link can be relative or end in a Windows line, and never leads to another computer" {
+    provide { std.sys.Host } {
+        assert data_of("gitdir: ../app/.git/worktrees/fix", "C:/work/fix", true) == .Some("C:/work/app/.git/worktrees/fix")
+        assert data_of("gitdir: D:\\app\\.git\\worktrees\\fix", "C:/work/fix", true) == .Some("D:/app/.git/worktrees/fix")
+        assert data_of("gitdir: /app/.git/worktrees/fix", "/work/fix", false) == .Some("/app/.git/worktrees/fix")
+        for link in ["gitdir: //server/share/x", "gitdir: \\\\server\\share\\x", "gitdir: ../../../../server", "gitdir: /server", "../app"] {
+            assert data_of(link, "C:/work/fix", true) is .None
+        }
+
+        let dir = std.r#test.TempDir.new()?
+        defer dir.close_quiet()
+        let base = dir.path().replace("\\", "/")
+        let windows = std.os.target() is .Windows
+        put_worktree_data(base)?
+        put_file("$base/in/fix/.git", "gitdir: ../../app/.git/worktrees/fix\r\n")?
+        let .Some(tree) = read_worktree("$base/in/fix", windows) else { assert false; return }
+        assert tree.data == "$base/app/.git/worktrees/fix"
+
+        // Inside a worktree, so that going on above would show.
+        put_file("$base/in/fix/far/.git", "gitdir: //kronidas.invalid/share/x\n")?
+        if windows { assert read_worktree("$base/in/fix/far", windows) is .None }
+
+        put_file("$base/app/.git/worktrees/fix/$MADE_FILE", "$base/in/fix\n")?
+        let fix = "$base/in/fix"
+        assert ours_at(fix, windows) == .Some(true)
+        for shared in ["//server/share", "\\\\server\\share", "../../..", ""] {
+            put_file("$base/app/.git/worktrees/fix/commondir", "$shared\n")?
+            assert ours_at(fix, windows) == .Some(false)
+        }
+        put_file("$base/app/.git/worktrees/fix/commondir", "$base/app/.git\r\n")?
+        assert ours_at(fix, windows) == .Some(true)
+
+        // git keeps the data of worktrees two folders below what they share, and nowhere else.
+        put_file("$base/loose/HEAD", "ref: refs/heads/fix\n")?
+        put_file("$base/loose/commondir", "..\n")?
+        put_file("$base/loose/$MADE_FILE", "$base/in/fix\n")?
+        put_file("$base/in/fix/.git", "gitdir: $base/loose\n")?
+        assert ours_at(fix, windows) == .Some(false)
+    }
+}
+
+test "Kronidas made a worktree only where its mark says" {
+    provide { std.sys.Host } {
+        let dir = std.r#test.TempDir.new()?
+        defer dir.close_quiet()
+        let base = dir.path().replace("\\", "/")
+        let windows = std.os.target() is .Windows
+        put_worktree_data(base)?
+        put_file("$base/fix/.git", "gitdir: ../app/.git/worktrees/fix\n")?
+        let mark = "$base/app/.git/worktrees/fix/$MADE_FILE"
+        assert ours_at("$base/fix", windows) == .Some(false)
+
+        put_file(mark, "$base/fix\r\n")?
+        assert ours_at("$base/fix", windows) == .Some(true)
+        // The same folder by another way.
+        put_file(mark, "$base/app/../fix")?
+        assert ours_at("$base/fix", windows) == .Some(true)
+        put_file(mark, "$base/other")?
+        std.sys.Fs.make_dir_all("$base/other")?
+        assert ours_at("$base/fix", windows) == .Some(false)
+
+        // Windows takes letters of another case for the same folder and Linux does not. macOS can do either.
+        if std.os.target() is (.Windows | .Linux) {
+            put_file(mark, std.text.ascii_upper_str("$base/fix"))?
+            assert ours_at("$base/fix", windows) == .Some(windows)
+        }
+
+        // Asking Windows about this path would sign in to another computer.
+        put_file(mark, "//kronidas.invalid/share/fix")?
+        if windows { provide { NetworkNotAsked } { assert ours_at("$base/fix", true) == .Some(false) } }
+    }
+}
+
+test "what is inside a worktree is told by whole names" {
+    let top = "C:/app-worktrees/fix"
+    for folder in [top.clone(), "$top/", "$top/src/deep", "C:\\app-worktrees\\fix\\src", "c:/APP-worktrees/FIX/src"] {
+        assert is_inside(folder, top, true)
+    }
+    for folder in ["$top-2", "$top-2/src", "C:/app-worktrees", "C:/app-worktrees/fi", "D:/app-worktrees/fix", ""] {
+        assert !is_inside(folder, top, true)
+    }
+    assert is_inside("/w/fix/src", "/w/fix", false) && !is_inside("/w/FIX/src", "/w/fix", false)
+    assert is_inside("C:/src", "C:/", true) && is_inside("/src", "/", false)
+    // A letter that takes two bytes where the path of the worktree ends.
+    assert !is_inside("/w/fiñ", "/w/fix", false)
+}
+
+test "the words of a worktree name its branch and count its files" {
+    let branch = worktree_on(.Branch("fix-login"))
+    assert branch.words(.None) == "worktree on branch fix-login"
+    assert branch.words(.Some(0)) == "worktree on branch fix-login · no changes"
+    assert branch.words(.Some(1)) == "worktree on branch fix-login · 1 file changed"
+    assert branch.words(.Some(3)) == "worktree on branch fix-login · 3 files changed"
+    assert worktree_on(.Commit("7527549")).words(.None) == "worktree at commit 7527549"
+    assert worktree_on(.Unknown).words(.None) == "worktree"
+    assert worktree_on(.Unknown).words(.Some(1)) == "worktree · 1 file changed"
+    assert Head.short(.Branch("fix-login")) == "fix-login" && Head.short(.Commit("7527549")) == "7527549" && Head.short(.Unknown) == "worktree"
+}

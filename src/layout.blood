@@ -547,3 +547,32 @@ pub fn task_field_rect(i: u64, rows: u64, width: f32) -> Rect {
 pub fn task_row_rect(i: u64, width: f32) -> Rect {
     Rect { x: 104.0, y: TASK_HEAD + 2.0 * TASK_FIELD + i.to_f32() * TASK_ROW, w: width - 112.0, h: TASK_ROW }
 }
+
+// The box that asks about the folder of a worktree.
+
+pub const CLOSE_LINE: f32 = 22.0
+
+/// How many of `lines` lines of text fit in a window `h` high, at least one.
+pub fn close_lines_fit(h: f32, lines: u64) -> u64 {
+    // Room stays for three rows of choices and 8 between the box and the window's edge.
+    let fit = std.f32.floor((h - PICKER_Y - TASK_HEAD - 10.0 - TASK_FIELD * 3.0 - 8.0 - 8.0) / CLOSE_LINE)
+    std.num.min(lines, std.f32.max(1.0, fit).to_u64())
+}
+
+/// The box with `lines` lines of text, which fit, and `choices` rows to choose from.
+pub fn close_rect(w: f32, lines: u64, choices: u64) -> Rect {
+    let wide = std.f32.min(TASK_W, w - 24.0)
+    let high = TASK_HEAD + CLOSE_LINE * lines.to_f32() + 10.0 + TASK_FIELD * choices.to_f32() + 8.0
+    Rect { x: (w - wide) / 2.0, y: PICKER_Y, w: wide, h: high }
+}
+
+/// Line `i` of text inside the box.
+pub fn close_line_rect(i: u64, width: f32) -> Rect {
+    Rect { x: 18.0, y: TASK_HEAD + CLOSE_LINE * i.to_f32(), w: width - 36.0, h: CLOSE_LINE }
+}
+
+/// Choice `i` inside the box, under its `lines` lines of text.
+pub fn close_choice_rect(i: u64, lines: u64, width: f32) -> Rect {
+    let y = TASK_HEAD + CLOSE_LINE * lines.to_f32() + 10.0 + TASK_FIELD * i.to_f32()
+    Rect { x: 8.0, y, w: width - 16.0, h: TASK_FIELD }
+}

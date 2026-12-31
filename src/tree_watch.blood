@@ -1,0 +1,160 @@
+/// Reads the folders of the panes in a thread, so a slow disk never holds the window, and says when to
+/// read them and when to count what changed in one.
+namespace kronidas
+
+/// The worktree that `folder` is in, if any.
+@derive(Eq)
+pub struct FolderTree {
+    pub folder: str
+    /// `folder` without links on the way, so that two ways to one place read the same.
+    pub real: str
+    pub tree: Option<Worktree>
+    /// The same for the top of the worktree. Empty without one.
+    pub real_top: str
+}
+
+priv fn read_folder(folder: str, windows: bool) -> FolderTree needs { std.sys.Fs } {
+    let tree = read_worktree(folder, windows)
+    let real_top = if tree is .Some(t) { real_path(t.top, windows) } else { "" }
+    FolderTree { folder: folder.clone(), real: real_path(folder, windows), tree, real_top }
+}
+
+/// The path as it is when it leads nowhere or must not be read.
+priv fn real_path(path: str, windows: bool) -> str needs { std.sys.Fs } {
+    if !can_look_in(path, windows) { return path.clone() }
+    trimmed_path(std.sys.Fs.resolve(path) catch { std.sys.IoError { .. } => path.clone() })
+}
+
+pub linear struct TreeWatch {
+    priv asks: std.sync.Sink<(u64, Vec<str>)>
+    priv answers: std.sync.Channel<(u64, Vec<FolderTree>)>
+    priv thread: std.sys.Thread<()>
+    /// The number of the newest ask.
+    priv asked: std.sync.Atomic<u64>
+}
+
+/// Nothing when the system gives no thread.
+pub fn TreeWatch.start() -> Option<TreeWatch> needs { std.sys.Fs, std.sys.Threads } {
+    let asked = std.sync.Channel.unbounded<(u64, Vec<str>)>()
+    // Made before the thread starts: the asks close when their last sink goes.
+    let asks = asked.sink()
+    let answers = std.sync.Channel.unbounded<(u64, Vec<FolderTree>)>()
+    let answering = answers.sink()
+    match std.sys.Thread.spawn((move asked, move answering), { move ends => read_folders(move ends.0, move ends.1) }) {
+        .Ok(thread) => .Some(TreeWatch { asks: move asks, answers: move answers, thread: move thread, asked: std.sync.Atomic.new(0) }),
+        .Err(refused) => {
+            let std.sys.Thread.SpawnError { arg, .. } = move refused
+            std.sync.Channel.release(move arg.0)
+            std.sync.Sink.release(move arg.1)
+            std.sync.Sink.release(move asks)
+            std.sync.Channel.release(move answers)
+            .None
+        }
+    }
+}
+
+/// Takes the place of what was asked before. Never waits.
+pub fn TreeWatch.ask(w: TreeWatch, folders: Vec<str>) {
+    let number = w.asked.fetch_add(1, .Relaxed) + 1
+    let _ = w.asks.send((number, folders.clone()))
+}
+
+/// The answer to the newest ask, once, without waiting for it.
+pub fn TreeWatch.take(w: TreeWatch) -> Option<Vec<FolderTree>> {
+    let newest = w.asked.load(.Relaxed)
+    let came: Vec<(u64, Vec<FolderTree>)> = []
+    w.answers.drain(mut came)
+    for (number, trees) in move came {
+        if number == newest { return .Some(move trees) }
+    }
+    .None
+}
+
+/// Tells the thread to end and gives it back. It can still be reading a folder, so join it once it
+/// has finished.
+pub fn TreeWatch.stop(move w: TreeWatch) -> std.sys.Thread<()> {
+    let TreeWatch { asks, answers, thread, .. } = move w
+    std.sync.Sink.release(move asks)
+    std.sync.Channel.release(move answers)
+    thread
+}
+
+/// Answers the newest ask until nobody can ask any more.
+priv fn read_folders(move asks: std.sync.Channel<(u64, Vec<str>)>, move answers: std.sync.Sink<(u64, Vec<FolderTree>)>) needs { std.sys.Fs } {
+    defer std.sync.Channel.release(move asks)
+    defer std.sync.Sink.release(move answers)
+    let windows = std.os.target() is .Windows
+    loop {
+        let newest = asks.recv() catch { std.sync.ChannelClosed { .. } => { return } }
+        while asks.try_recv() is .Ok(newer) { newest = newer }
+        let (number, folders) = move newest
+        let trees: Vec<FolderTree> = []
+        for folder in folders {
+            if asks.len() > 0 || asks.is_closed() { break }
+            trees.push(read_folder(folder, windows))
+        }
+        // What was broken off has no answer.
+        if trees.len() < folders.len() { continue }
+        // Nobody takes answers any more.
+        if answers.send((number, move trees)) is .Err { return }
+    }
+}
+
+priv const TREE_EVERY: u64 = 1_000_000_000
+
+/// Says when to ask about the folders.
+pub struct TreePace {
+    priv folders: Vec<str>
+    priv at: u64
+    priv awaited: bool
+}
+
+pub fn TreePace.new() -> TreePace { TreePace { folders: [], at: 0, awaited: false } }
+
+/// Whether to ask about `folders` now. A yes is taken to mean that they were asked about.
+pub fn TreePace.due(mut p: TreePace, folders: Vec<str>, now: u64) -> bool {
+    if p.awaited || (folders == p.folders && now - p.at < TREE_EVERY) { return false }
+    p.folders = folders.clone()
+    p.at = now
+    p.awaited = true
+    true
+}
+
+/// The answer to the last ask has come.
+pub fn TreePace.answered(mut p: TreePace) { p.awaited = false }
+
+/// Says when to count the changed files of a pane's worktree: at the first prompt after a person wrote in
+/// the pane, and only while that prompt and its folder are there. A program can print prompts and folders,
+/// and what it prints alone must never start git.
+pub struct CountPace {
+    /// The panes where a person wrote, and the newest mark each had at that moment.
+    priv wrote: Vec<(PaneId, u64)>
+    /// The panes to count, with the newest mark and the folder of that first prompt.
+    priv due: Vec<(PaneId, u64, str)>
+}
+
+pub fn CountPace.new() -> CountPace { CountPace { wrote: [], due: [] } }
+
+pub fn CountPace.wrote(mut p: CountPace, pane: PaneId, mark: u64) {
+    if !p.wrote.any({ w => w.0 == pane }) { p.wrote.push((pane, mark)) }
+}
+
+pub fn CountPace.follows(p: CountPace, pane: PaneId) -> bool { p.wrote.any({ w => w.0 == pane }) || p.is_due(pane) }
+
+/// What a pane shows now: its newest mark, its folder and whether a prompt waits in it.
+pub fn CountPace.saw(mut p: CountPace, pane: PaneId, mark: u64, folder: str, waits: bool) {
+    p.due.retain(|d| d.0 != pane || (d.1 == mark && d.2 == folder))
+    if !waits || !p.wrote.any({ w => w.0 == pane && w.1 != mark }) { return }
+    p.wrote.retain(|w| w.0 != pane)
+    p.due.push((pane, mark, folder.clone()))
+}
+
+pub fn CountPace.is_due(p: CountPace, pane: PaneId) -> bool { p.due.any({ d => d.0 == pane }) }
+
+/// The pane was counted, or has nothing to count.
+pub fn CountPace.done(mut p: CountPace, pane: PaneId) { p.due.retain(|d| d.0 != pane) }
+
+pub fn CountPace.forget(mut p: CountPace, pane: PaneId) {
+    p.done(pane)
+    p.wrote.retain(|w| w.0 != pane)
+}

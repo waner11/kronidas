@@ -1,0 +1,290 @@
+namespace kronidas
+
+priv const SHIFT: vt.KeyMods = vt.KeyMods { shift: true, alt: false, ctrl: false, super_key: false }
+priv const CTRL: vt.KeyMods = vt.KeyMods { shift: false, alt: false, ctrl: true, super_key: false }
+priv const PATH: str = "C:/w/app-worktrees/fix-login"
+priv const LOOKING: str = "Looking at what is in the folder…"
+priv const CHECKING: str = "Looking again before deleting…"
+priv const DELETING: str = "Deleting the folder. Escape closes this box and it goes on."
+priv const CHANGED: str = "The folder changed while this was open. Look again."
+priv const STAYS: str = "The branch fix-login stays, with its commits."
+
+priv fn no_losses() -> Losses {
+    Losses { head: .Branch("fix-login"), files: [], ignored: [], loose: 0, nested: [], unsearched: false, hidden: [], written: [], modules: false, unfinished: false, locked: false }
+}
+
+priv fn close_tree(move head: Head) -> Worktree { Worktree { top: PATH.clone(), data: "C:/w/app/.git/worktrees/fix-login", head, ours: true } }
+
+priv fn close_box() -> CloseBox { CloseBox.new(TabId { raw: 7 }, "Fix login", close_tree(.Branch("fix-login"))) }
+
+priv fn close_asking(move losses: Losses) -> CloseBox {
+    let b = close_box()
+    b.ready(move losses)
+    move b
+}
+
+priv fn close_tap(mut b: CloseBox, key: i32) -> CloseAnswer { b.key(key, NO_MODS, false) }
+
+priv fn close_hit(mut b: CloseBox) -> CloseAnswer { close_tap(mut b, ui.engine.HOST_KEY_ENTER) }
+
+priv fn close_lines(losses: Losses) -> Vec<str> { losses.lines(close_tree(losses.head.clone())) }
+
+test "deleting is the usual choice only when nothing but ignored files would be lost" {
+    assert no_losses().usual() == .Delete
+    let ignored = no_losses()
+    ignored.ignored = ["!! .env"]
+    assert ignored.usual() == .Delete && close_lines(ignored).contains("Ignored files would go too: .env.")
+    let files = no_losses()
+    files.files = ["?? a b"]
+    assert files.usual() == .Keep && close_lines(files).contains("1 changed or new file would be lost.")
+    let loose = no_losses()
+    loose.loose = 1
+    assert loose.usual() == .Keep && close_lines(loose).contains("1 commit is on no branch and would be lost.")
+    let nested = no_losses()
+    nested.nested = ["vendor/lib"]
+    assert nested.usual() == .Keep && close_lines(nested).contains("Other repositories in it would be lost: vendor/lib.")
+    let unsearched = no_losses()
+    unsearched.unsearched = true
+    assert unsearched.usual() == .Keep && close_lines(unsearched).contains("Some folders could not be searched for other repositories.")
+    let hidden = no_losses()
+    hidden.hidden = ["x"]
+    assert hidden.usual() == .Keep && close_lines(hidden).contains("1 file git was told not to watch would be lost.")
+    let modules = no_losses()
+    modules.modules = true
+    assert modules.usual() == .Keep && close_lines(modules).contains("It has submodules. All that is only in them would be lost.")
+    let unfinished = no_losses()
+    unfinished.unfinished = true
+    assert unfinished.usual() == .Keep && close_lines(unfinished).contains("An unfinished merge or rebase would be lost.")
+    let locked = no_losses()
+    locked.locked = true
+    assert locked.usual() == .Keep
+    let all = Losses { head: .Commit("0123abc"), files: ["?? a"], ignored: ["!! .env"], loose: 3, nested: ["lib"], unsearched: true, hidden: ["h", "i"], written: [], modules: true, unfinished: true, locked: true }
+    assert all.usual() == .Keep
+    assert close_asking(move all).choices() == [.Keep, .Cancel]
+}
+
+test "the box says what would be lost, and that the branch stays" {
+    assert close_lines(no_losses()) == ["Everything is committed.", STAYS]
+    let many = no_losses()
+    many.files = ["?? a", " M b", "A  c"]
+    many.loose = 2
+    many.hidden = ["x", "y"]
+    assert close_lines(many) == ["3 changed or new files would be lost.", "2 commits are on no branch and would be lost.", "2 files git was told not to watch would be lost.", STAYS]
+    let locked = no_losses()
+    locked.locked = true
+    assert close_lines(locked) == ["git has this worktree locked, so Kronidas does not delete it.", "Everything is committed.", STAYS]
+    let loose = no_losses()
+    loose.loose = 1
+    assert close_lines(loose) == ["1 commit is on no branch and would be lost.", STAYS]
+
+    let detached = no_losses()
+    detached.head = .Commit("0123abc")
+    assert close_lines(detached) == ["Everything is committed.", "Its commits stay in the repository."]
+    detached.loose = 1
+    assert close_lines(detached) == ["1 commit is on no branch and would be lost."]
+    let unknown = no_losses()
+    unknown.head = .Unknown
+    assert close_lines(unknown) == ["Everything is committed.", "Its commits stay in the repository."]
+
+    let ignored = no_losses()
+    ignored.ignored = ["!! .env", "!! node_modules/", "!! target/debug/", "!! build/output/"]
+    assert close_lines(ignored) == ["Everything is committed.", "Ignored files would go too: .env, node_modules/ and 2 more.", STAYS]
+    // All of them fit, though the first two with "and 1 more" would not.
+    ignored.ignored = ["!! aaaaaaaaaaaaaa", "!! bbbbbbbbbbbbbb", "!! c"]
+    assert close_lines(ignored)[1] == "Ignored files would go too: aaaaaaaaaaaaaa, bbbbbbbbbbbbbb, c."
+    ignored.ignored = ["!! aaaaaaaaaaaaaaaaaaaaaaaaa", "!! b"]
+    assert close_lines(ignored)[1] == "Ignored files would go too: aaaaaaaaaaaaaaaaaaaaaaaaa, b."
+    let nested = no_losses()
+    nested.nested = ["vendor/lib", "a/very/long/path/of/another"]
+    assert close_lines(nested)[0] == "Other repositories in it would be lost: vendor/lib and 1 more."
+
+    // As when a program leaves each of its files ignored by name.
+    let countless = no_losses()
+    for i in 0..50_000u64 { countless.ignored.push("!! cache/$i.tmp") }
+    assert close_lines(countless)[1] == "Ignored files would go too: cache/0.tmp and 49999 more."
+
+    // A name alone that is too long keeps its end. The line is then as long as it may be.
+    ignored.ignored = ["!! aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa/ñ.env"]
+    assert close_lines(ignored)[1] == "Ignored files would go too: …aaaaaaaaaaaaaaaaaaaaaaaaaa/ñ.env."
+    ignored.ignored = ["!! aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"]
+    assert close_lines(ignored)[1] == "Ignored files would go too: aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa."
+    let long = no_losses()
+    long.head = .Branch("abcdefghijklmnopqrstuvwxyz")
+    assert close_lines(long)[1] == "The branch abcdefghijklmnopqrstuvwxyz stays, with its commits."
+    long.head = .Branch("0abcdefghijklmnopqrstuvwxyz")
+    assert close_lines(long)[1] == "The branch …bcdefghijklmnopqrstuvwxyz stays, with its commits."
+
+    // A name that would show as another one is counted and not written.
+    ignored.ignored = ["!! a\u{202E}b", "!! .env"]
+    assert close_lines(ignored)[1] == "Ignored files would go too: .env and 1 more."
+    ignored.ignored = ["!! a\nb", "!! c\td"]
+    assert close_lines(ignored)[1] == "Ignored files would go too: 2 not shown."
+
+    let b = close_asking(no_losses())
+    assert b.text() == [PATH, "Everything is committed.", STAYS]
+    let odd = CloseBox.new(TabId { raw: 1 }, "x", Worktree { top: "C:/w/a\u{202E}b", data: "C:/d", head: .Unknown, ours: true })
+    assert odd.text()[0] == "C:/w/a?b"
+    // The branch named is the one the last look found.
+    let other = no_losses()
+    other.head = .Branch("other")
+    b.changed(move other)
+    assert b.text()[2] == "The branch other stays, with its commits."
+}
+
+test "a locked worktree, or one git cannot look at, offers no deleting" {
+    let losses = no_losses()
+    losses.locked = true
+    let b = close_asking(move losses)
+    assert b.choices() == [.Keep, .Cancel] && b.chosen == .Some(.Keep)
+    assert b.text()[1] == "git has this worktree locked, so Kronidas does not delete it."
+    assert b.choose(.Delete) is .Stay && b.step == .Asking
+    assert close_tap(mut b, ui.engine.HOST_KEY_UP) is .Stay && b.chosen == .Some(.Cancel)
+    assert close_tap(mut b, ui.engine.HOST_KEY_UP) is .Stay && b.chosen == .Some(.Keep)
+
+    // Looked at before it was locked.
+    let later = close_asking(no_losses())
+    assert later.chosen == .Some(.Delete)
+    let now = no_losses()
+    now.locked = true
+    later.changed(move now)
+    assert later.choices() == [.Keep, .Cancel] && later.chosen == .Some(.Keep)
+
+    for seen in [false, true] {
+        let no = if seen { close_asking(no_losses()) } else { close_box() }
+        no.refuse("git: no room")
+        assert no.step == .Asking && no.chosen == .Some(.Keep) && no.choices() == [.Keep, .Cancel]
+        assert no.text() == [PATH, "git: no room"]
+        assert no.choose(.Delete) is .Stay && no.step == .Asking && no.chosen == .Some(.Keep)
+        assert close_tap(mut no, ui.engine.HOST_KEY_DOWN) is .Stay && close_tap(mut no, ui.engine.HOST_KEY_DOWN) is .Stay && no.chosen == .Some(.Keep)
+        assert close_hit(mut no) is .Keep
+    }
+}
+
+test "Enter does nothing until the folder was looked at, nor while it is held" {
+    let b = close_box()
+    assert b.tab.raw == 7 && b.name == "Fix login" && b.step == .Looking && b.chosen == .None && b.seen is .None
+    assert b.choices() == [.Delete, .Keep, .Cancel] && b.text() == [PATH, LOOKING]
+    assert close_hit(mut b) is .Stay && b.step == .Looking && b.chosen == .None
+    assert b.choose(.Delete) is .Stay && b.step == .Looking && b.chosen == .None
+
+    for choice in [CloseChoice.Delete, CloseChoice.Keep, CloseChoice.Cancel] {
+        let held = close_asking(no_losses())
+        held.chosen = .Some(choice)
+        assert held.key(ui.engine.HOST_KEY_ENTER, NO_MODS, true) is .Stay && held.step == .Asking
+    }
+    let early = close_box()
+    let _ = close_tap(mut early, ui.engine.HOST_KEY_DOWN)
+    assert early.key(ui.engine.HOST_KEY_ENTER, NO_MODS, true) is .Stay
+
+    let checking = close_asking(no_losses())
+    assert close_hit(mut checking) is .Check
+    assert close_hit(mut checking) is .Stay && checking.step == .Checking
+    for choice in [CloseChoice.Delete, CloseChoice.Keep, CloseChoice.Cancel] {
+        assert checking.choose(choice) is .Stay && checking.step == .Checking && checking.chosen == .Some(.Delete)
+    }
+    checking.step = .Deleting
+    assert close_hit(mut checking) is .Stay && checking.step == .Deleting
+    for choice in [CloseChoice.Delete, CloseChoice.Keep, CloseChoice.Cancel] {
+        assert checking.choose(choice) is .Stay && checking.step == .Deleting
+    }
+
+    // No keys or clicks before the look ask for a deletion.
+    let tried = close_box()
+    for key in [ui.engine.HOST_KEY_UP, ui.engine.HOST_KEY_DOWN, ui.engine.HOST_KEY_TAB, ui.engine.HOST_KEY_SPACE] {
+        for _i in 0..4u64 {
+            assert close_tap(mut tried, key) is .Stay && tried.chosen != .Some(.Delete)
+            assert tried.choose(.Delete) is .Stay && tried.step == .Looking
+        }
+    }
+}
+
+test "Enter takes the chosen row" {
+    let delete = close_asking(no_losses())
+    assert delete.step == .Asking && delete.chosen == .Some(.Delete) && delete.seen == .Some(no_losses())
+    assert close_hit(mut delete) is .Check && delete.step == .Checking && delete.text() == [PATH, CHECKING]
+    delete.step = .Deleting
+    assert delete.text() == [PATH, DELETING]
+    let clicked_delete = close_asking(no_losses())
+    assert clicked_delete.choose(.Delete) is .Check && clicked_delete.step == .Checking
+
+    for looked in [false, true] {
+        let keep = if looked { close_asking(no_losses()) } else { close_box() }
+        keep.chosen = .Some(.Keep)
+        assert close_hit(mut keep) is .Keep
+        let cancel = if looked { close_asking(no_losses()) } else { close_box() }
+        cancel.chosen = .Some(.Cancel)
+        assert close_hit(mut cancel) is .Cancel
+        let clicked = if looked { close_asking(no_losses()) } else { close_box() }
+        assert clicked.choose(.Keep) is .Keep && clicked.chosen == .Some(.Keep)
+        assert clicked.choose(.Cancel) is .Cancel && clicked.chosen == .Some(.Cancel)
+    }
+    // What was chosen while git looked stays.
+    for choice in [CloseChoice.Keep, CloseChoice.Cancel] {
+        let b = close_box()
+        b.chosen = .Some(choice)
+        b.ready(no_losses())
+        assert b.chosen == .Some(choice) && b.step == .Asking
+    }
+    let lost = no_losses()
+    lost.files = ["?? a"]
+    let b = close_asking(move lost)
+    assert b.chosen == .Some(.Keep) && close_hit(mut b) is .Keep
+}
+
+test "the arrows and Tab go round the choices, and skip deleting while git looks" {
+    let (up, down, tab) = (ui.engine.HOST_KEY_UP, ui.engine.HOST_KEY_DOWN, ui.engine.HOST_KEY_TAB)
+    let b = close_asking(no_losses())
+    for want in [CloseChoice.Keep, CloseChoice.Cancel, CloseChoice.Delete] { assert close_tap(mut b, down) is .Stay && b.chosen == .Some(want) }
+    for want in [CloseChoice.Cancel, CloseChoice.Keep, CloseChoice.Delete] { assert close_tap(mut b, up) is .Stay && b.chosen == .Some(want) }
+    assert close_tap(mut b, tab) is .Stay && b.chosen == .Some(.Keep)
+    assert b.key(tab, SHIFT, false) is .Stay && b.chosen == .Some(.Delete)
+    assert b.key(tab, CTRL, false) is .Stay && b.chosen == .Some(.Delete)
+
+    let early = close_box()
+    for want in [CloseChoice.Keep, CloseChoice.Cancel, CloseChoice.Keep] { assert close_tap(mut early, down) is .Stay && early.chosen == .Some(want) }
+    for want in [CloseChoice.Cancel, CloseChoice.Keep] { assert close_tap(mut early, up) is .Stay && early.chosen == .Some(want) }
+    assert close_tap(mut early, tab) is .Stay && early.chosen == .Some(.Cancel)
+    assert early.key(tab, SHIFT, false) is .Stay && early.chosen == .Some(.Keep)
+    let first = close_box()
+    assert close_tap(mut first, up) is .Stay && first.chosen == .Some(.Cancel)
+
+    // Nothing moves once the deletion was asked for.
+    let gone = close_asking(no_losses())
+    assert close_hit(mut gone) is .Check
+    for step in [CloseStep.Checking, CloseStep.Deleting] {
+        gone.step = step
+        for key in [up, down, tab] { assert close_tap(mut gone, key) is .Stay && gone.chosen == .Some(.Delete) }
+    }
+}
+
+test "a folder that changed is shown again and has to be chosen again" {
+    for choice in [CloseChoice.Delete, CloseChoice.Keep, CloseChoice.Cancel] {
+        let b = close_asking(no_losses())
+        assert close_hit(mut b) is .Check
+        b.chosen = .Some(choice)
+        let found = no_losses()
+        found.files = ["?? a"]
+        b.changed(move found)
+        assert b.step == .Asking && b.chosen == .Some(.Keep) && b.said == CHANGED
+        assert b.text() == [PATH, "1 changed or new file would be lost.", STAYS, CHANGED]
+        assert close_hit(mut b) is .Keep
+    }
+    let b = close_asking(no_losses())
+    b.chosen = .Some(.Keep)
+    b.changed(no_losses())
+    assert b.chosen == .Some(.Delete)
+    // The next look takes the words away.
+    b.ready(no_losses())
+    assert b.said == ""
+}
+
+test "Escape cancels, and lets a deletion that began go on" {
+    let escape = ui.engine.HOST_KEY_ESCAPE
+    assert close_tap(mut close_box(), escape) is .Cancel
+    let b = close_asking(no_losses())
+    assert close_tap(mut b, escape) is .Cancel
+    assert close_hit(mut b) is .Check
+    assert close_tap(mut b, escape) is .Cancel
+    b.step = .Deleting
+    assert close_tap(mut b, escape) is .Hide
+}
