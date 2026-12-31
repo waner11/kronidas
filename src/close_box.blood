@@ -67,7 +67,7 @@ pub fn Losses.lines(l: Losses, tree: Worktree) -> Vec<str> {
     if l.loose == 1 { out.push("1 commit is on no branch and would be lost.") }
     else if l.loose > 1 { out.push("${l.loose} commits are on no branch and would be lost.") }
     if !l.nested.is_empty() { out.push(with_names("Other repositories in it would be lost: ", l.nested)) }
-    if l.unsearched { out.push("Some folders were too big to look for other repositories in.") }
+    if l.unsearched { out.push("Some folders could not be searched for other repositories.") }
     let hidden = l.hidden.len()
     if hidden == 1 { out.push("1 file git was told not to watch would be lost.") }
     else if hidden > 1 { out.push("$hidden files git was told not to watch would be lost.") }

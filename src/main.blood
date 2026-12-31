@@ -1352,7 +1352,7 @@ fn App.follow_closing(mut app: App, now: u64) needs { std.sys.Fs, std.sys.Proces
                 app.in_closing({ mut b =>
                     if b.step != .Checking { b.ready(losses.clone()) }
                     else if b.seen != .Some(losses.clone()) { b.changed(losses.clone()) }
-                    else if !still { b.refuse("Another tab is in this folder now.") }
+                    else if !still { b.refuse("The tab left this folder, or another tab is in it now.") }
                     else {
                         b.step = .Deleting
                         chosen = .Some((b.tab, b.tree.top.clone(), losses.clone()))

@@ -45,7 +45,7 @@ test "deleting is the usual choice only when nothing but ignored files would be 
     assert nested.usual() == .Keep && close_lines(nested).contains("Other repositories in it would be lost: vendor/lib.")
     let unsearched = no_losses()
     unsearched.unsearched = true
-    assert unsearched.usual() == .Keep && close_lines(unsearched).contains("Some folders were too big to look for other repositories in.")
+    assert unsearched.usual() == .Keep && close_lines(unsearched).contains("Some folders could not be searched for other repositories.")
     let hidden = no_losses()
     hidden.hidden = ["x"]
     assert hidden.usual() == .Keep && close_lines(hidden).contains("1 file git was told not to watch would be lost.")

@@ -174,9 +174,15 @@ test "Kronidas made a worktree only where its mark says" {
         std.sys.Fs.make_dir_all("$base/other")?
         assert ours_at("$base/fix", windows) == .Some(false)
 
-        // Letters of another case name the same folder on Windows only.
-        put_file(mark, std.text.upper("$base/fix"))?
-        assert ours_at("$base/fix", windows) == .Some(windows)
+        // Windows takes letters of another case for the same folder and Linux does not. macOS can do either.
+        if std.os.target() is (.Windows | .Linux) {
+            put_file(mark, std.text.ascii_upper_str("$base/fix"))?
+            assert ours_at("$base/fix", windows) == .Some(windows)
+        }
+
+        // Asking Windows about this path would sign in to another computer.
+        put_file(mark, "//kronidas.invalid/share/fix")?
+        if windows { provide { NetworkNotAsked } { assert ours_at("$base/fix", true) == .Some(false) } }
     }
 }
 
