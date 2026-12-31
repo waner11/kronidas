@@ -550,3 +550,148 @@ test "an own agent gets the task where it arrives as it was written" {
         assert own_start("mine {task}", path, "fix", "bash.exe", true).unsent == "A .cmd cannot take a text safely from bash.exe."
     }
 }
+
+/// The command and the variables that open the session again, or two empty ones and why not.
+priv fn resumed_by(agent: Agent, path: str, program: str, windows: bool) -> (str, Vec<(str, str)>, str) fails { std.Malformed } {
+    let uuid = made_uuid(4)?
+    let start = resume_start(agent, uuid, [AgentProgram { who: .Known(agent), path: path.clone() }], shell_for(program), windows) catch {
+        NotResumed { why } => { return ("", [], why) }
+    }
+    (start.command.clone(), start.env.clone(), "")
+}
+
+/// Why the session is not resumed with these agents, or nothing.
+priv fn not_resumed_among(agent: Agent, programs: [AgentProgram], program: str, windows: bool) -> str fails { std.Malformed } {
+    let uuid = made_uuid(4)?
+    let _ = resume_start(agent, uuid, programs, shell_for(program), windows) catch {
+        NotResumed { why } => { return why }
+    }
+    ""
+}
+
+test "a session is resumed by the file that was found, in each shell" {
+    let id = "0b9c1f52-7a3e-4d18-9c60-5f2e8a1b7d34"
+    for (agent, first) in [(Agent.Claude, "--resume"), (Agent.Codex, "resume")] {
+        let name = agent.program()
+        let power = "& $$env:KRONIDAS_AGENT \"$first\" \"$id\""
+        let prompt = "\"%ComSpec%\" /d /v:on /c \"set NoDefaultCurrentDirectoryInExePath=1&\"!KRONIDAS_AGENT!\" \"$first\" \"$id\"\""
+        let posix = "\"$$KRONIDAS_AGENT\" \"$first\" \"$id\""
+        let typed: Vec<str> = []
+
+        // Command Prompt has the setting in its command, so a .cmd needs no variable for it there.
+        for (program, command, plain) in [
+            ("pwsh.exe", power.clone(), true), ("powershell.exe", power.clone(), true), ("cmd.exe", prompt.clone(), false),
+            ("bash.exe", posix.clone(), true), ("zsh.exe", posix.clone(), true), ("sh.exe", posix.clone(), true),
+        ] {
+            let exe: Vec<(str, str)> = [(AGENT_ENV, EXE)]
+            assert resumed_by(agent, EXE, program, true)? == (command.clone(), exe, "")
+            let shim: Vec<(str, str)> = [(AGENT_ENV, SHIM)]
+            if plain { shim.push(("NoDefaultCurrentDirectoryInExePath", "1")) }
+            assert resumed_by(agent, SHIM, program, true)? == (command.clone(), shim, "")
+            typed.push(command.clone())
+        }
+        for (program, command) in [("bash", posix.clone()), ("zsh", posix.clone()), ("fish", posix.clone()), ("sh", posix.clone()), ("pwsh", power.clone())] {
+            let env: Vec<(str, str)> = [(AGENT_ENV, "/my dir/$name")]
+            assert resumed_by(agent, "/my dir/$name", program, false)? == (command.clone(), env, "")
+            typed.push(command.clone())
+        }
+        for command in typed { assert command.split(id).len() == 2 && !command.contains("my dir") && !command.contains(name) }
+
+        for program in ["nu.exe", "fish.exe"] {
+            for (path, typed_path) in [("C:\\x\\claude.exe", "C:/x/claude.exe"), ("C:\\x\\codex.cmd", "C:/x/codex.cmd")] {
+                let env: Vec<(str, str)> = [("NoDefaultCurrentDirectoryInExePath", "1")]
+                let command = "$typed_path $first $id"
+                assert command.split(id).len() == 2
+                assert resumed_by(agent, path, program, true)? == (command, env, "")
+            }
+        }
+        for program in ["nu", "cmd", "powershell"] {
+            for path in ["/opt/claude", "/opt/codex"] {
+                let env: Vec<(str, str)> = []
+                let command = "$path $first $id"
+                assert command.split(id).len() == 2
+                assert resumed_by(agent, path, program, false)? == (command, env, "")
+            }
+        }
+    }
+}
+
+test "a session gets the folder of its agent when PATH has it not" {
+    for agent in [Agent.Claude, Agent.Codex] {
+        for program in ["bash", "nu"] {
+            let far = AgentProgram { who: .Known(agent), path: "/far/claude", reach: "/bin:/far" }
+            let env: Vec<(str, str)> = []
+            let uuid = made_uuid(4)?
+            let start = resume_start(agent, uuid, [far], shell_for(program), false) catch {
+                NotResumed { why } => AgentStart { command: "", env: [], unsent: why }
+            }
+            for one in start.env { if one.0 == "PATH" { env.push(one.clone()) } }
+            assert env == [("PATH", "/bin:/far")]
+        }
+    }
+}
+
+test "a session that cannot be resumed says why" {
+    for (agent, other) in [(Agent.Claude, Agent.Codex), (Agent.Codex, Agent.Claude)] {
+        let title = agent.title()
+        let second = AgentProgram { who: .Known(other), path: "C:\\x\\other.exe" }
+        // An agent of the settings is not the one whose sessions these are, whatever its file is.
+        let own = agent_of("claude", "C:\\x\\claude.exe", true)
+        let without: Vec<AgentProgram> = [second.clone(), own.clone()]
+
+        for program in ["wsl.exe", "C:\\Windows\\System32\\bash.exe"] {
+            let there: Vec<AgentProgram> = [second.clone(), own.clone(), AgentProgram { who: .Known(agent), path: "C:\\x\\agent.exe" }]
+            for programs in [there, without.clone()] {
+                assert not_resumed_among(agent, programs, program, true)? == "$title cannot start from WSL."
+            }
+        }
+
+        for (program, windows) in [("pwsh.exe", true), ("nu.exe", true), ("bash", false)] {
+            assert not_resumed_among(agent, without, program, windows)? == "$title was not found."
+            assert not_resumed_among(agent, [], program, windows)? == "$title was not found."
+        }
+
+        for (program, path, windows) in [
+            ("nu.exe", "C:\\my dir\\a.exe", true), ("fish.exe", "C:\\my dir\\a.exe", true), ("nu.exe", "C:\\ñ\\a.exe", true),
+            ("nu", "/my dir/a", false), ("cmd", "/opt/a;b/x", false), ("powershell", "/opt/a\\b", false),
+        ] {
+            let programs: Vec<AgentProgram> = [second.clone(), own.clone(), AgentProgram { who: .Known(agent), path: path.clone() }]
+            assert not_resumed_among(agent, programs, program, windows)? == "The command of $title cannot be typed safely in $program."
+        }
+    }
+}
+
+test "a session is not resumed by a .cmd whose path its shell would change" {
+    for (agent, title) in [(Agent.Claude, "Claude Code"), (Agent.Codex, "Codex")] {
+        for (folder, program, sign) in [
+            ("R&D", "bash.exe", "&"), ("R & D", "zsh.exe", "&"), ("a^b", "sh.exe", "^"), ("a ^b", "bash.exe", "^"),
+            ("x(86", "bash.exe", "("), ("x)", "bash.exe", ")"), ("a,b", "bash.exe", ","), ("a;b", "bash.exe", ";"), ("a=b", "bash.exe", "="),
+            // Only a plain space makes Git Bash put quotes around the path.
+            ("x${std.text.from_scalar(0xA0)}(86", "bash.exe", "("),
+            ("x${std.text.from_scalar(0xA0)}y", "bash.exe", "a blank other than a plain space"),
+            ("x${std.text.from_scalar(0x180E)}y", "bash.exe", "a blank other than a plain space"),
+            ("x${std.text.from_scalar(0x3000)}y", "bash.exe", "a blank other than a plain space"), ("x${std.text.from_scalar(0x3000)}y z", "bash.exe", ""),
+            ("x${std.text.from_scalar(0x3000)}y", "cmd.exe", ""), ("x${std.text.from_scalar(0x3000)}y", "pwsh.exe", ""), ("x${std.text.from_scalar(0x3000)}y", "powershell.exe", ""),
+            ("x (86)", "bash.exe", ""), ("a, b", "bash.exe", ""), ("a; b", "sh.exe", ""), ("a = b", "zsh.exe", ""), ("wow!", "bash.exe", ""),
+
+            ("%USERNAME%", "bash.exe", "%"), ("my %USERNAME%", "bash.exe", "%"), ("%USERNAME%", "pwsh.exe", "%"), ("%USERNAME%", "powershell.exe", "%"),
+            ("%USERNAME%", "cmd.exe", ""), ("100%", "bash.exe", ""), ("100%", "pwsh.exe", ""), ("100%", "powershell.exe", ""),
+
+            ("wow!", "cmd.exe", "!"), ("wow!", "pwsh.exe", ""), ("wow!", "powershell.exe", ""),
+            ("R&D ^(a),;=", "cmd.exe", ""), ("R&D ^(a),;=", "pwsh.exe", ""), ("R&D ^(a),;=", "powershell.exe", ""),
+
+            ("a=b", "fish.exe", "="), ("a=b", "nu.exe", "="), ("a-b", "fish.exe", ""),
+        ] {
+            let shim = AgentProgram { who: .Known(agent), path: "C:\\$folder\\a.cmd" }
+            let why = if sign.is_empty() { "" } else { "From $program, the .cmd of $title cannot start with $sign in its path." }
+            assert not_resumed_among(agent, [shim], program, true)? == why
+        }
+        // Command Prompt has no part in how an .exe starts.
+        for program in ["bash.exe", "zsh.exe", "sh.exe", "pwsh.exe", "powershell.exe", "cmd.exe"] {
+            let exe = AgentProgram { who: .Known(agent), path: "C:\\R&D^(a),;=!%USERNAME%\\a.exe" }
+            assert not_resumed_among(agent, [exe], program, true)? == ""
+        }
+        assert not_resumed_among(agent, [AgentProgram { who: .Known(agent), path: "C:\\a=b\\a.exe" }], "nu.exe", true)? == ""
+        assert not_resumed_among(agent, [AgentProgram { who: .Known(agent), path: "/R&D/a.cmd" }], "bash", false)? == ""
+    }
+}

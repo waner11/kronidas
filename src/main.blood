@@ -1171,14 +1171,22 @@ fn App.resume_sessions(mut app: App, now: u64) needs { DesktopSys, std.sys.Env, 
         .Network => app.model.notice = ["The session was not resumed: its folder is on the network."]
         .Gone => app.model.notice = [FOLDER_GONE]
         .Here(at) => {
+            let start = resume_start(chosen.agent, chosen.id, installed_agents([]), app.shells[0], std.os.target() is .Windows) catch {
+                NotResumed { why } => {
+                    app.model.notice = in_lines("The session was not resumed. $why", app.model.notice_letters())
+                    return
+                }
+            }
             let (_, pane) = app.model.ws.add_tab(.None)
-            app.start_pane(pane, 0, at, agent_home(chosen.agent is .Codex))
+            let more = agent_home(chosen.agent is .Codex)
+            for one in start.env { more.push(one.clone()) }
+            app.start_pane(pane, 0, at, more)
             let cwd = if app.model.pane(pane) is .Some(p) { app.model.panes[p].cwd.clone() } else { "" }
             match opened_in(app.running_index(pane) is .Some(_), cwd, at) {
                 .ThatFolder => {
-                    let kind: ShellKind = if app.model.pane(pane) is .Some(p) { app.model.panes[p].kind } else { .Other }
-                    let command = resume_command(chosen.agent, chosen.id, kind)
-                    app.resumed.push(Resumed { agent: .Known(chosen.agent), id: .Some(chosen.id), pane, folder: at, command, name: "", unsent: "", step: .Waiting { since: now } })
+                    // Not `now`: a slow folder of PATH can have held up the search for the agent.
+                    let since = std.sys.Clock.now()
+                    app.resumed.push(Resumed { agent: .Known(chosen.agent), id: .Some(chosen.id), pane, folder: at, command: start.command.clone(), name: "", unsent: "", step: .Waiting { since } })
                 }
                 .AnotherFolder => app.model.notice = [FOLDER_GONE]
                 // The pane says so itself.

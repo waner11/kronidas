@@ -43,16 +43,10 @@ test "who starts a task is read back from how it is saved" {
     for text in ["", "settings:", "Settings:x", "gemini", "Claude", "settings:${std.text.from_scalar(0xA0)}"] { assert starter_named(text) is .None }
 }
 
-test "the command holds nothing but the id" {
-    let kinds: [ShellKind] = [.PowerShell, .Bash, .Zsh, .Fish, .Sh, .Other]
-    for (agent, command) in [
-        (Agent.Claude, "claude --resume 0b9c1f52-7a3e-4d18-9c60-5f2e8a1b7d34"),
-        (Agent.Codex, "codex resume 0b9c1f52-7a3e-4d18-9c60-5f2e8a1b7d34"),
-    ] {
-        for kind in kinds { assert resume_command(agent, made_uuid(4)?, kind) == command }
-        // Without the setting, Command Prompt would run a program of the session's folder.
-        assert resume_command(agent, made_uuid(4)?, .CommandPrompt) == "\"%ComSpec%\" /d /c \"set NoDefaultCurrentDirectoryInExePath=1&$command\""
-    }
+test "a session is opened again with two words" {
+    let id = "0b9c1f52-7a3e-4d18-9c60-5f2e8a1b7d34"
+    assert Agent.Claude.resume_words(made_uuid(4)?) == ["--resume", id.clone()]
+    assert Agent.Codex.resume_words(made_uuid(4)?) == ["resume", id]
 }
 
 priv fn agent_file(agent: Agent, path: str, id: std.Uuid, changed: i64) -> AgentFile { AgentFile { agent, id, version: "", path: path.clone(), changed } }
