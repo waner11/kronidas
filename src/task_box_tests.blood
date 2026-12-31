@@ -436,7 +436,8 @@ test "the box follows the agents of the settings" {
 }
 
 test "the box says what an own agent cannot do" {
-    let claude = AgentProgram { who: .Known(.Claude), path: EXE }
+    // Its path has to be one that can be typed in every shell below.
+    let claude = AgentProgram { who: .Known(.Claude), path: "C:\\x\\claude.exe" }
     let enter = ui.engine.HOST_KEY_ENTER
     for (command, path, program, why) in [
         ("mine {task}", "", "cmd.exe", "mine was not found."),
@@ -457,6 +458,13 @@ test "the box says what an own agent cannot do" {
         nameless.write("trunk")
         assert nameless.lines().1 == "There is no branch \"trunk\"."
     }
+    // An agent that Kronidas knows says it too.
+    let spaced = TaskBox.new(TabId { raw: 1 }, "", starters_of([AgentProgram { who: .Known(.Claude), path: EXE }], "nu.exe"), .Some(.Known(.Claude)))
+    spaced.ready(repository_with(REFS, ["old"]))
+    spaced.write("Fix it")
+    let refused = "The command of Claude Code cannot be typed safely in nu.exe."
+    assert spaced.lines().1 == refused
+    assert press(mut spaced, enter) is .Stay && !spaced.making && spaced.said == refused
     // Without the word for it, the task has nowhere to go. That is known before anything is written.
     let opens = "Opens empty: Its command in the settings has no {task}."
     let chat = agent_of("mine --chat", OWN_EXE, true)

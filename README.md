@@ -294,10 +294,13 @@ that of the agent.
   types only names the variable, so no shell reads the text as a command.
 - Kronidas adds no option and no instruction. The agent works with your own settings and permissions.
   In a folder you have not trusted it can ask you first, and Kronidas does not answer for you.
-- On Windows Kronidas runs the file it found, by its path, so an alias or a function called `claude` or
-  `codex` does not count. On Linux and macOS, and in fish on Windows or a shell it does not know, it types
-  the name. On Linux and macOS, when the folder of the agent is not in `PATH`, that shell gets it at the
-  end of its `PATH`.
+- Kronidas starts the file it found, by its whole path, so an alias or a function called `claude` or
+  `codex` does not count. On Linux and macOS, when the folder of the agent is not in `PATH`, that shell
+  gets it at the end of its `PATH`, because the agent can need a program beside it.
+- In fish on Windows, or a shell Kronidas does not know, that path is typed without quotes, and on
+  Windows with `/`. So the agent starts only when the path has nothing but ASCII letters, digits and
+  `-_./:=`. With any other, such as one with a space, the box says why and Enter makes nothing: start
+  the task from another usual shell.
 - If you type or paste in the new tab before the agent starts, it is not started. It is not started
   either when the folder is gone, when your shell goes to another folder as it starts, when it shows no
   prompt in 30 seconds, or when your usual shell is WSL by the time the folder is ready. A notice says

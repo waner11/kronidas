@@ -65,9 +65,12 @@ test "a shell gets the folder of an agent that is not in PATH" {
         ("/usr/bin:/home/me/.local/bin", "/home/me/.local/bin/claude", ""), ("/usr/bin", "/usr/bin/claude", ""), ("", "/usr/local/bin/claude", "/usr/local/bin"),
     ] { assert path_to(path, file) == reach }
     let far = AgentProgram { who: .Known(.Claude), path: "/home/me/.local/bin/claude", reach: "/bin:/home/me/.local/bin" }
-    for (program, env) in [("bash", [("PATH", "/bin:/home/me/.local/bin"), (TASK_ENV, " fix")].to_vec()), ("nu", [("PATH", "/bin:/home/me/.local/bin")].to_vec())] {
+    for (program, command, env) in [
+        ("bash", "\"$$KRONIDAS_AGENT\" \"$$KRONIDAS_TASK\"", [(AGENT_ENV, "/home/me/.local/bin/claude"), ("PATH", "/bin:/home/me/.local/bin"), (TASK_ENV, " fix")].to_vec()),
+        ("nu", "/home/me/.local/bin/claude", [("PATH", "/bin:/home/me/.local/bin")].to_vec()),
+    ] {
         let start = AgentStart.of(AgentTask { program: far.clone(), task: "fix", unsent: "" }, shell_for(program), false)
-        assert start.command.starts_with("claude") && start.env == env
+        assert start.command == command && start.env == env
     }
 }
 
@@ -168,26 +171,29 @@ test "each shell gets a command without a word of the task" {
         }
 
         let name = agent.program()
-        for (program, command) in [
-            ("bash", "$name \"$$KRONIDAS_TASK\""), ("zsh", "$name \"$$KRONIDAS_TASK\""), ("fish", "$name \"$$KRONIDAS_TASK\""), ("sh", "$name \"$$KRONIDAS_TASK\""),
-            ("pwsh", "& { $$PSNativeCommandArgumentPassing = 'Standard'; $name $$env:KRONIDAS_TASK }"),
+        for (program, command, empty) in [
+            ("bash", "\"$$KRONIDAS_AGENT\" \"$$KRONIDAS_TASK\"", "\"$$KRONIDAS_AGENT\""),
+            ("zsh", "\"$$KRONIDAS_AGENT\" \"$$KRONIDAS_TASK\"", "\"$$KRONIDAS_AGENT\""),
+            ("fish", "\"$$KRONIDAS_AGENT\" \"$$KRONIDAS_TASK\"", "\"$$KRONIDAS_AGENT\""),
+            ("sh", "\"$$KRONIDAS_AGENT\" \"$$KRONIDAS_TASK\"", "\"$$KRONIDAS_AGENT\""),
+            ("pwsh", "& { $$PSNativeCommandArgumentPassing = 'Standard'; & $$env:KRONIDAS_AGENT $$env:KRONIDAS_TASK }", "& $$env:KRONIDAS_AGENT"),
         ] {
             let sent = agent_start(agent, "/my dir/$name", task, program, false)
-            assert sent.unsent == "" && sent.command == command && sent.env == [(TASK_ENV, " zq\"%x")]
-            let opened = agent_start(agent, "/my dir/$name.cmd", "", program, false)
-            assert opened.command == name && opened.env.is_empty()
+            assert sent.unsent == "" && sent.command == command && sent.env == [(AGENT_ENV, "/my dir/$name"), (TASK_ENV, " zq\"%x")]
+            let opened = agent_start(agent, "/my dir/$name", "", program, false)
+            assert opened.command == empty && opened.env == [(AGENT_ENV, "/my dir/$name")]
             for start in [sent, opened] { typed.push(start.command.clone()) }
         }
 
         for program in ["nu.exe", "fish.exe"] {
-            for path in [EXE, SHIM] {
+            for (path, typed_path) in [("C:\\x\\$name.exe", "C:/x/$name.exe"), ("C:\\x\\$name.cmd", "C:/x/$name.cmd")] {
                 let start = agent_start(agent, path, task, program, true)
-                assert start.command == name && start.env == [("NoDefaultCurrentDirectoryInExePath", "1")]
+                assert start.command == typed_path && start.env == [("NoDefaultCurrentDirectoryInExePath", "1")]
             }
         }
         for program in ["nu", "cmd", "powershell"] {
-            let start = agent_start(agent, "/my dir/$name.cmd", task, program, false)
-            assert start.command == name && start.env.is_empty()
+            let start = agent_start(agent, "/opt/$name.cmd", task, program, false)
+            assert start.command == "/opt/$name.cmd" && start.env.is_empty()
         }
     }
     for command in typed { assert !command.contains("zq") && !command.contains("my dir") }
@@ -367,6 +373,15 @@ test "a shell starts the file that was found, not one of the repository with its
                 assert start.command.contains("$$KRONIDAS_AGENT\" \"run\"") || start.command.contains("& $$env:KRONIDAS_AGENT \"run\"")
                 assert start.env.any({ one => one.0 == AGENT_ENV && one.1 == "/usr/bin/mine" })
             }
+            for (agent, path) in [(Agent.Claude, "/usr/bin/claude"), (Agent.Codex, "/usr/bin/codex")] {
+                let known = agent_start(agent, path, task, program, false)
+                if program == "nu" {
+                    assert known.command == path
+                } else {
+                    assert known.command.contains(AGENT_ENV) && !known.command.contains(agent.program())
+                    assert known.env.any({ one => one.0 == AGENT_ENV && one.1 == path })
+                }
+            }
         }
     }
 }
@@ -425,8 +440,18 @@ test "an own agent that cannot start says why" {
         ("a \"gpt 5\"", OWN_SHIM, "cmd.exe", true, ""),
         ("a \"gpt 5\"", "/my tools/a.cmd", "bash", false, ""),
     ] { assert cannot_start(agent_of(command, path, windows), shell_for(program), windows) == why }
-    for program in ["nu.exe", "bash.exe"] {
-        assert cannot_start(AgentProgram { who: .Known(.Codex), path: SHIM }, shell_for(program), true) == ""
+    for agent in [Agent.Claude, Agent.Codex] {
+        for (program, windows, known) in [
+            ("nu.exe", true, false), ("fish.exe", true, false), ("nu", false, false), ("cmd", false, false), ("powershell", false, false),
+            ("pwsh.exe", true, true), ("powershell.exe", true, true), ("cmd.exe", true, true), ("bash.exe", true, true), ("zsh.exe", true, true), ("sh.exe", true, true),
+            ("bash", false, true), ("zsh", false, true), ("fish", false, true), ("sh", false, true), ("pwsh", false, true),
+        ] {
+            let root = if windows { "C:\\" } else { "/" }
+            for (rest, bare) in [("my dir/a", false), ("ñ/a", false), ("x/a.cmd", true)] {
+                let why = if known || bare { "" } else { "The command of ${agent.title()} cannot be typed safely in $program." }
+                assert cannot_start(AgentProgram { who: .Known(agent), path: "$root$rest" }, shell_for(program), windows) == why
+            }
+        }
     }
 }
 
@@ -443,7 +468,7 @@ test "a task that git made says why its agent does not start" {
         ("mine \"gpt 5\"", "C:\\my dir\\mine.cmd", "bash.exe", "From bash.exe, a .cmd in a folder with a space cannot take an option that is empty or has a space."),
         ("mine \"gpt 5\"", "C:\\my dir\\mine.cmd", "pwsh.exe", ""),
     ] { assert not_started_why(agent_of(command, path, true), shell_for(program), true) == why }
-    assert not_started_why(AgentProgram { who: .Known(.Codex), path: SHIM }, shell_for("nu.exe"), true) == ""
+    assert not_started_why(AgentProgram { who: .Known(.Codex), path: SHIM }, shell_for("nu.exe"), true) == "The command of Codex cannot be typed safely in nu.exe."
 }
 
 test "an agent whose file is codex gets the home of Codex" {
