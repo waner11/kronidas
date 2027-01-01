@@ -2,7 +2,7 @@
 /// git, files and the sessions of agents have others.
 namespace kronidas
 
-pub const VERSION: str = "0.1.0"
+pub const VERSION: str = "0.2.0"
 
 pub const FONT_PT: f32 = 14.0
 pub const FONT_MIN: f32 = 8.0

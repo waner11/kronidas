@@ -1,7 +1,7 @@
 /// Kronidas: a light, cross-platform terminal with vertical and horizontal tabs, groups and splits.
 Package {
     name: "kronidas"
-    version: "0.1.0"
+    version: "0.2.0"
     toolchain: "0.0.24"
     entry: "kronidas.main"
     ffi: Ffi {
