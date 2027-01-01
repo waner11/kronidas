@@ -7,7 +7,7 @@ A light terminal with vertical and horizontal tabs, tab groups and split panes, 
 
 ![Kronidas with grouped tabs, split panes, command blocks and the state of each program](docs/kronidas.png)
 
-> **Status: 0.1, early.** It runs on Windows x64 and on Linux x86-64, under X11 and Wayland. Linux
+> **Status: early.** It runs on Windows x64 and on Linux x86-64, under X11 and Wayland. Linux
 > has only been tried on Ubuntu 24.04 in a container without a graphics card. The Blood code compiles
 > for macOS, but nobody has linked or run it there yet.
 
@@ -93,8 +93,8 @@ curl -fsSL https://raw.githubusercontent.com/waner11/kronidas/main/install.sh | 
 Your settings and your session, `settings.toml` and `session.json`, stay.
 
 You can also download the [latest release](https://github.com/waner11/kronidas/releases/latest): take
-`kronidas-windows-x64.zip` or `kronidas-linux-x64.tar.gz` from *Assets*. Its page says what works, what
-does not yet and what you need.
+`kronidas-windows-x64.zip` or `kronidas-linux-x64.tar.gz` from *Assets*. Its page says what has changed
+since the one before.
 
 On Windows you can also install it with [Scoop](https://scoop.sh), which puts it in the Start menu and in
 `PATH`, and needs git for the first line:
@@ -116,8 +116,8 @@ scoop install kronidas/kronidas
 - Linux: it is built on Ubuntu 24.04 and needs a system about as new, a monospaced font and a Vulkan
   driver (`mesa-vulkan-drivers` on Ubuntu). Keep `libwgpu_native.so` beside `kronidas`.
 
-This page describes the latest code, which has more than the release: 0.1.0 does not have
-[new tasks](#new-tasks) or anything about [worktrees](#worktrees). To try them, open the latest green run of
+This page describes the latest code, which can have more than the latest release. To try what is not in the
+release yet, open the latest green run of
 [Build](https://github.com/waner11/kronidas/actions/workflows/build.yml?query=branch%3Amain+is%3Asuccess)
 and take the same files from *Artifacts*. GitHub asks you to sign in for that and keeps them for 90 days.
 

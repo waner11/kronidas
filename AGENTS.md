@@ -7,15 +7,29 @@ does.
   `blood build --release kronidas.main -o kronidas.exe` and use the window. Tests do not cover drawing or
   real shells.
 - `.github/workflows/build.yml` repeats the check, tests and release build on Windows and Linux, then
-  `tools/smoke.*` opens the packaged program and runs a command in it. Every run also makes
-  `SHA256SUMS.txt` with the sums of both packages. The run then installs both packages with `install.ps1`
-  and `install.sh`, and a release waits for that. For a pushed tag `v*`, `tools/release.sh` then makes
-  a draft release with those files and the text in `tools/release.md`; a person publishes it. The tag
-  has to be the version in `package.blood` and in `VERSION` of `src/main.blood`, so change both
-  together. Lint is left out because its accepted warnings make it fail. Update the versions and SHA-256
-  sums there when Blood is upgraded.
-- `bucket/kronidas.json` is what Scoop installs. Once a release is published, not before, change its version,
-  its address and its sum, which is in the `SHA256SUMS.txt` of that release. Scoop reads it from `main`.
+  `tools/smoke.*` opens the packaged program and runs a command in it. It also asks each packaged program
+  for its version and runs `tools/release_tests.sh`. Every run also makes `SHA256SUMS.txt` with the sums of
+  both packages. The run then installs both packages with `install.ps1` and `install.sh`, and a release waits
+  for that. `release.yml` calls this workflow. Lint is left out because its accepted warnings make it fail.
+  What it downloads is in `tools/downloads.sh`: update the versions and SHA-256 sums there when Blood is
+  upgraded. They stay out of `build.yml` so that finishing a version gets those of its own commit.
+- A version comes out with `gh workflow run release.yml -f version=0.2.0`, from `main`, and nothing else.
+  Only the owner gives that order, and it stops for anybody else: never start it without `-f try=true` unless
+  they asked for that version.
+  It checks the order, makes the commit with the number, runs the Build on that commit, pushes that commit to
+  `main` together with its tag, publishes the release and then changes the Scoop file. It writes the number,
+  so nobody changes it by hand in `package.blood` or `VERSION` of `src/main.blood`. With `-f try=true` it
+  does all but push and publish, and a pull request that changes `build.yml`, `release.yml`, `tools/release*`
+  or `bucket/` runs that by itself. If it stops after the tag, its job `report` says what is left, and
+  `-f finish=true` with the same number ends it: it builds the commit of the tag again and skips what is
+  done. It publishes with `tools/release.sh` of today's `main`, so a fix to how it publishes can go in first.
+  When a newer version has come out, there is nothing to finish. The rules are in `tools/release.sh`, which
+  writes to GitHub only with `PUBLISH=true`. Never set that outside the workflow or `tools/release_tests.sh`,
+  which tries the rules with a made-up `gh`. The release lists the titles of the merged pull requests, so
+  write them for the people who use Kronidas. No person looks at the window before people get the version:
+  the smoke test runs a command in it and does not check what it draws.
+- `bucket/kronidas.json` is what Scoop installs. `release.yml` changes it after each release; nobody changes
+  its version, address or sum by hand. Scoop reads it from `main`.
 - `install.ps1` and `install.sh` are run by people straight from `main`, so a change is live when it is
   merged and has to work with the latest published release too. They know the name of each package, its
   one top folder and `SHA256SUMS.txt`: change them together. When the Linux program needs another library,
@@ -24,7 +38,7 @@ does.
   take the packages from `KRONIDAS_INSTALL_FROM`. Only the Build workflow runs the first one with `-Real`.
 - On Windows, `vendor/conpty/conpty.lib` puts Microsoft's newer console under Blood's `pty`, and
   `src/conpty.c` falls back to the one in Windows. To upgrade it, take the `.lib` from the same package
-  as the version in `build.yml`, and update `THIRD_PARTY.md`. Try it with and without the two files.
+  as the version in `tools/downloads.sh`, and update `THIRD_PARTY.md`. Try it with and without the two files.
 - The logo is drawn by `tools/icon.py`, which writes the three files in `assets`; do not edit them by hand.
   Blood refuses a `.res` in `ld_flags`, so `src/icon.c` asks the linker for it. Linux and macOS get no icon,
   because Blood has no way to set one there.

@@ -1,0 +1,184 @@
+# Publishes a version of Kronidas with one order, given from main by the owner of the repository:
+#   gh workflow run release.yml -f version=0.2.0
+# It checks the order, builds and tests the commit that will get the tag, pushes that commit to main together
+# with the tag, publishes the release and then changes the Scoop file. Nothing is pushed before the build.
+#   -f try=true     does all of that but push and publish, from any branch and by anybody who can start it
+#   -f finish=true  ends a version that stopped after its tag, with the same number
+# A pull request that changes the release only tries it. The rules are in tools/release.sh.
+name: Release
+run-name: >-
+  ${{ github.event_name == 'pull_request' && 'Try a release'
+  || format('{0} {1}', inputs.try && 'Try' || inputs.finish && 'Finish' || 'Publish', inputs.version) }}
+
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: The number of the version, such as 0.2.0
+        type: string
+        required: true
+      try:
+        description: Do everything but push and publish
+        type: boolean
+        default: false
+      finish:
+        description: End a version that stopped after its tag
+        type: boolean
+        default: false
+  pull_request:
+    paths:
+      - .github/workflows/build.yml
+      - .github/workflows/release.yml
+      - tools/release*
+      - bucket/**
+
+permissions:
+  contents: read
+
+# build.yml has a group of its own, made with the name of this workflow. If both were the same, GitHub would
+# stop the run as a deadlock, and it ignores capitals.
+concurrency:
+  group: >-
+    ${{ (github.event_name == 'pull_request' || inputs.try) && format('try-a-release-{0}', github.ref)
+    || 'publish-a-release' }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  check:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    outputs:
+      version: ${{ steps.check.outputs.version }}
+      commit: ${{ steps.check.outputs.commit }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Check the order
+        id: check
+        env:
+          GH_REPO: ${{ github.repository }}
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ inputs.version }}
+          FINISH: ${{ inputs.finish }}
+          # Without the branch, so that an order from another one fails here and says why.
+          REAL: ${{ github.event_name == 'workflow_dispatch' && !inputs.try }}
+        run: |
+          if [ "$GITHUB_EVENT_NAME" = pull_request ]; then VERSION=$(tools/release.sh next); fi
+          tools/release.sh check "$VERSION"
+
+  build:
+    needs: check
+    uses: ./.github/workflows/build.yml
+    with:
+      version: ${{ needs.check.outputs.version }}
+      commit: ${{ needs.check.outputs.commit }}
+
+  try:
+    needs: [check, build]
+    if: github.event_name == 'pull_request' || inputs.try
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      pull-requests: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          path: packages
+          merge-multiple: true
+          skip-decompress: true # or it unpacks the Windows package
+
+      - name: Try to publish
+        env:
+          GH_REPO: ${{ github.repository }}
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ needs.check.outputs.version }}
+          COMMIT: ${{ needs.check.outputs.commit }}
+        run: tools/release.sh publish "$VERSION" "$COMMIT" packages
+
+      - name: Try to change the Scoop file
+        env:
+          GH_REPO: ${{ github.repository }}
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ needs.check.outputs.version }}
+        run: tools/release.sh scoop "$VERSION" packages
+
+  # The jobs that write name the event, because in a pull request inputs.try is empty and !inputs.try is true.
+  publish:
+    needs: [check, build]
+    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && !inputs.try
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: write
+      pull-requests: read
+    steps:
+      # Only this job and scoop keep the token in the checkout, for their git push.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          path: packages
+          merge-multiple: true
+          skip-decompress: true # or it unpacks the Windows package
+
+      - name: Publish the version
+        env:
+          GH_REPO: ${{ github.repository }}
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ needs.check.outputs.version }}
+          COMMIT: ${{ needs.check.outputs.commit }}
+          PUBLISH: true
+        run: tools/release.sh publish "$VERSION" "$COMMIT" packages
+
+  scoop:
+    needs: [check, publish]
+    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && !inputs.try
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Change the Scoop file
+        env:
+          GH_REPO: ${{ github.repository }}
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ needs.check.outputs.version }}
+          PUBLISH: true
+        run: tools/release.sh scoop "$VERSION"
+
+  # A job of its own, because a runner that dies cannot say what is left.
+  report:
+    needs: [check, build, publish, scoop]
+    if: >-
+      always() && needs.check.result == 'success' &&
+      github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && !inputs.try
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Say what is done and what is left
+        env:
+          GH_REPO: ${{ github.repository }}
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ needs.check.outputs.version }}
+        run: tools/release.sh report "$VERSION"
