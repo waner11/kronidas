@@ -1,32 +1,43 @@
 # Kronidas and Warp, measured
 
-Measured on December 26, 2026 with [`tools/bench.ps1`](../tools/bench.ps1). Each number is the median of
-three rounds, taken in turns. This is one Windows laptop, so expect other numbers on yours; the script
+Kronidas 0.2.0, as published, measured on January 1, 2027. Each number is the median of five rounds, taken in
+turns. This is one Windows laptop, so expect other numbers on yours; [`tools/bench.ps1`](../tools/bench.ps1)
 is there so you can check.
 
-The program was called Trama when it was measured.
-
-Kronidas's three output rows and its size are from December 28, 2026, after it got
-[a newer console](#why-output-got-faster). Warp was not measured again that day.
-
-| | Kronidas 0.1 | Warp 2026.11.18 | |
+| | Kronidas 0.2.0 | Warp 2026.11.18 | |
 |---|---:|---:|---|
-| Memory, one tab | **94 MB** | 423 MB | 4.5 times less |
+| Memory, one tab | **95 MB** | 423 MB | 4.5 times less |
 | Graphics memory, one tab | **74 MB** | 286 MB | 3.9 times less |
-| Memory after 60 MB of output | **107 MB** | 457 MB | 4.3 times less |
-| CPU while idle, of one core | **0.36 %** | 1.06 % | 2.9 times less |
-| Window created | **145 ms** | 287 ms | 2.0 times sooner |
-| Shell started | **112 ms** | 885 ms | 7.9 times sooner |
-| Size on disk | **5 MB** | 400 MB | about 80 times less |
-| Output, plain text | **89 MB/s** | 54 MB/s | 1.6 times faster |
-| Output, colored text | **71 MB/s** | 55 MB/s | 1.3 times faster |
-| CPU spent on that output | **0.8 s** | 2.2 s | 2.8 times less |
+| Memory after 60 MB of output | **108 MB** | 457 MB | 4.2 times less |
+| CPU while idle, of one core | **0.39 %** | 0.93 % | 2.4 times less |
+| Window created | **146 ms** | 286 ms | 2.0 times sooner |
+| Shell started | **121 ms** | 875 ms | 7.2 times sooner |
+| Size on disk | **6.5 MB** | 400 MB | about 60 times less |
+| Output, plain text | 56 MB/s | 54 MB/s | [varies a lot](#output-varies-a-lot) |
+| Output, colored text | 59 MB/s | 55 MB/s | [varies a lot](#output-varies-a-lot) |
+| CPU spent on that output | **0.7 s** | 2.0 s | 2.9 times less |
 
-Kronidas is much lighter, and takes in long output faster.
+Kronidas is much lighter and starts sooner. It is not reliably faster at long output.
 
-## Why output got faster
+## Output varies a lot
 
-On December 26 Kronidas took in 17 MB/s and spent 3.5 seconds of CPU on it. Two things held it back, and
+Every other number hardly moved from round to round. The speed of output in Kronidas did, and that of Warp
+did not. These are all the rounds in MB/s, from slowest to fastest, with the same 124 columns of text:
+
+| | Kronidas 0.2.0 | Warp 2026.11.18 |
+|---|---|---|
+| Plain, external screen at 100 % | 47.8, 52.8, **56.0**, 75.8, 90.6 | 53.5, 53.6, **53.7**, 53.9, 55.0 |
+| Plain, laptop screen at 150 % | 28.1, 29.8, **31.4**, 32.3, 87.0 | 52.8, 53.6, **54.0**, 54.0, 54.3 |
+| Colored, external screen at 100 % | 53.5, 55.1, **58.7**, 61.6, 72.8 | 52.0, 53.8, **54.7**, 54.7, 55.7 |
+| Colored, laptop screen at 150 % | 29.2, 36.7, **63.2**, 69.8, 74.6 | 53.1, 53.6, **53.7**, 54.6, 55.2 |
+
+So on the external screen both are about as fast, and on the laptop screen Kronidas was slower with plain
+text in four rounds of five. The reason is not known yet. This page used to say that Kronidas 0.1 was 1.6
+times faster with plain text. That came from three rounds, too few for a number that moves this much.
+
+## Why output got faster in 0.1
+
+This is from December 2026, before the first release. On December 26 Kronidas took in 17 MB/s and spent 3.5 seconds of CPU on it. Two things held it back, and
 neither was enough alone. These are single runs in a smaller window, of 72 x 26 characters:
 
 | Plain text | Console in Windows | Microsoft's newer console |
@@ -44,41 +55,65 @@ seconds, much as it had two days earlier. Between the two, memory went from 99 t
 
 ## What was compared
 
-- Windows 11 (build 26300), Intel Core Ultra 9 275HX, 32 GB, 2560 x 1600, plugged in, Balanced power plan.
-- Kronidas at commit `9455930`, and for the rows of December 28 the version that brought the newer console, both
-  built with `--release`. Warp v0.2026.11.18.08.17.stable_01.
-- One window of 1280 x 800 pixels with one tab running PowerShell 7.7.1, in front and focused. The fonts
-  differ, so Kronidas showed 124 x 40 characters and Warp 124 x 47. On December 28 the screen was at 150 %, so
-  the window was 1920 x 1200, with the same 124 x 40 characters.
+- Windows 11 (build 26300), Intel Core Ultra 9 275HX, 32 GB, plugged in, Balanced power plan.
+- Kronidas 0.2.0, the Windows package of its release. Warp v0.2026.11.18.08.17.stable_01.
+- One window of 1280 x 800 pixels with one tab running PowerShell 7.7.1, in front and focused, on an external
+  screen of 3440 x 1440 at 100 %. The rounds on the laptop screen, 2560 x 1600 at 150 %, had a window of the
+  same size at that scale, and only their output is used here.
+- The fonts differ, so Kronidas showed 124 x 40 characters and Warp 124 x 44. Warp also showed a bar that
+  asks to update it, which takes some of its rows.
 - Kronidas had its usual settings. Warp was signed in, with AI features off, vertical tabs and a theme with a
   background picture. It started from a clean session, so it had no old tabs to bring back.
+- A round began only when the computer was quiet, and counted only with the window in front, 124 columns and
+  fewer than 2 of the 24 cores busy on average. Rounds taken while a game or a build was running were thrown
+  away.
 
 Warp does more than Kronidas, such as its AI features, its shared drive and its code editor. Part of the
 difference is the cost of that.
 
 ## What each number means
 
-- **Memory** is the private working set, the number Task Manager shows, 12 seconds after starting. It adds
+- **Memory** is the private working set, the number Task Manager shows, about 12 seconds after starting. It adds
   up the terminal and its helpers, console hosts included. Shells are left out.
 - **Graphics memory** is dedicated plus shared, as Windows counts it for those same processes.
 - **CPU** is counted in processor cycles and given as time on one core at its base speed. Idle is ten
   seconds without touching anything.
 - **Window created** is when the window exists, not when it is first drawn. **Shell started** is when the
   PowerShell process begins, not when its prompt is ready.
+- **Size on disk** is the unpacked package of Kronidas and the folder where Warp is installed.
 - **Output** is how fast a program could write 30 MB of each text. It includes the Windows console, and the
   terminal may still be drawing the last of it when the clock stops.
 
+MB is 1,048,576 bytes, as in Task Manager.
+
 Not measured: typing delay, scrolling smoothness, battery use, many tabs, and Linux.
+
+## What changed in the method
+
+Since the numbers of 0.1:
+
+- Five rounds instead of three, and only on a quiet computer.
+- The script sets the size of the window twice, because a window that opens on a screen of another scale
+  shrinks when it is moved. Then it brings the window to the front.
+- It used to type a path, and stopped on keyboards where the backslash needs a modifier. For the numbers of
+  this page, a copy of it typed one word, the name of a script left for that time in a folder of `PATH`. Adding
+  a folder to `PATH` only for the program does not reach Warp, which takes `PATH` from the registry.
+- So that nobody has to do that, `tools/bench.ps1` now types `cd`, `cd kronidasbench` and `pwsh run.ps1`. The
+  output comes from a second PowerShell inside the first one, and its start is not in the speed. This way was
+  tried with Kronidas and not yet with Warp.
 
 ## Run it
 
-Close the terminal first, then, in PowerShell 7:
+Close the terminal first, and games, builds and anything else that keeps the computer busy. Then, in
+PowerShell 7:
 
 ```powershell
-tools/bench.ps1 kronidas.exe
-tools/bench.ps1 "C:\Program Files\Warp\warp.exe"
+tools/bench.ps1 kronidas.exe -Rounds 5
+tools/bench.ps1 "C:\Program Files\Warp\warp.exe" -Rounds 5
 ```
 
-The script opens the terminal, types one command into it and closes it, three times. The terminal has to
-start with a single PowerShell 7 tab. Warp brings back earlier tabs; `-Before` takes a script block that
-runs ahead of every round, where you can put its session back to a clean one. Keep a copy of yours.
+The script opens the terminal, types three short lines into it and closes it, as many times as you say. It
+keeps its files in `kronidasbench` in your home folder and deletes them at the end. Do not touch the computer
+meanwhile, and leave out any round where `Focused` is not `True`. The terminal has to start with a single
+PowerShell 7 tab. Warp brings back earlier tabs; `-Before` takes a script block that runs ahead of every round,
+where you can put its session back to a clean one. Keep a copy of yours.

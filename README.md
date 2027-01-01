@@ -50,10 +50,10 @@ With one PowerShell tab open on Windows, next to Warp on the same laptop:
 
 | | Kronidas | Warp |
 |---|---:|---:|
-| Memory | **94 MB** | 423 MB |
-| CPU while idle, of one core | **0.36 %** | 1.06 % |
-| Size on disk | **5 MB** | 400 MB |
-| Printing a lot of text | **89 MB/s** | 54 MB/s |
+| Memory | **95 MB** | 423 MB |
+| CPU while idle, of one core | **0.39 %** | 0.93 % |
+| Size on disk | **6.5 MB** | 400 MB |
+| Time until the shell starts | **121 ms** | 875 ms |
 
 [All the numbers](docs/benchmarks.md), how they were taken and how to repeat them.
 
