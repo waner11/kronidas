@@ -303,7 +303,8 @@ if ([Microsoft.Win32.Registry]::CurrentUser.GetValue('Mark') -cne '$($c.Id)') {
         $p
     }
 
-    # A console that stands in the folder, so that Windows neither renames nor deletes it.
+    # A console that stands in the folder, so that Windows neither renames nor deletes it. It holds the folder before it
+    # writes its first text. A rename that is tried earlier can leave it there without holding the folder.
     function Start-ConsoleInFolder($c) {
         $start = New-Start $c "$env:SystemRoot\System32\cmd.exe"
         $start.Arguments = '/k'
@@ -312,7 +313,18 @@ if ([Microsoft.Win32.Registry]::CurrentUser.GetValue('Mark') -cne '$($c.Id)') {
         $start.RedirectStandardInput = $start.RedirectStandardOutput = $true
         $p = [Diagnostics.Process]::Start($start)
         $null = $c.Started.Add($p)
-        $p
+        $read = $p.StandardOutput.ReadAsync((New-Object char[] 1), 0, 1)
+        if (!$read.Wait(10000) -or !$read.Result) {
+            $end = if ($p.WaitForExit(1000)) { "it ended with exit code $($p.ExitCode)" } else { 'it is still running' }
+            throw "expected text from the console in the folder, got none: $end"
+        }
+        try { [IO.Directory]::Move($c.Folder, "$($c.Folder).moved") }
+        catch {
+            if ($_.Exception.GetBaseException().HResult -eq 0x80070020) { return $p } # it is in use
+            throw
+        }
+        [IO.Directory]::Move("$($c.Folder).moved", $c.Folder)
+        throw 'expected the console to hold the folder, but Windows renamed it'
     }
 
     function Stop-Kronidas($Process) {
