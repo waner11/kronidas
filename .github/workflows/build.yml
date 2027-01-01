@@ -32,12 +32,6 @@ defaults:
   run:
     shell: bash
 
-env:
-  BLOOD: https://github.com/anomalyco/blood/releases/download/v0.0.24
-  WGPU: https://github.com/gfx-rs/wgpu-native/releases/download/v29.0.1.1
-  CONSOLE: https://www.nuget.org/api/v2/package/Microsoft.Windows.Console.ConPTY/1.25.261218001
-  CONSOLE_NOTICE: https://raw.githubusercontent.com/microsoft/terminal/v1.25.3521.0/NOTICE.md
-
 jobs:
   windows:
     runs-on: windows-2025
@@ -56,20 +50,22 @@ jobs:
 
       - name: Install Blood
         run: |
+          . tools/downloads.sh
           cd "$RUNNER_TEMP"
-          curl -fsSL --retry 3 -o blood.zip "$BLOOD/blood-0.0.24-windows-x86_64.zip"
-          echo "4ccd1918b849cb54553112a2b00e8241a4e9b2b5f195dd6adef20937a86e1ab2 *blood.zip" | sha256sum -c
+          curl -fsSL --retry 3 -o blood.zip "$blood-windows-x86_64.zip"
+          echo "$blood_windows_sum *blood.zip" | sha256sum -c
           7z x -bso0 -oblood blood.zip
           cygpath -w "$PWD/blood/bin" >> "$GITHUB_PATH"
 
       - name: Get Microsoft's console
         run: |
+          . tools/downloads.sh
           cd "$RUNNER_TEMP"
-          curl -fsSL --retry 3 -o console.zip "$CONSOLE"
-          curl -fsSL --retry 3 -o console-notice.md "$CONSOLE_NOTICE"
-          sha256sum -c <<'SUMS'
-          86e2d70f26646b6d717471d31d3c66651de9c2d96fd3e893a798e1682c9054ed *console.zip
-          e7fbaadee6ab20c28b87730a510ee5f5815d8fb4bd88d1d54d282dc2a74c0726 *console-notice.md
+          curl -fsSL --retry 3 -o console.zip "$console"
+          curl -fsSL --retry 3 -o console-notice.md "$console_notice"
+          sha256sum -c <<SUMS
+          $console_sum *console.zip
+          $console_notice_sum *console-notice.md
           SUMS
           7z x -bso0 -oconsole console.zip
           # The program is linked against the copy in the repository, so both must be the same version.
@@ -134,12 +130,13 @@ jobs:
 
       - name: Install Blood and wgpu-native
         run: |
+          . tools/downloads.sh
           cd "$RUNNER_TEMP"
-          curl -fsSL --retry 3 -o blood.tar.gz "$BLOOD/blood-0.0.24-linux-x86_64.tar.gz"
-          curl -fsSL --retry 3 -o wgpu.zip "$WGPU/wgpu-linux-x86_64-release.zip"
-          sha256sum -c <<'SUMS'
-          e17a873659d8efbc8b772a50fdfda5d4caa34918f03d69b7bbc519028aceda94  blood.tar.gz
-          95a4d90c071005a98d03eab348beaa6b07e16eb00d1dcdb9f8348f75eb97ec5a  wgpu.zip
+          curl -fsSL --retry 3 -o blood.tar.gz "$blood-linux-x86_64.tar.gz"
+          curl -fsSL --retry 3 -o wgpu.zip "$wgpu/wgpu-linux-x86_64-release.zip"
+          sha256sum -c <<SUMS
+          $blood_linux_sum  blood.tar.gz
+          $wgpu_sum  wgpu.zip
           SUMS
           mkdir blood && tar -xzf blood.tar.gz -C blood
           unzip -q wgpu.zip -d wgpu

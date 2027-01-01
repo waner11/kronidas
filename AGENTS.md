@@ -11,9 +11,11 @@ does.
   for its version and runs `tools/release_tests.sh`. Every run also makes `SHA256SUMS.txt` with the sums of
   both packages. The run then installs both packages with `install.ps1` and `install.sh`, and a release waits
   for that. `release.yml` calls this workflow. Lint is left out because its accepted warnings make it fail.
-  Update the versions and SHA-256 sums there when Blood is upgraded.
+  What it downloads is in `tools/downloads.sh`: update the versions and SHA-256 sums there when Blood is
+  upgraded. They stay out of `build.yml` so that finishing a version gets those of its own commit.
 - A version comes out with `gh workflow run release.yml -f version=0.2.0`, from `main`, and nothing else.
-  Only the owner gives that order: never start it without `-f try=true` unless they asked for that version.
+  Only the owner gives that order, and it stops for anybody else: never start it without `-f try=true` unless
+  they asked for that version.
   It checks the order, makes the commit with the number, runs the Build on that commit, pushes that commit to
   `main` together with its tag, publishes the release and then changes the Scoop file. It writes the number,
   so nobody changes it by hand in `package.blood` or `VERSION` of `src/main.blood`. With `-f try=true` it
@@ -36,7 +38,7 @@ does.
   take the packages from `KRONIDAS_INSTALL_FROM`. Only the Build workflow runs the first one with `-Real`.
 - On Windows, `vendor/conpty/conpty.lib` puts Microsoft's newer console under Blood's `pty`, and
   `src/conpty.c` falls back to the one in Windows. To upgrade it, take the `.lib` from the same package
-  as the version in `build.yml`, and update `THIRD_PARTY.md`. Try it with and without the two files.
+  as the version in `tools/downloads.sh`, and update `THIRD_PARTY.md`. Try it with and without the two files.
 - The logo is drawn by `tools/icon.py`, which writes the three files in `assets`; do not edit them by hand.
   Blood refuses a `.res` in `ld_flags`, so `src/icon.c` asks the linker for it. Linux and macOS get no icon,
   because Blood has no way to set one there.

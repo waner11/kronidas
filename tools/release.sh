@@ -4,7 +4,8 @@
 #
 #   next                           Prints the last version with its last part plus one.
 #   check VERSION                  Stops a wrong order, and writes the version and its commit to GITHUB_OUTPUT.
-#                                  REAL=true: the order is not a try. FINISH=true: it ends an older one.
+#                                  REAL=true: the order is not a try, so only the owner of the repository can
+#                                  give it. FINISH=true: it ends an older one.
 #   commit VERSION COMMIT          Leaves the checkout at the commit of the version, which has to be COMMIT.
 #   says PROGRAM                   Stops unless PROGRAM --version prints the number of package.blood.
 #   publish VERSION COMMIT FOLDER  Pushes the commit and its tag, and publishes the packages in FOLDER.
@@ -154,7 +155,7 @@ next() {
 
 check() {
   given $# VERSION
-  variables GITHUB_SHA GITHUB_REF GITHUB_OUTPUT GH_REPO
+  variables GITHUB_SHA GITHUB_REF GITHUB_OUTPUT GITHUB_REPOSITORY_OWNER GITHUB_TRIGGERING_ACTOR GH_REPO
   local version=$1 real=no finish=no commit last
   a_version "$version"
   if is_true REAL; then real=yes; fi
@@ -166,6 +167,9 @@ check() {
 
   [ "$real" = no ] || [ "$GITHUB_REF" = refs/heads/main ] ||
     fail "a version comes out only from main, and this order is from $GITHUB_REF"
+  # Everybody who can write to the repository can start the workflow.
+  [ "$real" = no ] || [ "$GITHUB_TRIGGERING_ACTOR" = "$GITHUB_REPOSITORY_OWNER" ] ||
+    fail "only the owner, $GITHUB_REPOSITORY_OWNER, gives this order, and it is from $GITHUB_TRIGGERING_ACTOR"
   if [ "$finish" = yes ]; then
     [ -n "$commit" ] || fail "there is no tag v$version, so there is nothing to finish"
     git fetch -q origin refs/heads/main "refs/tags/v$version" || fail "origin did not answer"
@@ -235,8 +239,8 @@ write_text() {
   [ -n "$previous" ] || fail "no release came out before $version, so its changes are not known"
 
   commits=$(git rev-list --reverse "refs/tags/v$previous..$commit") || fail "the checkout does not have what came after v$previous"
-  pulls=$(gh pr list --repo "$GH_REPO" --state merged --base main --limit 1000 --json number,title,mergeCommit \
-    --jq '.[] | "\(.mergeCommit.oid) \(.title) (#\(.number))"') || fail "GitHub did not list the pull requests"
+  pulls=$(gh api --paginate "repos/$GH_REPO/pulls?state=closed&base=main&per_page=100" \
+    --jq '.[] | select(.merged_at) | "\(.merge_commit_sha) \(.title) (#\(.number))"') || fail "GitHub did not list the pull requests"
   while read -r one title; do
     if [ -n "$one" ]; then titles[$one]=$title; fi
   done <<< "$pulls"
@@ -316,7 +320,13 @@ publish() {
     gh api --method DELETE "repos/$GH_REPO/releases/$id" ||
       fail "the draft $id was not deleted, and the release was not made; $(to_finish "$version")"
   done
-  "${create[@]}" || fail "main has $version and its tag, but the release was not made; $(to_finish "$version")"
+  if ! "${create[@]}"; then
+    echo "gh release create ended with an error"
+    # Its answer can be lost too, after the release came out.
+    releases=$(list_releases) || fail "GitHub did not answer after the release, which may be out; $(to_finish "$version")"
+    find_release "$version"
+    [ "$published" = yes ] || fail "main has $version and its tag, but the release was not made; $(to_finish "$version")"
+  fi
 }
 
 # Puts in $sum the sum of the Windows package in that SHA256SUMS.txt.
@@ -325,18 +335,28 @@ read_sum() {
   [[ $sum =~ ^[0-9a-f]{64}$ ]] || fail "$1 does not have one sum of kronidas-windows-x64.zip"
 }
 
+# Downloads the sums of the files that people get, because two builds of a commit have other bytes.
+download_sums() { gh release download "v$1" --repo "$GH_REPO" --pattern SHA256SUMS.txt --dir "$scratch"; }
+
+# Puts in $lines what the Scoop file says of the version: the number, its address and $sum.
+offer_lines() {
+  lines=("    \"version\": \"$1\","
+    "            \"url\": \"https://github.com/$GH_REPO/releases/download/v$1/kronidas-windows-x64.zip\","
+    "            \"hash\": \"$sum\"")
+}
+# The file has each of $lines once. If not, $absent is the first one that it does not.
+has_lines() {
+  for absent in "${lines[@]}"; do [ "$(grep -Fxc -- "$absent" "$1")" = 1 ] || return 1; done
+}
+
 # Writes to the file $offer the Scoop file of the checkout with the version, its address and $sum.
 write_offer() {
-  local line
-  local version="    \"version\": \"$1\","
-  local url="            \"url\": \"https://github.com/$GH_REPO/releases/download/v$1/kronidas-windows-x64.zip\","
-  local hash="            \"hash\": \"$sum\""
-  sed -e "s|^    \"version\": \".*\",\$|$version|" \
-    -e "s|^            \"url\": \".*/v[0-9.]*/kronidas-windows-x64\.zip\",\$|$url|" \
-    -e "s|^            \"hash\": \".*\"\$|$hash|" bucket/kronidas.json > "$offer"
-  for line in "$version" "$url" "$hash"; do
-    [ "$(grep -Fxc -- "$line" "$offer")" = 1 ] || fail "bucket/kronidas.json does not have the place of this line once: $line"
-  done
+  local lines absent
+  offer_lines "$1"
+  sed -e "s|^    \"version\": \".*\",\$|${lines[0]}|" \
+    -e "s|^            \"url\": \".*/v[0-9.]*/kronidas-windows-x64\.zip\",\$|${lines[1]}|" \
+    -e "s|^            \"hash\": \".*\"\$|${lines[2]}|" bucket/kronidas.json > "$offer"
+  has_lines "$offer" || fail "bucket/kronidas.json does not have the place of this line once: $absent"
 }
 
 scoop() {
@@ -346,7 +366,6 @@ scoop() {
   a_version "$version"
   if ! is_true PUBLISH; then
     [ -n "${2-}" ] || fail "FOLDER is missing"
-    read_origin
     read_sum "$2/SHA256SUMS.txt"
     write_offer "$version"
     change=$(diff -u --label bucket/kronidas.json --label bucket/kronidas.json bucket/kronidas.json "$offer") ||
@@ -359,9 +378,7 @@ scoop() {
   read_releases
   find_release "$version"
   [ "$published" = yes ] || fail "$version is not published, so Scoop cannot offer it"
-  # Two builds of a commit have other bytes, so the sum is that of the files that people get.
-  gh release download "v$version" --repo "$GH_REPO" --pattern SHA256SUMS.txt --dir "$scratch" ||
-    fail "the release did not give SHA256SUMS.txt; $(to_finish "$version")"
+  download_sums "$version" || fail "the release did not give SHA256SUMS.txt; $(to_finish "$version")"
   read_sum "$scratch/SHA256SUMS.txt"
   for _ in 1 2 3 4 5; do
     git fetch -q origin refs/heads/main || fail "origin did not answer"
@@ -394,7 +411,7 @@ unknown() {
 report() {
   given $# VERSION
   variables GH_REPO
-  local version=$1 there
+  local version=$1 there scoop=wrong sum lines absent
   a_version "$version"
   refs=$(list_origin) || unknown "origin did not answer"
   releases=$(list_releases) || unknown "GitHub did not list the releases"
@@ -405,9 +422,18 @@ report() {
     printf '%s\n\n' "Done: main and the tag v$version." "Left: the release and Scoop; $(to_finish "$version")" | tell
   else
     git fetch -q --depth 1 origin main || unknown "origin did not answer"
-    there=$(git show FETCH_HEAD:bucket/kronidas.json | bucket_version)
+    git show FETCH_HEAD:bucket/kronidas.json > "$scratch/bucket"
+    there=$(bucket_version < "$scratch/bucket")
     a_version "$there"
-    if greater "$version" "$there"; then
+    if greater "$there" "$version"; then
+      scoop=right
+    elif [ "$there" = "$version" ]; then
+      download_sums "$version" || unknown "the release did not give SHA256SUMS.txt"
+      read_sum "$scratch/SHA256SUMS.txt"
+      offer_lines "$version"
+      if has_lines "$scratch/bucket"; then scoop=right; fi
+    fi
+    if [ "$scoop" = wrong ]; then
       printf '%s\n\n' "Done: main, the tag v$version and the release." "Left: Scoop; $(to_finish "$version")" | tell
     else
       echo "Done: all. $version is published, and Scoop offers $there." | tell

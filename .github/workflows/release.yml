@@ -1,8 +1,8 @@
-# Publishes a version of Kronidas with one order, given from main:
+# Publishes a version of Kronidas with one order, given from main by the owner of the repository:
 #   gh workflow run release.yml -f version=0.2.0
 # It checks the order, builds and tests the commit that will get the tag, pushes that commit to main together
 # with the tag, publishes the release and then changes the Scoop file. Nothing is pushed before the build.
-#   -f try=true     does all of that but push and publish, from any branch
+#   -f try=true     does all of that but push and publish, from any branch and by anybody who can start it
 #   -f finish=true  ends a version that stopped after its tag, with the same number
 # A pull request that changes the release only tries it. The rules are in tools/release.sh.
 name: Release

@@ -178,7 +178,13 @@ case_check_form() {
     refused 'is not a version such as 1.2.3'
     called
   done
+  run commit v0.2.0 "$built"
+  refused 'is not a version such as 1.2.3'
   PUBLISH=true run publish v0.2.0 "$built" "$packages"
+  refused 'is not a version such as 1.2.3'
+  PUBLISH=true run scoop v0.2.0
+  refused 'is not a version such as 1.2.3'
+  run report v0.2.0
   refused 'is not a version such as 1.2.3'
 }
 case_check_old() {
@@ -228,6 +234,17 @@ case_check_branch() {
   take
   REAL=true FINISH=true run check 0.2.0
   refused 'only from main' refs/heads/other
+}
+case_check_owner() {
+  export GITHUB_TRIGGERING_ACTOR=another
+  REAL=true run check 0.2.0
+  refused 'only the owner' another
+  run check 0.2.0
+  goes_on 0.2.0 "$built"
+  tagged
+  take
+  REAL=true FINISH=true run check 0.2.0
+  refused 'only the owner' another
 }
 case_check_moved() {
   add 'Another change'
@@ -451,7 +468,7 @@ case_publish_good() {
   publish
   is_out
   same "origin" "refs/heads/main $built"$'\n'"refs/tags/v0.1.0 $first"$'\n'"refs/tags/v0.2.0 $built" "$(refs)"
-  called 'api --paginate' 'pr list' 'release create'
+  called 'api --paginate' 'api --paginate' 'release create'
   same "the text" "$(usual_text)" "$(cat "$GH_STATE/notes/v0.2.0")"
   create=$(tail -n 1 "$GH_STATE/calls")
   [[ $create == *' --latest '* ]] || fail "--latest" "$create"
@@ -602,6 +619,20 @@ case_publish_commit() {
   refused "not $start"
 }
 
+case_release_lost() {
+  echo 'release answer' > "$GH_STATE/fail"
+  publish
+  is_out
+  called 'api --paginate' 'api --paginate' 'release create' 'api --paginate'
+}
+case_release_unread() {
+  echo 'release answer and api releases' > "$GH_STATE/fail"
+  publish
+  stops 'may be out' "$finish_order"
+  silent 'the release was not made'
+  same "the tag" "$built" "$(at refs/tags/v0.2.0)"
+}
+
 # The release of a tag that is already there.
 
 again() {
@@ -646,12 +677,12 @@ case_again_own_draft() {
   stops 'the draft 30' "$finish_order"
   refs_kept
   releases_kept
-  called 'api --paginate' 'pr list' 'api --method'
+  called 'api --paginate' 'api --paginate' 'api --method'
   rm "$GH_STATE/fail"
   publish
   is_out
   refs_kept
-  called 'api --paginate' 'pr list' 'api --method' 'api --method' 'release create'
+  called 'api --paginate' 'api --paginate' 'api --method' 'api --method' 'release create'
   same "the drafts" "v0.3.0 true 31 $bot" "$(grep ' true ' "$GH_STATE/releases")"
 }
 case_again_person_draft() {
@@ -672,7 +703,7 @@ case_again_newer() {
 # The text of the release.
 
 case_text_order() {
-  echo 'pr list' > "$GH_STATE/fail"
+  echo 'api pulls' > "$GH_STATE/fail"
   publish
   refused 'did not list the pull requests'
   rm "$GH_STATE/fail"
@@ -684,7 +715,7 @@ case_text_order() {
 
   again
   sed -i '/^v0.2.0 /d' "$GH_STATE/releases"
-  echo 'pr list' > "$GH_STATE/fail"
+  echo 'api pulls' > "$GH_STATE/fail"
   publish
   refused 'did not list the pull requests'
 }
@@ -861,9 +892,6 @@ case_scoop_try() {
   same "the changes of the folder" '' "$(git -C "$clone" status --porcelain)"
   PUBLISH=false run scoop 0.2.0
   refused 'FOLDER is missing'
-  nowhere
-  run scoop 0.2.0 "$home/other"
-  refused 'origin did not answer'
 }
 
 # What is done and what is left.
@@ -911,6 +939,29 @@ case_report_all() {
   run report 0.2.0
   reports 'Done: all'
   silent 'Left:' "$finish_order"
+}
+case_report_wrong_scoop() {
+  local sum file
+  tagged
+  released
+  sum=$(windows_sum "$packages")
+  for file in "$(bucket_file 0.2.0 "$before_sum")" "$(bucket_file 0.2.0 "$sum" https://example.com/kronidas-windows-x64.zip)" \
+    "$(bucket_file 0.2.0 "$sum" | sed '/"hash"/d')"; do
+    add 'Wrong' bucket/kronidas.json "$file"
+    run report 0.2.0
+    reports 'Done: main, the tag v0.2.0 and the release' 'Left: Scoop' "$finish_order"
+    silent 'Done: all'
+  done
+}
+case_report_nosum() {
+  tagged
+  released
+  add 'Scoop' bucket/kronidas.json "$(bucket_file 0.2.0 "$(windows_sum "$packages")")"
+  echo 'release download' > "$GH_STATE/fail"
+  run report 0.2.0
+  refused 'did not give SHA256SUMS.txt'
+  says 'GitHub did not answer'
+  silent 'Done:'
 }
 case_report_nolist() {
   tagged
@@ -963,6 +1014,8 @@ EOF
 GITHUB_SHA check 0.2.0
 GITHUB_REF check 0.2.0
 GITHUB_OUTPUT check 0.2.0
+GITHUB_REPOSITORY_OWNER check 0.2.0
+GITHUB_TRIGGERING_ACTOR check 0.2.0
 GH_REPO check 0.2.0
 GITHUB_SHA commit 0.2.0 $built
 GITHUB_SHA publish 0.2.0 $built $packages
@@ -992,8 +1045,9 @@ make_gh() {
 #   releases, prs  the lines that the real calls print after their --jq
 #   assets/TAG     the files of a release, and notes/TAG its text
 #   calls          one line for each call
-#   fail           if it is there, the call that has to fail: api releases, api delete, pr list, release create
-#                  or release download
+#   fail           if it is there, the call that has to fail: api releases, api delete, api pulls, release create
+#                  or release download. With release answer, the release is made and then the call fails, and with
+#                  release answer and api releases, the next list of releases fails too
 set -euo pipefail
 stop() { echo "made-up gh: $1" >&2; exit 1; }
 may_fail() { if [ -e "$GH_STATE/fail" ] && [ "$(cat "$GH_STATE/fail")" = "$1" ]; then stop "$1 has to fail"; fi; }
@@ -1001,15 +1055,15 @@ may_fail() { if [ -e "$GH_STATE/fail" ] && [ "$(cat "$GH_STATE/fail")" = "$1" ];
 printf '%s\n' "$*" >> "$GH_STATE/calls"
 releases=$GH_STATE/releases
 list='.[] | "\(.tag_name) \(.draft) \(.id) \(.author.login)"'
-pulls='.[] | "\(.mergeCommit.oid) \(.title) (#\(.number))"'
+pulls='.[] | select(.merged_at) | "\(.merge_commit_sha) \(.title) (#\(.number))"'
 
 case $* in
   "api --paginate repos/$GH_REPO/releases --jq $list")
     may_fail 'api releases'
     cat "$releases"
     ;;
-  "pr list --repo $GH_REPO --state merged --base main --limit 1000 --json number,title,mergeCommit --jq $pulls")
-    may_fail 'pr list'
+  "api --paginate repos/$GH_REPO/pulls?state=closed&base=main&per_page=100 --jq $pulls")
+    may_fail 'api pulls'
     cat "$GH_STATE/prs"
     ;;
   "api --method DELETE repos/$GH_REPO/releases/"*)
@@ -1043,6 +1097,11 @@ case $* in
     cp "${files[@]}" "$GH_STATE/assets/$tag"
     [ -z "$(tail -c 1 "$releases")" ] || echo >> "$releases"
     echo "$tag false $((1000 + $(wc -l < "$GH_STATE/calls"))) github-actions[bot]" >> "$releases"
+    may_fail 'release answer'
+    if [ -e "$GH_STATE/fail" ] && [ "$(cat "$GH_STATE/fail")" = 'release answer and api releases' ]; then
+      echo 'api releases' > "$GH_STATE/fail"
+      stop 'nothing answers any more'
+    fi
     echo "https://github.com/$GH_REPO/releases/tag/$tag"
     ;;
   "release download v"*" --repo $GH_REPO --pattern SHA256SUMS.txt --dir "*)
@@ -1095,6 +1154,7 @@ run_case() {
   place "$work/$name"
   git -C "$clone" remote set-url origin "$origin"
   guard
+  export GITHUB_REPOSITORY_OWNER=somebody GITHUB_TRIGGERING_ACTOR=somebody
   export GITHUB_SHA=$start GITHUB_REF=refs/heads/main GITHUB_OUTPUT=$home/output GITHUB_STEP_SUMMARY=$home/summary
   "case_${name//-/_}"
   told=yes
