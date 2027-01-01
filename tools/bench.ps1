@@ -18,6 +18,10 @@ Add-Type -Namespace Native -Name Bench -MemberDefinition @'
 [DllImport("user32.dll")] public static extern short VkKeyScan(char c);
 [DllImport("user32.dll")] public static extern uint MapVirtualKey(uint code, uint type);
 [DllImport("user32.dll")] public static extern IntPtr GetForegroundWindow();
+[DllImport("user32.dll")] public static extern bool SetForegroundWindow(IntPtr window);
+[DllImport("user32.dll")] public static extern uint GetWindowThreadProcessId(IntPtr window, IntPtr process);
+[DllImport("user32.dll")] public static extern bool AttachThreadInput(uint from, uint to, bool attach);
+[DllImport("kernel32.dll")] public static extern uint GetCurrentThreadId();
 [DllImport("user32.dll")] public static extern bool SetProcessDPIAware();
 [DllImport("user32.dll")] public static extern uint GetDpiForSystem();
 [DllImport("kernel32.dll")] public static extern bool QueryProcessCycleTime(IntPtr process, out ulong cycles);
@@ -39,6 +43,20 @@ function Send-Line([IntPtr]$Window, [string]$Text) {
         Send-Key $Window ($key -band 0xff)
     }
     Send-Key $Window 13
+}
+
+# A window that opens on a screen of another scale changes its size when it is moved, so the size is set again.
+# Windows lets only the program in front choose the next one, so this borrows the input of that program.
+function Set-Window([IntPtr]$Window) {
+    foreach ($time in 1, 2) {
+        [void][Native.Bench]::SetWindowPos($Window, [IntPtr]::Zero, 40, 40, [int](1280 * $scale), [int](800 * $scale), 0x10)
+        Start-Sleep -Milliseconds 400
+    }
+    $own = [Native.Bench]::GetCurrentThreadId()
+    $front = [Native.Bench]::GetWindowThreadProcessId([Native.Bench]::GetForegroundWindow(), [IntPtr]::Zero)
+    [void][Native.Bench]::AttachThreadInput($own, $front, $true)
+    [void][Native.Bench]::SetForegroundWindow($Window)
+    [void][Native.Bench]::AttachThreadInput($own, $front, $false)
 }
 
 # The terminal and its helpers, console hosts included. Shells and what they start are left out.
@@ -80,7 +98,11 @@ function Get-Memory([int[]]$Ids) {
 
 $Program = (Resolve-Path $Program).Path
 $name = [IO.Path]::GetFileNameWithoutExtension($Program)
-$work = Join-Path ([IO.Path]::GetTempPath()) "kronidas-bench-$PID"
+# In the home folder, because "cd" alone goes there. So the lines to type need no backslash, which takes a
+# modifier on many keyboards. A folder in PATH would not do: Warp takes PATH from the registry.
+$folder = 'kronidasbench'
+$work = Join-Path $HOME $folder
+if (Test-Path $work) { throw "$work is already there: another run is using it, or one was cut short and left it" }
 New-Item -ItemType Directory $work | Out-Null
 
 # Two floods of the same size: plain log lines, and lines that change color at every word.
@@ -129,7 +151,7 @@ try {
                 Start-Sleep -Milliseconds 5
             }
             if ($terminal.HasExited -or !$handle) { throw "$name showed no window" }
-            [void][Native.Bench]::SetWindowPos($handle, [IntPtr]::Zero, 40, 40, [int](1280 * $scale), [int](800 * $scale), 0x10)
+            Set-Window $handle
             Start-Sleep $Settle
 
             $tree = Get-Tree $terminal.Id
@@ -141,8 +163,9 @@ try {
             $idleCpu = ((Get-Cpu $tree.Own) - $cpu) / $clock.Elapsed.TotalMilliseconds * 100
             $focused = [Native.Bench]::GetForegroundWindow() -eq $handle
 
+            foreach ($line in 'cd', "cd $folder") { Send-Line $handle $line; Start-Sleep 1 }
             $cpu = Get-Cpu $tree.Own
-            Send-Line $handle ("$work\run.ps1".Substring(2).ToLowerInvariant())
+            Send-Line $handle 'pwsh run.ps1'
             for ($i = 0; $i -lt 600 -and !(Test-Path "$work\done.json"); $i++) { Start-Sleep -Milliseconds 100 }
             if (!(Test-Path "$work\done.json")) { throw 'the output never finished' }
             Start-Sleep 3
