@@ -314,7 +314,10 @@ if ([Microsoft.Win32.Registry]::CurrentUser.GetValue('Mark') -cne '$($c.Id)') {
         $p = [Diagnostics.Process]::Start($start)
         $null = $c.Started.Add($p)
         $read = $p.StandardOutput.ReadAsync((New-Object char[] 1), 0, 1)
-        if (!$read.Wait(10000) -or !$read.Result) { throw 'expected text from the console in the folder, got none' }
+        if (!$read.Wait(10000) -or !$read.Result) {
+            $end = if ($p.WaitForExit(1000)) { "it ended with exit code $($p.ExitCode)" } else { 'it is still running' }
+            throw "expected text from the console in the folder, got none: $end"
+        }
         try { [IO.Directory]::Move($c.Folder, "$($c.Folder).moved") }
         catch {
             if ($_.Exception.GetBaseException().HResult -eq 0x80070020) { return $p } # it is in use
