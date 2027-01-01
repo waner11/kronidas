@@ -99,8 +99,9 @@ does.
   started from a background job in Git Bash ignores Ctrl+C, and so does all it starts.
 - A key that a script posts to the window on Windows gets the Ctrl and Shift that are down when the window
   reads it, and a busy window can read it late. Do not let go of them after a fixed time: wait until the
-  window has answered ten `SendMessageTimeout` with `WM_NULL`, one after the other, because it answers a
-  sent message before it reads a posted key. Wait the same way before pressing them. Keys of a person are
+  window has answered ten `SendMessageTimeout` with `WM_NULL`, one after the other, with a pause of 20 ms
+  after each answer. It answers a sent message before it reads a posted key, so ten answers without the
+  pause are not enough when many keys wait. Wait the same way before pressing them. Keys of a person are
   not affected.
 - GNOME draws no title bar for Wayland windows and Blood has no way to drag one, so
   `desktop.blood` sends GNOME through XWayland. Drop that once Blood draws its own.
