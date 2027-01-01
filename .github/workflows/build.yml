@@ -1,5 +1,6 @@
 # Builds and tests Kronidas on Windows and Linux, and keeps the packages and their SHA-256 sums as downloads
-# of the run. A pushed tag v* also gets a draft release with them. It never publishes one: a person does.
+# of the run. It tries install.ps1 and install.sh with those packages. A pushed tag v* also gets a draft
+# release with them. It never publishes one: a person does.
 name: Build
 
 on:
@@ -128,7 +129,7 @@ jobs:
       - name: Package
         run: |
           mkdir kronidas-linux-x64
-          cp kronidas LICENSE THIRD_PARTY.md kronidas-linux-x64
+          cp kronidas LICENSE THIRD_PARTY.md assets/kronidas.svg kronidas-linux-x64
           cp "$RUNNER_TEMP/blood/THIRD-PARTY-NOTICES.md" kronidas-linux-x64/BLOOD-NOTICES.md
           # Kronidas looks for this library beside itself, so nobody has to install it.
           cp /usr/local/lib/libwgpu_native.so kronidas-linux-x64
@@ -168,9 +169,60 @@ jobs:
           archive: false
           if-no-files-found: error
 
+  install-windows:
+    needs: sums
+    runs-on: windows-2025
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        shell: [powershell, pwsh]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          path: packages/v9.9.9 # the suite takes the version from the name of this folder
+          merge-multiple: true
+          skip-decompress: true # or it unpacks the Windows package
+
+      - name: Try the installer
+        run: ${{ matrix.shell }} -NoProfile -ExecutionPolicy Bypass -File tools/install_tests.ps1 packages/v9.9.9
+
+      - name: Install for real
+        run: ${{ matrix.shell }} -NoProfile -ExecutionPolicy Bypass -File tools/install_tests.ps1 packages/v9.9.9 -Real
+
+  install-linux:
+    needs: sums
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - image: ubuntu:24.04
+          - image: debian:13
+          - image: ubuntu:22.04
+            expect: old-glibc # too old for the program, so the installer has to refuse it
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          path: packages/v9.9.9 # the suite takes the version from the name of this folder
+          merge-multiple: true
+          skip-decompress: true # or it unpacks the Windows package
+
+      - name: Try the installer
+        run: tools/install_tests.sh packages/v9.9.9 ${{ matrix.image }} ${{ matrix.expect }}
+
   release:
     if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
-    needs: [windows, linux, sums]
+    needs: [windows, linux, sums, install-windows, install-linux]
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     permissions:

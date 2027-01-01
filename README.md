@@ -59,7 +59,40 @@ With one PowerShell tab open on Windows, next to Warp on the same laptop:
 
 ## Try it
 
-Download the [latest release](https://github.com/waner11/kronidas/releases/latest): take
+On Windows, paste this in PowerShell and press Enter:
+
+```powershell
+irm https://raw.githubusercontent.com/waner11/kronidas/main/install.ps1 | iex
+```
+
+On Linux, in a terminal:
+
+```sh
+curl -fsSL https://raw.githubusercontent.com/waner11/kronidas/main/install.sh | sh
+```
+
+Each takes the latest release and checks its sum, which shows that the file is the one that was
+published, not who made it: Kronidas is not signed. It installs for you alone, without administrator
+rights, and the same line later brings the newest version. On Ubuntu and Debian, it shows the `apt-get`
+line for the packages that Kronidas needs and runs it with `sudo` only after you say yes. Where Scoop
+already has Kronidas, the Windows line stops and tells you to use `scoop update kronidas`. You can read
+[install.ps1](install.ps1) and [install.sh](install.sh) before you run them.
+
+To uninstall on Windows:
+
+```powershell
+& ([scriptblock]::Create((irm https://raw.githubusercontent.com/waner11/kronidas/main/install.ps1))) -Uninstall
+```
+
+To uninstall on Linux:
+
+```sh
+curl -fsSL https://raw.githubusercontent.com/waner11/kronidas/main/install.sh | sh -s -- --uninstall
+```
+
+Your settings and your session, `settings.toml` and `session.json`, stay.
+
+You can also download the [latest release](https://github.com/waner11/kronidas/releases/latest): take
 `kronidas-windows-x64.zip` or `kronidas-linux-x64.tar.gz` from *Assets*. Its page says what works, what
 does not yet and what you need.
 
