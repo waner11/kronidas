@@ -139,9 +139,10 @@ called() {
   same "the calls of gh" "$wanted" "$(cut -d ' ' -f 1,2 "$GH_STATE/calls")"
 }
 refs_kept() { same "origin" "$refs_before" "$(refs)"; }
+releases_kept() { same "the releases" "$releases_before" "$(cat "$GH_STATE/releases")"; }
 no_release() {
   ! grep -E '^(release create|api --method)' "$GH_STATE/calls" || fail "no call of gh that writes" "$(cat "$GH_STATE/calls")"
-  same "the releases" "$releases_before" "$(cat "$GH_STATE/releases")"
+  releases_kept
 }
 untouched() { refs_kept; no_release; }
 ended() { [ "$code" = 0 ] || fail "code 0" "code $code: $out"; says "$@"; silent 'FAILED:'; }
@@ -199,6 +200,9 @@ case_check_tag() {
   take
   REAL=true run check 0.2.0
   refused 'v0.2.0 is already there' "$finish_order"
+  released
+  REAL=true run check 0.2.0
+  refused 'v0.2.0 is already there' "$finish_order"
 }
 case_check_release() {
   echo 'v0.2.0 false 20 somebody' >> "$GH_STATE/releases"
@@ -217,6 +221,8 @@ case_check_nolist() {
 case_check_branch() {
   export GITHUB_REF=refs/heads/other
   REAL=true run check 0.2.0
+  refused 'only from main' refs/heads/other
+  REAL=true FINISH=true run check 0.2.0
   refused 'only from main' refs/heads/other
   tagged
   take
@@ -263,11 +269,13 @@ case_next_notag() {
   local version
   set_ref refs/tags/nightly "$start"
   git -C "$origin" update-ref -d refs/tags/v0.1.0
+  run next
+  refused 'no tag such as v1.2.3'
   code=0
   version=$(cd "$clone" && bash tools/release.sh next 2> "$home/errors") || code=$?
   out=$(cat "$home/errors")
   same "the version" '' "$version"
-  stops 'no tag such as v1.2.3'
+  refused 'no tag such as v1.2.3'
   run check 0.2.0
   refused 'no tag such as v1.2.3'
 }
@@ -280,6 +288,11 @@ case_finish_good() {
   add 'Another change'
   take
   finish
+  goes_on 0.2.0 "$built"
+  add 'A change after the order'
+  finish
+  goes_on 0.2.0 "$built"
+  GITHUB_REF=refs/heads/other FINISH=true run check 0.2.0
   goes_on 0.2.0 "$built"
   released
   finish
@@ -503,6 +516,9 @@ case_publish_other() {
   set_ref refs/tags/v0.2.0 "$start"
   publish
   refused 'v0.2.0 is the commit' "$start"
+  released
+  publish
+  refused 'v0.2.0 is the commit' "$start"
 }
 case_publish_release() {
   echo 'v0.2.0 false 20 somebody' >> "$GH_STATE/releases"
@@ -528,6 +544,8 @@ case_publish_moved() {
   add 'Another change'
   before_push "echo pushed > '$home/pushed'"
   publish
+  refused 'main moved' 'start it again'
+  PUBLISH=true run publish 0.2.0 "$start" "$packages"
   refused 'main moved' 'start it again'
   [ ! -e "$home/pushed" ] || fail "no push" "one"
 }
@@ -559,10 +577,22 @@ case_publish_unread() {
   same "the tag" "$built" "$(at refs/tags/v0.2.0)"
 }
 case_publish_lost() {
+  local other
   arrives_then 'exit 1'
   publish
   is_out
   same "main" "$built" "$(at refs/heads/main)"
+  same "the tag" "$built" "$(at refs/tags/v0.2.0)"
+
+  # Another change can also come to main right after the push.
+  other=$(made 'Another change')
+  set_ref refs/heads/main "$start"
+  git -C "$origin" update-ref -d refs/tags/v0.2.0
+  sed -i '/^v0.2.0 /d' "$GH_STATE/releases"
+  arrives_then "git --git-dir='$origin' update-ref refs/heads/main $other; exit 1"
+  publish
+  is_out
+  same "main" "$other" "$(at refs/heads/main)"
   same "the tag" "$built" "$(at refs/tags/v0.2.0)"
 }
 case_publish_commit() {
@@ -582,6 +612,7 @@ again() {
 }
 case_again_create() {
   again
+  add 'A change after the order'
   publish
   is_out
   refs_kept
@@ -594,6 +625,7 @@ case_again_create() {
   publish
   stops 'the release was not made' "$finish_order"
   refs_kept
+  releases_kept
 }
 case_again_out() {
   again
@@ -613,6 +645,8 @@ case_again_own_draft() {
   publish
   stops 'the draft 30' "$finish_order"
   refs_kept
+  releases_kept
+  called 'api --paginate' 'pr list' 'api --method'
   rm "$GH_STATE/fail"
   publish
   is_out
@@ -638,6 +672,11 @@ case_again_newer() {
 # The text of the release.
 
 case_text_order() {
+  echo 'pr list' > "$GH_STATE/fail"
+  publish
+  refused 'did not list the pull requests'
+  rm "$GH_STATE/fail"
+
   echo 'v0.0.5 false 2 somebody' >> "$GH_STATE/releases"
   publish
   is_out
@@ -822,6 +861,9 @@ case_scoop_try() {
   same "the changes of the folder" '' "$(git -C "$clone" status --porcelain)"
   PUBLISH=false run scoop 0.2.0
   refused 'FOLDER is missing'
+  nowhere
+  run scoop 0.2.0 "$home/other"
+  refused 'origin did not answer'
 }
 
 # What is done and what is left.
@@ -836,6 +878,10 @@ case_report_nothing() {
   reports 'nothing was published' 'main, the tags and the releases are as they were'
   silent 'Left:' "$finish_order"
   called 'api --paginate'
+  released
+  run report 0.2.0
+  reports 'nothing was published'
+  silent 'Left:' "$finish_order"
 }
 case_report_tag() {
   tagged
@@ -911,6 +957,7 @@ EOF
       out=$(env -u "$variable" bash tools/release.sh "${command[@]:1}" 2>&1) || code=$?
       [ "$code" = 1 ] || fail "code 1 without $variable" "code $code: $out"
       says "FAILED: $variable is missing"
+      untouched
     )
   done << EOF
 GITHUB_SHA check 0.2.0
@@ -1018,7 +1065,7 @@ make_world() {
   echo 'Linux' > "$packages/kronidas-linux-x64.tar.gz"
   (cd "$packages" && sha256sum kronidas-* > SHA256SUMS.txt)
 
-  git init -q --bare "$origin"
+  git init -q --bare --object-format=sha1 "$origin"
   git -C "$origin" symbolic-ref HEAD refs/heads/main
   tree=$(git -C "$origin" mktree < /dev/null)
   first=$(git -C "$origin" -c user.name=Somebody -c user.email=somebody@example.com commit-tree -m Empty "$tree")
