@@ -12,7 +12,7 @@ fail() {
     say "Kronidas $version is in $folder but not finished ($1). Run the same line again." >&2
   elif [ "$uninstalling" ]; then
     say "Kronidas was not uninstalled: $1" >&2
-  elif finished; then
+  elif finished && [ -f "$program" ]; then
     say "Kronidas was not updated, and the version that was there still works: $1" >&2
   else
     say "Kronidas was not installed: $1" >&2
@@ -29,6 +29,15 @@ clean() {
 
 finished() { [ -f "$folder/installed.txt" ] && [ "$(tail -n 1 "$folder/installed.txt")" = "done" ]; }
 
+# Something else can have deleted one later, so the record alone does not say that they are there.
+files_there() {
+  while IFS= read -r line || [ "$line" ]; do
+    case $line in
+      'file '*) [ -e "$folder/${line#file }" ] || return 1 ;;
+    esac
+  done < "$folder/installed.txt"
+}
+
 state() {
   if [ -L "$1" ]; then
     echo foreign
@@ -41,6 +50,12 @@ state() {
   else
     echo foreign
   fi
+}
+
+bad_record() {
+  advice=
+  if [ -z "$uninstalling" ]; then advice=". Move that folder somewhere else and run the same line again"; fi
+  fail "$1/installed.txt cannot be read: $2$advice"
 }
 
 check_record() {
@@ -56,12 +71,10 @@ check_record() {
       'sum '*[!0-9a-f]*) ;;
       'sum '*) if [ ${#line} = 68 ]; then good=yes has_sum=yes; fi ;;
     esac
-    if [ -z "$good" ] || [ "$last" = "done" ]; then fail "$1/installed.txt cannot be read: $line"; fi
+    if [ -z "$good" ] || [ "$last" = "done" ]; then bad_record "$1" "$line"; fi
     last=$line
   done < "$1/installed.txt"
-  if [ -z "$has_version" ] || [ -z "$has_sum" ]; then
-    fail "$1/installed.txt cannot be read: it has no version or no sum"
-  fi
+  if [ -z "$has_version" ] || [ -z "$has_sum" ]; then bad_record "$1" "it has no version or no sum"; fi
 }
 
 check_files() {
@@ -313,7 +326,7 @@ offer_packages() {
   printf 'Run it now? [y/N] '
   read -r answer < /dev/tty || answer=
   case $answer in
-    y | Y | yes) ;;
+    [Yy] | [Yy][Ee][Ss]) ;;
     *) return ;;
   esac
   # The standard input is this script, so apt-get must not read it.
@@ -370,7 +383,7 @@ install() {
   work=$(mktemp -d) || fail "there is no place for temporary files"
   find_release
   find_sum
-  if finished && grep -Fxq "sum $sum" "$folder/installed.txt"; then
+  if finished && grep -Fxq "sum $sum" "$folder/installed.txt" && files_there; then
     say "Kronidas $version is already installed in $folder. Nothing changed."
     find_missing "$program"
     say_missing
@@ -409,8 +422,6 @@ uninstall() {
   if link_is_ours; then rm -f "$link" || fail "$link could not be deleted"; fi
   delete_by_record "$folder"
   say "Kronidas is uninstalled."
-  settings=$(below "${XDG_CONFIG_HOME:-}" "$home/.config")
-  session=$(below "${XDG_STATE_HOME:-}" "$home/.local/state")
   say "Your settings stay in $settings/kronidas/settings.toml and your session in $session/kronidas/session.json."
   for path in "$folder" "$folder.old" "$folder.new"; do
     case $(state "$path") in
@@ -436,7 +447,13 @@ main() {
   home=${HOME:-}
   home=${home%/}
   data=$(below "${XDG_DATA_HOME:-}" "$home/.local/share")
+  settings=$(below "${XDG_CONFIG_HOME:-}" "$home/.config")
+  session=$(below "${XDG_STATE_HOME:-}" "$home/.local/state")
   folder=$data/kronidas
+  # Kronidas keeps its settings and its session in a folder of that name in these two.
+  case $data in
+    "$settings" | "$session") folder=$data/kronidas-program ;;
+  esac
   program=$folder/kronidas
   link=$home/.local/bin/kronidas
   entry=$data/applications/kronidas.desktop

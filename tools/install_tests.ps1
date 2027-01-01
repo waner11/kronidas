@@ -14,7 +14,8 @@ $tools = {
     $ErrorActionPreference = 'Stop'
     $ProgressPreference = 'SilentlyContinue'
     $package = 'kronidas-windows-x64.zip'
-    $inUse = 'Close Kronidas and any console that is in that folder'
+    $inUse = 'If something is using it, close Kronidas and any console that is in that folder'
+    $moveIt = '. Move that folder somewhere else and run the same line again'
     $notOurs = 'is not from this script. Move it somewhere else and run the same line again'
     $close = 'close Kronidas first, and run the same line in another console'
     $notInstalled = 'Kronidas was not installed: '
@@ -48,6 +49,7 @@ $tools = {
             $c.Key = "Software\KronidasTry-$Id\Environment"
             $key = [Microsoft.Win32.Registry]::CurrentUser.CreateSubKey($c.Key)
             $key.SetValue('OTHER', '%USERPROFILE%\other', 'ExpandString')
+            $key.SetValue('KRONIDAS_INSTALL', 'mine')
             $key.Close()
             [Microsoft.Win32.Registry]::SetValue("HKEY_CURRENT_USER\Software\KronidasTry-$Id", 'Mark', $Id)
             Set-PathValue $c '%USERPROFILE%\bin;C:\Tools' 'ExpandString'
@@ -279,6 +281,12 @@ if ([Microsoft.Win32.Registry]::CurrentUser.GetValue('Mark') -cne '$($c.Id)') {
 
     function Set-Sum([string]$In) { Set-Content -LiteralPath "$In\SHA256SUMS.txt" -Value "$((Get-FileHash -LiteralPath "$In\$package").Hash.ToLower())  $package" }
 
+    # What Windows says when it refuses Action here, which is what it says to the script too.
+    function Get-Refusal([scriptblock]$Action) {
+        try { $null = & $Action } catch { return $_.Exception.GetBaseException().Message }
+        throw "expected Windows to refuse $Action"
+    }
+
     function Get-Address([string]$Path) { ([uri]$Path).AbsoluteUri }
 
     function Remove-Done($c) { Set-Content -LiteralPath $c.Record -Value @((Get-Content -LiteralPath $c.Record) -ne 'done') }
@@ -356,6 +364,19 @@ $cases = [ordered]@{
         Expect-Done (Install $c $from) $text
         Expect-Same $c $before
     }
+    'again-gone' = {
+        Install-Old $c
+        $bad = Copy-Package $c
+        [IO.File]::AppendAllText("$bad\$package", 'x')
+        foreach ($name in 'LICENSE', 'kronidas.exe') {
+            Remove-Item -LiteralPath "$($c.Folder)\$name"
+            Expect-Done (Install $c $shared.OldAddress) (Get-InstalledText $c '9.9.8' $shared.OldAddress -Update)
+            Expect-Installed $c $shared.Old '9.9.8'
+            Expect-PathAdded $c
+        }
+        Remove-Item -LiteralPath "$($c.Folder)\kronidas.exe"
+        Expect-Failure (Install $c (Get-Address $bad)) "${notInstalled}the sum of $package is not the one in SHA256SUMS.txt"
+    }
     'sum' = {
         $from = Copy-Package $c
         [IO.File]::AppendAllText("$from\$package", 'x')
@@ -407,12 +428,25 @@ if (`$p.WaitForExit(10000)) { `$p.ExitCode } else { `$p.Kill(); 'did not close' 
         Expect-PathBefore $c
     }
     'uninstall-shortcut' = {
+        foreach ($link in $shared.OtherLink, $shared.OtherKronidasLink) {
+            Install-Old $c
+            Copy-Item -LiteralPath $link -Destination $c.Shortcut
+            Expect-Done (Uninstall $c) (Get-UninstalledText $c)
+            Expect 'the shortcut to another program' (Get-FileHash -LiteralPath $link).Hash (Get-FileHash -LiteralPath $c.Shortcut).Hash
+            Expect 'the folder to be there' $false (Test-Path -LiteralPath $c.Folder)
+            Expect-PathBefore $c
+            Remove-Item -LiteralPath $c.Shortcut
+        }
+    }
+    'shortcut-full' = {
+        # A shortcut that a person made has the whole address of the program, without a variable.
+        $make = "[KronidasTry.Native]::SaveLink('$($c.Folder)\kronidas.exe', '$($c.Shortcut)')"
         Install-Old $c
-        Copy-Item -LiteralPath $shared.OtherLink -Destination $c.Shortcut
+        Expect-Done (Invoke-Child $c $make) ''
+        Expect-Update $c
+        Expect-Done (Invoke-Child $c $make) ''
         Expect-Done (Uninstall $c) (Get-UninstalledText $c)
-        Expect 'the shortcut to another program' (Get-FileHash -LiteralPath $shared.OtherLink).Hash (Get-FileHash -LiteralPath $c.Shortcut).Hash
-        Expect 'the folder to be there' $false (Test-Path -LiteralPath $c.Folder)
-        Expect-PathBefore $c
+        Expect-Gone $c
     }
     'uninstall-in-use' = {
         Install-Old $c
@@ -428,11 +462,25 @@ if (`$p.WaitForExit(10000)) { `$p.ExitCode } else { `$p.Kill(); 'did not close' 
     'uninstall-held' = {
         Install-Old $c
         $held = [IO.File]::Open("$($c.Folder)\LICENSE", 'Open', 'Read', 'None')
-        try { $run = Uninstall $c } finally { $held.Close() }
-        Expect-Failure $run "${notUninstalled}something is using $($c.Folder). $inUse"
+        try {
+            $reason = Get-Refusal { [IO.File]::Delete("$($c.Folder)\LICENSE") }
+            $run = Uninstall $c
+        } finally { $held.Close() }
+        Expect-Failure $run "$notUninstalled$($c.Folder) did not change ($reason). $inUse"
         Expect-Done (Uninstall $c) (Get-UninstalledText $c)
         Expect-Gone $c
         Expect-PathBefore $c
+    }
+    'uninstall-readonly' = {
+        Install-Old $c
+        $file = Get-Item -LiteralPath "$($c.Folder)\LICENSE"
+        $file.IsReadOnly = $true
+        $reason = Get-Refusal { [IO.File]::Delete($file.FullName) }
+        $run = Uninstall $c
+        $file.IsReadOnly = $false
+        Expect-Failure $run "$notUninstalled$($c.Folder) did not change ($reason). $inUse"
+        Expect-Done (Uninstall $c) (Get-UninstalledText $c)
+        Expect-Gone $c
     }
     'uninstall-none' = {
         $before = Get-State $c
@@ -565,7 +613,8 @@ if (`$p.WaitForExit(10000)) { `$p.ExitCode } else { `$p.Kill(); 'did not close' 
         Install-Old $c
         $null = Start-ConsoleInFolder $c
         $before = Get-State $c
-        Expect-Failure (Install $c $shared.NewAddress) "${notUpdated}something is using $($c.Folder). $inUse"
+        $reason = Get-Refusal { [IO.Directory]::Move($c.Folder, "$($c.Folder).old") }
+        Expect-Failure (Install $c $shared.NewAddress) "$notUpdated$($c.Folder) did not change ($reason). $inUse"
         Expect-Same $c $before
     }
     'undo' = {
@@ -577,8 +626,11 @@ if (`$p.WaitForExit(10000)) { `$p.ExitCode } else { `$p.Kill(); 'did not close' 
         while (!$held -and !$child.Process.HasExited) {
             try { $held = [IO.File]::Open("$($c.Folder).new\installed.txt", 'Open', 'Read', 'ReadWrite') } catch { Start-Sleep -Milliseconds 5 }
         }
-        try { $run = Wait-Child $child } finally { if ($held) { $held.Close() } }
-        Expect-Failure $run "${notUpdated}something is using $($c.Folder).new. $inUse"
+        try {
+            $run = Wait-Child $child
+            $reason = Get-Refusal { [IO.Directory]::Move("$($c.Folder).new", "$($c.Folder).moved") }
+        } finally { if ($held) { $held.Close() } }
+        Expect-Failure $run "$notUpdated$($c.Folder).new did not change ($reason). $inUse"
         [IO.Directory]::Delete("$($c.Folder).new", $true)
         Expect-Same $c $before
     }
@@ -627,10 +679,12 @@ while (!(Test-Path -LiteralPath '$($c.Folder).old') -and !`$result.IsCompleted) 
         Expect-Same $c $before
     }
     'foreign-shortcut' = {
-        Copy-Item -LiteralPath $shared.OtherLink -Destination $c.Shortcut
-        $before = Get-State $c
-        Expect-Failure (Install $c $shared.NewAddress) "$notInstalled$($c.Shortcut) $notOurs"
-        Expect-Same $c $before
+        foreach ($link in $shared.OtherLink, $shared.OtherKronidasLink) {
+            Copy-Item -LiteralPath $link -Destination $c.Shortcut
+            $before = Get-State $c
+            Expect-Failure (Install $c $shared.NewAddress) "$notInstalled$($c.Shortcut) $notOurs"
+            Expect-Same $c $before
+        }
     }
     'leftovers-new' = {
         Install-Old $c
@@ -704,7 +758,7 @@ while (!(Test-Path -LiteralPath '$($c.Folder).old') -and !`$result.IsCompleted) 
         [IO.File]::WriteAllText($c.Record, '')
         $before = Get-State $c
         $reason = "$($c.Record) cannot be read: it has no version or no sum"
-        Expect-Failure (Install $c $shared.NewAddress) "$notInstalled$reason"
+        Expect-Failure (Install $c $shared.NewAddress) "$notInstalled$reason$moveIt"
         Expect-Same $c $before
         Expect-Failure (Uninstall $c) "$notUninstalled$reason"
         Expect-Same $c $before
@@ -766,7 +820,7 @@ while (!(Test-Path -LiteralPath '$($c.Folder).old') -and !`$result.IsCompleted) 
         foreach ($lines in @(), @($good -notlike 'version *'), @($good -notlike 'sum *')) {
             [IO.File]::WriteAllLines($c.Record, [string[]]$lines)
             $before = Get-State $c
-            Expect-Failure (Install $c $shared.NewAddress) "$(if ($lines) { $notUpdated } else { $notInstalled })$reason"
+            Expect-Failure (Install $c $shared.NewAddress) "$(if ($lines) { $notUpdated } else { $notInstalled })$reason$moveIt"
             Expect-Same $c $before
             Expect-Failure (Uninstall $c) "$notUninstalled$reason"
             Expect-Same $c $before
@@ -879,6 +933,20 @@ namespace KronidasTry {
         [DllImport("advapi32.dll")] public static extern int RegOverridePredefKey(IntPtr key, IntPtr other);
         [DllImport("kernel32.dll", CharSet = CharSet.Unicode)] public static extern uint GetShortPathName(string path, StringBuilder result, uint size);
         [DllImport("kernel32.dll", CharSet = CharSet.Unicode)] public static extern uint GetLongPathName(string path, StringBuilder result, uint size);
+
+        // WScript.Shell refuses a target with letters outside the code page, and this does not.
+        public static void SaveLink(string target, string place) {
+            object link = Activator.CreateInstance(Type.GetTypeFromCLSID(new Guid("00021401-0000-0000-C000-000000000046")));
+            ((IShellLinkW)link).SetPath(target);
+            ((System.Runtime.InteropServices.ComTypes.IPersistFile)link).Save(place, true);
+        }
+    }
+    // Only the last method is called; the others keep its place in the interface.
+    [ComImport, Guid("000214F9-0000-0000-C000-000000000046"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+    interface IShellLinkW {
+        void A(); void B(); void C(); void D(); void E(); void F(); void G(); void H(); void I();
+        void J(); void K(); void L(); void M(); void N(); void O(); void P(); void Q();
+        void SetPath([MarshalAs(UnmanagedType.LPWStr)] string path);
     }
 }
 '@
@@ -888,10 +956,13 @@ namespace KronidasTry {
     $null = [KronidasTry.Native]::GetLongPathName($work, $long, 1024)
     $work = "$long"
     $shared.Work, $shared.Native, $shared.Old, $shared.Big, $shared.OtherLink = $work, "$work\native.dll", "$work\v9.9.8", "$work\v9.9.11", "$work\other.lnk"
+    $shared.OtherKronidasLink = "$work\other-kronidas.lnk"
     $shared.Version = (Split-Path -Leaf $shared.New) -replace '^v'
-    $link = (New-Object -ComObject WScript.Shell).CreateShortcut($shared.OtherLink)
-    $link.TargetPath = "$env:SystemRoot\System32\notepad.exe"
-    $link.Save()
+    foreach ($other in @($shared.OtherLink, "$env:SystemRoot\System32\notepad.exe"), @($shared.OtherKronidasLink, "$env:SystemDrive\Programs\Kronidas\kronidas.exe")) {
+        $link = (New-Object -ComObject WScript.Shell).CreateShortcut($other[0])
+        $link.TargetPath = $other[1]
+        $link.Save()
+    }
     # The older package has one file more. The big one takes a moment to unpack, so that a case can stop it there.
     foreach ($made in @{ At = $shared.Old; File = 'older.txt'; Size = 6 }, @{ At = $shared.Big; File = 'big.bin'; Size = 400MB }) {
         $null = New-Item -ItemType Directory $made.At

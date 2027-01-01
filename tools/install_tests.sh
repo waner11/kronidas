@@ -101,6 +101,7 @@ names='libfontconfig1 libfreetype6 libharfbuzz0b libwayland-client0 libxcb-randr
 apt_line="sudo apt-get update && sudo apt-get install -y $names"
 unknown='libnotknown.so.1 (its package is not known to this script)'
 question='Run it now? [y/N] '
+move_it='. Move that folder somewhere else and run the same line again'
 not_ours() { echo "$1 is not from this script. Move it somewhere else and run the same line again"; }
 
 # The cases that start without the packages that Kronidas needs.
@@ -108,7 +109,9 @@ not_ours() { echo "$1 is not from this script. Move it somewhere else and run th
 case_no_terminal() {
   unset KRONIDAS_INSTALL_FROM
   install
-  ended 0 "$needs$libraries, $rest" "$apt_line"
+  # The published release can need other libraries than the package that the rest of the cases try.
+  ended 0
+  says "$needs" 'sudo apt-get update && sudo apt-get install -y '
   silent "$question" 'Taking the packages'
   no_apt
   local site=https://github.com/waner11/kronidas/releases/latest/download version
@@ -163,12 +166,16 @@ case_again_missing() {
   no_apt
 }
 case_apt_fails() {
+  local yes
   front sudo 'echo "$*" >> "$HOME/calls"; exit 1'
-  answer yes
-  ended 1 "$apt_line" \
-    "${refused}the packages did not install. Run the line above by hand, then this one again"
-  [ "$(cat "$HOME/calls")" = 'apt-get update' ] || fail "one call of sudo" "$(cat "$HOME/calls")"
-  nothing_installed
+  for yes in yes Yes YES Y; do
+    rm -f "$HOME/calls"
+    answer "$yes"
+    ended 1 "$apt_line" \
+      "${refused}the packages did not install. Run the line above by hand, then this one again"
+    [ "$(cat "$HOME/calls")" = 'apt-get update' ] || fail "one call of sudo" "$(cat "$HOME/calls")"
+    nothing_installed
+  done
 }
 case_still_missing() {
   front sudo 'echo "$*" >> "$HOME/calls"'
@@ -288,6 +295,21 @@ case_again() {
   ended 0 "Kronidas 9.9.9 is already installed in $folder. Nothing changed."
   silent "$needs"
   unchanged
+}
+case_again_gone() {
+  local file
+  install
+  installed new
+  for file in LICENSE kronidas; do
+    rm "$folder/$file"
+    install
+    ended 0 "Kronidas 9.9.9 is installed in $folder."
+    installed new
+  done
+  rm "$folder/kronidas"
+  from sum
+  install
+  ended 1 "${refused}the sum of $package is not the one in SHA256SUMS.txt"
 }
 case_icon() {
   from no-icon
@@ -457,7 +479,7 @@ case_leftovers_old_bad_record() {
   : > "$folder/installed.txt"
   before=$(picture)
   install
-  ended 1 "$refused$folder/installed.txt cannot be read: it has no version or no sum"
+  ended 1 "$refused$folder/installed.txt cannot be read: it has no version or no sum$move_it"
   unchanged
   uninstall
   ended 1 "Kronidas was not uninstalled: $folder/installed.txt cannot be read: it has no version or no sum"
@@ -563,7 +585,7 @@ case_bad_record() {
     ended 1 "Kronidas was not uninstalled: $record cannot be read: $line"
     unchanged
     install
-    ended 1 "$kept$record cannot be read: $line"
+    ended 1 "$kept$record cannot be read: $line$move_it"
     unchanged
   done
   for line in '' version sum; do
@@ -574,7 +596,7 @@ case_bad_record() {
     unchanged
     install
     [ "$code" = 1 ] || fail "code 1" "code $code: $out"
-    says "$record cannot be read: it has no version or no sum"
+    says "$record cannot be read: it has no version or no sum$move_it"
     unchanged
   done
 }
@@ -636,6 +658,34 @@ case_folders() {
   HOME=$usual
   ended 1
   says "${refused}HOME "
+}
+# Kronidas keeps its own files in a folder "kronidas" too, below the ones of the settings and the session.
+case_shared_folder() {
+  local way mine
+  for way in state config usual; do
+    export XDG_DATA_HOME=$HOME/$way
+    unset XDG_STATE_HOME XDG_CONFIG_HOME
+    case $way in
+      state) export XDG_STATE_HOME=$XDG_DATA_HOME/ ;;
+      config) export XDG_CONFIG_HOME=$XDG_DATA_HOME ;;
+      usual) XDG_DATA_HOME=$HOME/.local/state ;;
+    esac
+    mine=$XDG_DATA_HOME/kronidas
+    folder=$XDG_DATA_HOME/kronidas-program entry=$XDG_DATA_HOME/applications/kronidas.desktop
+    mkdir -p "$mine/shell"
+    echo mine > "$mine/session.json"
+    echo mine > "$mine/settings.toml"
+    older
+    install
+    ended 0 "Kronidas 9.9.9 is installed in $folder."
+    installed new
+    starts
+    uninstall
+    ended 0 'Kronidas is uninstalled.'
+    silent 'still has files'
+    nothing_installed
+    [ "$(ls "$mine")" = $'session.json\nsettings.toml\nshell' ] || fail "the files of the person" "$(ls "$mine")"
+  done
 }
 case_usage() {
   run sh -c "cat $script | sh -s -- --other"
@@ -891,11 +941,11 @@ inside() {
   cases says-yes
 
   add xvfb openbox xdotool x11-utils libglib2.0-bin desktop-file-utils
-  cases open update stopped-kill stopped-int unknown-library again icon sum no-sum two-sums no-package \
+  cases open update stopped-kill stopped-int unknown-library again again-gone icon sum no-sum two-sums no-package \
     broken-tar no-program full-disk foreign-folder foreign-file foreign-link foreign-entry leftovers-new \
     leftovers-new-foreign leftovers-old-empty leftovers-old-foreign leftovers-back leftovers-old \
     leftovers-old-bad-record leftovers-undone leftovers-unfinished leftovers-uninstall leftovers-swap \
-    bad-record no-release system tool folders usage root-by-sudo spaces path-advice uninstall uninstall-foreign uninstall-none cut
+    bad-record no-release system tool folders shared-folder usage root-by-sudo spaces path-advice uninstall uninstall-foreign uninstall-none cut
   finish
 }
 

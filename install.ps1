@@ -15,20 +15,31 @@
     $new = "$folder.new"
     $shortcut = "$env:APPDATA\Microsoft\Windows\Start Menu\Programs\Kronidas.lnk"
 
+    # An antivirus can take the program away later, so the record alone does not say that it is there.
+    function Test-Finished {
+        if (!(Test-Path -LiteralPath "$folder\installed.txt")) { return $false }
+        $lines = @(Get-Content -LiteralPath "$folder\installed.txt")
+        foreach ($line in $lines -clike 'file *') {
+            if (!(Test-Path -LiteralPath "$folder\$($line -creplace '^file ')")) { return $false }
+        }
+        $lines -ccontains 'done'
+    }
+
     function Get-FailureStart {
         if ($Uninstall) { 'Kronidas was not uninstalled: ' }
-        elseif ((Test-Path -LiteralPath "$folder\installed.txt") -and (Get-Content -LiteralPath "$folder\installed.txt") -ccontains 'done') {
-            'Kronidas was not updated, and the version that was there still works: '
-        } else { 'Kronidas was not installed: ' }
+        elseif (Test-Finished) { 'Kronidas was not updated, and the version that was there still works: ' }
+        else { 'Kronidas was not installed: ' }
     }
 
     function Get-Reason($Failure) { $Failure.Exception.GetBaseException().Message }
 
     # An antivirus can hold new files for a moment, so a rename or a deletion gets some tries.
-    function Invoke-Patiently([string]$Busy, [scriptblock]$Action) {
+    function Invoke-Patiently([string]$In, [scriptblock]$Action) {
         for ($try = 1; ; $try++) {
             try { & $Action; return }
-            catch { if ($try -eq 5) { throw "something is using $Busy. Close Kronidas and any console that is in that folder" } }
+            catch {
+                if ($try -eq 5) { throw "$In did not change ($(Get-Reason $_)). If something is using it, close Kronidas and any console that is in that folder" }
+            }
             Start-Sleep -Milliseconds 200
         }
     }
@@ -42,6 +53,11 @@
         else { 'other' }
     }
 
+    function Stop-BadRecord([string]$In, [string]$Why) {
+        $advice = if (!$Uninstall) { '. Move that folder somewhere else and run the same line again' }
+        throw "$In\installed.txt cannot be read: $Why$advice"
+    }
+
     function Read-Record([string]$In) {
         $record = @{ Version = ''; Sum = ''; PathAdded = $false; Files = @(); Done = $false }
         foreach ($line in [IO.File]::ReadAllLines("$In\installed.txt")) {
@@ -50,9 +66,9 @@
             elseif ($line -ceq 'path added') { $record.PathAdded = $true }
             elseif ($line -cmatch '^file ([^\\/:]+)$' -and !$line.Contains('..')) { $record.Files += $Matches[1] }
             elseif ($line -ceq 'done') { $record.Done = $true }
-            else { throw "$In\installed.txt cannot be read: $line" }
+            else { Stop-BadRecord $In $line }
         }
-        if (!$record.Version -or !$record.Sum) { throw "$In\installed.txt cannot be read: it has no version or no sum" }
+        if (!$record.Version -or !$record.Sum) { Stop-BadRecord $In 'it has no version or no sum' }
         $record
     }
 
@@ -172,11 +188,17 @@
         } finally { [IO.File]::Delete($made) }
     }
 
-    # WScript.Shell cannot read it back with those letters either, so this looks for the program in its bytes.
+    # WScript.Shell cannot read it back with those letters either, so this looks for the program in its bytes. Without
+    # the zeros, an address looks the same there with one byte for each letter and with two.
     function Test-OurShortcut {
         if (!(Test-Path -LiteralPath $shortcut -PathType Leaf)) { return $false }
-        $text = [Text.Encoding]::GetEncoding(28591).GetString([IO.File]::ReadAllBytes($shortcut)).Replace("`0", '')
-        $text.IndexOf('\Programs\Kronidas\kronidas.exe', [StringComparison]::OrdinalIgnoreCase) -ge 0
+        $latin = [Text.Encoding]::GetEncoding(28591)
+        $text = $latin.GetString([IO.File]::ReadAllBytes($shortcut)).Replace("`0", '')
+        foreach ($program in '%LOCALAPPDATA%\Programs\Kronidas\kronidas.exe', "$folder\kronidas.exe") {
+            $part = $latin.GetString([Text.Encoding]::Unicode.GetBytes($program)).Replace("`0", '')
+            if ($text.IndexOf($part, [StringComparison]::OrdinalIgnoreCase) -ge 0) { return $true }
+        }
+        $false
     }
 
     function Get-PathText($Key) { [string]$Key.GetValue('Path', '', 'DoNotExpandEnvironmentNames') }
@@ -196,9 +218,9 @@
             $kind = if ($Key.GetValueNames() -contains 'Path') { $Key.GetValueKind('Path') } else { 'ExpandString' }
             $Key.SetValue('Path', $Text, $kind)
         } else { $Key.DeleteValue('Path') }
-        # Deletes a variable that is not there, because that makes Windows tell new consoles about the change.
+        # Deletes a variable that nobody has, because that makes Windows tell new consoles about the change.
         # PowerShell 7 would make an empty one with $null.
-        [Environment]::SetEnvironmentVariable('KRONIDAS_INSTALL', [NullString]::Value, 'User')
+        [Environment]::SetEnvironmentVariable("KRONIDAS_$([guid]::NewGuid())", [NullString]::Value, 'User')
     }
 
     function Add-ToPath {
@@ -283,7 +305,7 @@
         $sum = $sums[0].Substring(0, 64)
 
         $installed = if ((Get-Kind $folder) -eq 'ours') { Read-Record $folder }
-        if ($installed.Done -and $installed.Sum -eq $sum) {
+        if ($installed.Sum -eq $sum -and (Test-Finished)) {
             Write-Host "Kronidas $($installed.Version) is already installed in $folder. Nothing changed."
             return
         }
