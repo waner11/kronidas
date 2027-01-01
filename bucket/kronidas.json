@@ -1,12 +1,12 @@
 {
-    "version": "0.1.0",
+    "version": "0.2.0",
     "description": "A light terminal with vertical and horizontal tabs, tab groups and split panes",
     "homepage": "https://github.com/waner11/kronidas",
     "license": "MIT",
     "architecture": {
         "64bit": {
-            "url": "https://github.com/waner11/kronidas/releases/download/v0.1.0/kronidas-windows-x64.zip",
-            "hash": "98b7f2c9256fd67a173fa6b7ef78e2f61b154a3b778bb51c012676e7349ea8da"
+            "url": "https://github.com/waner11/kronidas/releases/download/v0.2.0/kronidas-windows-x64.zip",
+            "hash": "46e4df65d30bced9a5b6e01a65b6e62b84adbfab00b8290a3c8a39192d431c95"
         }
     },
     "extract_dir": "kronidas-windows-x64",
