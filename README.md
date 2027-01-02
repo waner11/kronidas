@@ -7,9 +7,10 @@ A light terminal with vertical and horizontal tabs, tab groups and split panes, 
 
 ![Kronidas with grouped tabs, split panes, command blocks and the state of each program](docs/kronidas.png)
 
-> **Status: early.** It runs on Windows x64 and on Linux x86-64, under X11 and Wayland. Linux
-> has only been tried on Ubuntu 24.04 in a container without a graphics card. The Blood code compiles
-> for macOS, but nobody has linked or run it there yet.
+> **Status: early.** It runs on Windows x64 and on Linux x86-64 and aarch64, under X11 and Wayland.
+> Linux has only been tried on Ubuntu 24.04 without a graphics card. On aarch64 only the Build workflow
+> has opened it, under X11; nobody has used it yet on an ARM computer with a screen. The Blood code
+> compiles for macOS, but nobody has linked or run it there yet.
 
 ## What it does
 
@@ -78,6 +79,9 @@ line for the packages that Kronidas needs and runs it with `sudo` only after you
 already has Kronidas, the Windows line stops and tells you to use `scoop update kronidas`. You can read
 [install.ps1](install.ps1) and [install.sh](install.sh) before you run them.
 
+On Linux it takes the package for your processor. Releases up to 0.2.0 have none for aarch64, and there it
+says so and installs nothing.
+
 To uninstall on Windows:
 
 ```powershell
@@ -93,8 +97,8 @@ curl -fsSL https://raw.githubusercontent.com/waner11/kronidas/main/install.sh | 
 Your settings and your session, `settings.toml` and `session.json`, stay.
 
 You can also download the [latest release](https://github.com/waner11/kronidas/releases/latest): take
-`kronidas-windows-x64.zip` or `kronidas-linux-x64.tar.gz` from *Assets*. Its page says what has changed
-since the one before.
+`kronidas-windows-x64.zip`, `kronidas-linux-x64.tar.gz` or, for an ARM processor,
+`kronidas-linux-arm64.tar.gz` from *Assets*. Its page says what has changed since the one before.
 
 On Windows you can also install it with [Scoop](https://scoop.sh), which puts it in the Start menu and in
 `PATH`, and needs git for the first line:
@@ -114,7 +118,12 @@ scoop install kronidas/kronidas
   Shift+Enter in Claude Code sends the message instead of adding a line, and Claude Code does not report
   its state to Kronidas, though Codex still does.
 - Linux: it is built on Ubuntu 24.04 and needs a system about as new, a monospaced font and a Vulkan
-  driver (`mesa-vulkan-drivers` on Ubuntu). Keep `libwgpu_native.so` beside `kronidas`.
+  driver (`mesa-vulkan-drivers` on Ubuntu). Keep `libwgpu_native.so` beside `kronidas`. On aarch64 it also
+  needs a 64-bit system and a processor like that of a Raspberry Pi 5 or an AWS Graviton2, or newer. On an
+  older one, such as that of a Raspberry Pi 4, it does not start. Raspberry Pi OS has to be the one based
+  on Debian 13 or newer, because Debian 12 has glibc 2.36 and the package needs 2.38. Kronidas has not been
+  tried on a kernel with memory pages of 16 KB, which a Raspberry Pi 5 uses unless told otherwise and Linux
+  on Apple Silicon usually has; `getconf PAGESIZE` tells the size.
 
 This page describes the latest code, which can have more than the latest release. To try what is not in the
 release yet, open the latest green run of
@@ -123,9 +132,10 @@ and take the same files from *Artifacts*. GitHub asks you to sign in for that an
 
 ### Check a download
 
-`SHA256SUMS.txt`, beside the packages in the same release or Build run, has the SHA-256 sum of both. It
-tells you whether what you downloaded is the file that was published, and does not take the warning of
-Windows away. Put it in the folder of your download, which can be one package or both, and check there.
+`SHA256SUMS.txt`, beside the packages in the same release or Build run, has the SHA-256 sum of each
+package. It tells you whether what you downloaded is the file that was published, and does not take the
+warning of Windows away. Put it in the folder of your download, which can be one package or more, and check
+there.
 
 On Windows, in PowerShell, this prints the line of the package, or nothing if the file is not the same:
 
