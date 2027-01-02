@@ -704,6 +704,8 @@ case_old_arm() {
     install
     if [ "$processor" = aarch64 ]; then
       ended 0 "Kronidas 9.9.9 is installed in $folder."
+      uninstall
+      nothing_installed
     else
       ended 1
       says "${refused}ldd cannot read the program ("
