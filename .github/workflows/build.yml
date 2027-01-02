@@ -70,6 +70,7 @@ jobs:
           7z x -bso0 -oconsole console.zip
           # The program is linked against the copy in the repository, so both must be the same version.
           cmp console/runtimes/win-x64/lib/uap10.0/conpty.lib "$GITHUB_WORKSPACE/vendor/conpty/conpty.lib"
+          cmp console/runtimes/win-arm64/lib/uap10.0/conpty.lib "$GITHUB_WORKSPACE/vendor/conpty/arm64/conpty.lib"
 
       - run: blood --version && clang --version
       - run: blood pkg fetch
@@ -102,6 +103,84 @@ jobs:
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           path: kronidas-windows-x64.zip
+          archive: false
+          if-no-files-found: error
+
+  windows-arm64:
+    runs-on: windows-11-arm
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Take the commit of the version
+        if: inputs.commit
+        env:
+          VERSION: ${{ inputs.version }}
+          COMMIT: ${{ inputs.commit }}
+        run: tools/release.sh commit "$VERSION" "$COMMIT"
+
+      - name: Install Blood
+        run: |
+          . tools/downloads.sh
+          cd "$RUNNER_TEMP"
+          # There is no Windows ARM64 archive yet, so this x64 compiler runs under emulation and targets ARM64.
+          curl -fsSL --retry 3 -o blood.zip "$blood-windows-x86_64.zip"
+          echo "$blood_windows_sum *blood.zip" | sha256sum -c
+          7z x -bso0 -oblood blood.zip
+          cygpath -w "$PWD/blood/bin" >> "$GITHUB_PATH"
+
+      - name: Get Microsoft's console
+        run: |
+          . tools/downloads.sh
+          cd "$RUNNER_TEMP"
+          curl -fsSL --retry 3 -o console.zip "$console"
+          curl -fsSL --retry 3 -o console-notice.md "$console_notice"
+          sha256sum -c <<SUMS
+          $console_sum *console.zip
+          $console_notice_sum *console-notice.md
+          SUMS
+          7z x -bso0 -oconsole console.zip
+          # The program is linked against the copy in the repository, so both must be the same version.
+          cmp console/runtimes/win-x64/lib/uap10.0/conpty.lib "$GITHUB_WORKSPACE/vendor/conpty/conpty.lib"
+          cmp console/runtimes/win-arm64/lib/uap10.0/conpty.lib "$GITHUB_WORKSPACE/vendor/conpty/arm64/conpty.lib"
+
+      - run: blood --version && clang --version
+      - run: blood pkg fetch
+      - run: blood check
+
+      # package.blood links -Lvendor/conpty/conpty.lib. Blood targets the ARM64 host under emulation, so the
+      # tests and the program need the ARM64 library in that place.
+      - run: cp vendor/conpty/arm64/conpty.lib vendor/conpty/conpty.lib
+      - run: blood test
+      - run: blood build --release --target aarch64-pc-windows-msvc kronidas.main -o kronidas.exe
+
+      - name: Package
+        run: |
+          mkdir kronidas-windows-arm64
+          cp kronidas.exe LICENSE THIRD_PARTY.md kronidas-windows-arm64
+          cp "$RUNNER_TEMP/blood/THIRD-PARTY-NOTICES.md" kronidas-windows-arm64/BLOOD-NOTICES.md
+          # Kronidas looks for these two beside itself, and uses the console in Windows without them.
+          cp "$RUNNER_TEMP/console/runtimes/win-arm64/native/conpty.dll" kronidas-windows-arm64
+          cp "$RUNNER_TEMP/console/build/native/runtimes/arm64/OpenConsole.exe" kronidas-windows-arm64
+          cp "$RUNNER_TEMP/console-notice.md" kronidas-windows-arm64/CONSOLE-NOTICES.md
+          # Windows does not bring the Visual C++ runtime, and Kronidas does not start without it.
+          pwsh -NoProfile -File tools/vcruntime.ps1 kronidas-windows-arm64 -Arch arm64
+          7z a -bso0 kronidas-windows-arm64.zip kronidas-windows-arm64
+
+      - name: Say the version
+        run: tools/release.sh says kronidas-windows-arm64/kronidas.exe
+
+      - name: Use the window
+        shell: pwsh
+        run: |
+          tools/smoke.ps1 kronidas-windows-arm64/kronidas.exe
+          tools/smoke.ps1 kronidas.exe # without Microsoft's files beside it
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          path: kronidas-windows-arm64.zip
           archive: false
           if-no-files-found: error
 
@@ -187,7 +266,7 @@ jobs:
       - run: tools/release_tests.sh
 
   sums:
-    needs: [windows, linux]
+    needs: [windows, linux, windows-arm64]
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     steps:
@@ -198,7 +277,7 @@ jobs:
 
       - name: Make the sums
         run: |
-          sha256sum kronidas-linux-x64.tar.gz kronidas-windows-x64.zip > SHA256SUMS.txt
+          sha256sum kronidas-linux-x64.tar.gz kronidas-windows-arm64.zip kronidas-windows-x64.zip > SHA256SUMS.txt
           sha256sum -c SHA256SUMS.txt
 
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2

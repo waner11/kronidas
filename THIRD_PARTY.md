@@ -57,8 +57,9 @@ SOFTWARE.
 
 The Windows download also carries `conpty.dll` and `OpenConsole.exe` from
 [Microsoft.Windows.Console.ConPTY](https://www.nuget.org/packages/Microsoft.Windows.Console.ConPTY)
-1.25.261218001, unchanged, and `kronidas.exe` is linked with `vendor/conpty/conpty.lib` from the same
-package. They are part of [Windows Terminal](https://github.com/microsoft/terminal) v1.25.3521.0. What
+1.25.261218001, unchanged, and `kronidas.exe` is linked with `vendor/conpty/conpty.lib` (x64) or
+`vendor/conpty/arm64/conpty.lib` (ARM64) from the same package. They are part of
+[Windows Terminal](https://github.com/microsoft/terminal) v1.25.3521.0. What
 Microsoft used from others is listed in its `NOTICE.md`, which the download has as `CONSOLE-NOTICES.md`.
 Its MIT license:
 
@@ -86,9 +87,9 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ```
 
-The Windows download also carries `vcruntime140.dll`, a part of Microsoft's Visual C++ runtime,
-unchanged. It comes from the `VC\Redist\MSVC` folder of the Visual Studio that built the download, and
-its version is in the properties of the file. It belongs to Microsoft Corporation and
+The Windows downloads also carry `vcruntime140.dll` for their architecture, a part of Microsoft's Visual
+C++ runtime, unchanged. It comes from the `VC\Redist\MSVC` folder of the Visual Studio that built the
+download, and its version is in the properties of the file. It belongs to Microsoft Corporation and
 **is not under the MIT license of Kronidas**. It is there under Microsoft's
 [license terms for Visual Studio](https://visualstudio.microsoft.com/license-terms/), which let programs
 carry the files of [Microsoft's list](https://learn.microsoft.com/en-us/visualstudio/releases/2026/redistribution).
