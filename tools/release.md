@@ -1,4 +1,5 @@
-Kronidas for Windows x64 (`kronidas-windows-x64.zip`) and for Linux x86-64 (`kronidas-linux-x64.tar.gz`).
+Kronidas for Windows x64 (`kronidas-windows-x64.zip`), Windows ARM64 (`kronidas-windows-arm64.zip`,
+experimental) and Linux x86-64 (`kronidas-linux-x64.tar.gz`).
 
 ### Windows may warn the first time
 

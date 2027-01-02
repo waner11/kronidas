@@ -223,7 +223,7 @@ check_packages() {
   (cd "$1" && sha256sum -c --strict SHA256SUMS.txt) || fail "the packages do not match SHA256SUMS.txt"
   # The check above says nothing of a package that is not in the file.
   names=$(sed 's/^[^ ]* [ *]//' "$1/SHA256SUMS.txt" | LC_ALL=C sort)
-  [ "$names" = $'kronidas-linux-x64.tar.gz\nkronidas-windows-x64.zip' ] ||
+  [ "$names" = $'kronidas-linux-x64.tar.gz\nkronidas-windows-arm64.zip\nkronidas-windows-x64.zip' ] ||
     fail "SHA256SUMS.txt does not have one sum for each package and nothing else"
 }
 
@@ -293,7 +293,8 @@ publish() {
   push=(git push --atomic origin "$commit:refs/heads/main" "$commit:refs/tags/v$version")
   # Without --latest, GitHub goes by the date of the commit, and the installers take the latest release.
   create=(gh release create "v$version" --repo "$GH_REPO" --verify-tag --latest --title "Kronidas $version"
-    --notes-file "$text" "$folder/kronidas-windows-x64.zip" "$folder/kronidas-linux-x64.tar.gz" "$folder/SHA256SUMS.txt")
+    --notes-file "$text" "$folder/kronidas-windows-x64.zip" "$folder/kronidas-windows-arm64.zip"
+    "$folder/kronidas-linux-x64.tar.gz" "$folder/SHA256SUMS.txt")
   if [ "$writes" = no ]; then
     tell < "$text"
     echo
@@ -329,40 +330,50 @@ publish() {
   fi
 }
 
-# Puts in $sum the sum of the Windows package in that SHA256SUMS.txt.
+# Puts in $sum and $arm_sum the sums of the Windows packages in that SHA256SUMS.txt.
 read_sum() {
   sum=$(sed -n 's/^\([0-9a-f]*\) [ *]kronidas-windows-x64\.zip$/\1/p' "$1") || fail "$1 was not read"
   [[ $sum =~ ^[0-9a-f]{64}$ ]] || fail "$1 does not have one sum of kronidas-windows-x64.zip"
+  arm_sum=$(sed -n 's/^\([0-9a-f]*\) [ *]kronidas-windows-arm64\.zip$/\1/p' "$1") || fail "$1 was not read"
+  [[ $arm_sum =~ ^[0-9a-f]{64}$ ]] || fail "$1 does not have one sum of kronidas-windows-arm64.zip"
 }
 
 # Downloads the sums of the files that people get, because two builds of a commit have other bytes.
 download_sums() { gh release download "v$1" --repo "$GH_REPO" --pattern SHA256SUMS.txt --dir "$scratch"; }
 
-# Puts in $lines what the Scoop file says of the version: the number, its address and $sum.
+# Puts in $lines what the Scoop file says of the version: the number, its addresses and $sum and $arm_sum.
 offer_lines() {
   lines=("    \"version\": \"$1\","
     "            \"url\": \"https://github.com/$GH_REPO/releases/download/v$1/kronidas-windows-x64.zip\","
-    "            \"hash\": \"$sum\"")
+    "            \"hash\": \"$sum\""
+    "            \"url\": \"https://github.com/$GH_REPO/releases/download/v$1/kronidas-windows-arm64.zip\","
+    "            \"hash\": \"$arm_sum\"")
 }
 # The file has each of $lines once. If not, $absent is the first one that it does not.
 has_lines() {
   for absent in "${lines[@]}"; do [ "$(grep -Fxc -- "$absent" "$1")" = 1 ] || return 1; done
 }
 
-# Writes to the file $offer the Scoop file of the checkout with the version, its address and $sum.
+# Writes to the file $offer the Scoop file of the checkout with the version, its addresses and $sum and $arm_sum.
 write_offer() {
   local lines absent
   offer_lines "$1"
-  sed -e "s|^    \"version\": \".*\",\$|${lines[0]}|" \
-    -e "s|^            \"url\": \".*/v[0-9.]*/kronidas-windows-x64\.zip\",\$|${lines[1]}|" \
-    -e "s|^            \"hash\": \".*\"\$|${lines[2]}|" bucket/kronidas.json > "$offer"
+  awk -v version="${lines[0]}" -v url64="${lines[1]}" -v hash64="${lines[2]}" \
+      -v urlarm="${lines[3]}" -v hasharm="${lines[4]}" '
+    /^    "version": ".*",$/ { print version; next }
+    /^            "url": ".*\/v[0-9.]*\/kronidas-windows-x64\.zip",$/ { print url64; arch = "64bit"; next }
+    /^            "url": ".*\/v[0-9.]*\/kronidas-windows-arm64\.zip",$/ { print urlarm; arch = "arm64"; next }
+    /^            "hash": ".*"$/ && arch == "64bit" { print hash64; arch = ""; next }
+    /^            "hash": ".*"$/ && arch == "arm64" { print hasharm; arch = ""; next }
+    { print }
+  ' bucket/kronidas.json > "$offer"
   has_lines "$offer" || fail "bucket/kronidas.json does not have the place of this line once: $absent"
 }
 
 scoop() {
   given $# VERSION '[FOLDER]'
   variables GH_REPO
-  local version=$1 offer=$scratch/bucket sum there change
+  local version=$1 offer=$scratch/bucket sum arm_sum there change
   a_version "$version"
   if ! is_true PUBLISH; then
     [ -n "${2-}" ] || fail "FOLDER is missing"
@@ -411,7 +422,7 @@ unknown() {
 report() {
   given $# VERSION
   variables GH_REPO
-  local version=$1 there scoop=wrong sum lines absent
+  local version=$1 there scoop=wrong sum arm_sum lines absent
   a_version "$version"
   refs=$(list_origin) || unknown "origin did not answer"
   releases=$(list_releases) || unknown "GitHub did not list the releases"

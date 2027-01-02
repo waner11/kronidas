@@ -20,7 +20,7 @@ stopped() { [ "$told" ] || echo "FAILED $name: expected no error, got one from: 
 package_file() { printf 'Package {\n    name: "kronidas"\n    version: "%s"\n    toolchain: "0.0.24"\n}\n' "$1"; }
 main_file() { printf 'module kronidas.main\n\npub const VERSION: str = "%s"\n\npub fn main() {}\n' "$1"; }
 bucket_file() {
-  local version=$1 sum=$2 address=${3:-https://github.com/$GH_REPO/releases/download/v$1/kronidas-windows-x64.zip}
+  local version=$1 sum=$2 arm_sum=$3 address=${4:-https://github.com/$GH_REPO/releases/download/v$1/kronidas-windows-x64.zip}
   cat << EOF
 {
     "version": "$version",
@@ -28,7 +28,13 @@ bucket_file() {
     "architecture": {
         "64bit": {
             "url": "$address",
+            "extract_dir": "kronidas-windows-x64",
             "hash": "$sum"
+        },
+        "arm64": {
+            "url": "https://github.com/$GH_REPO/releases/download/v$1/kronidas-windows-arm64.zip",
+            "extract_dir": "kronidas-windows-arm64",
+            "hash": "$arm_sum"
         }
     },
     "bin": "kronidas.exe",
@@ -36,7 +42,13 @@ bucket_file() {
         "architecture": {
             "64bit": {
                 "url": "https://github.com/$GH_REPO/releases/download/v\$version/kronidas-windows-x64.zip"
+            },
+            "arm64": {
+                "url": "https://github.com/$GH_REPO/releases/download/v\$version/kronidas-windows-arm64.zip"
             }
+        },
+        "hash": {
+            "url": "\$baseurl/SHA256SUMS.txt"
         }
     }
 }
@@ -118,7 +130,8 @@ released() {
   mkdir -p "$GH_STATE/assets/v0.2.0"
   cp "$packages"/* "$GH_STATE/assets/v0.2.0"
 }
-windows_sum() { sed -n 's/ .*windows.*//p' "$1/SHA256SUMS.txt"; }
+windows_sum() { sed -n 's/ .*windows-x64\.zip$//p' "$1/SHA256SUMS.txt"; }
+arm_sum() { sed -n 's/ .*windows-arm64\.zip$//p' "$1/SHA256SUMS.txt"; }
 
 run() {
   refs_before=$(refs)
@@ -460,7 +473,7 @@ is_out() {
   local file
   ended
   grep -q '^v0.2.0 false ' "$GH_STATE/releases" || fail "a release" "$(cat "$GH_STATE/releases")"
-  same "the files" $'SHA256SUMS.txt\nkronidas-linux-x64.tar.gz\nkronidas-windows-x64.zip' "$(cd "$GH_STATE/assets/v0.2.0" && printf '%s\n' * | LC_ALL=C sort)"
+  same "the files" $'SHA256SUMS.txt\nkronidas-linux-x64.tar.gz\nkronidas-windows-arm64.zip\nkronidas-windows-x64.zip' "$(cd "$GH_STATE/assets/v0.2.0" && printf '%s\n' * | LC_ALL=C sort)"
   for file in "$packages"/*; do cmp "$file" "$GH_STATE/assets/v0.2.0/${file##*/}" || fail "the file $file" "another"; done
 }
 case_publish_good() {
@@ -767,7 +780,7 @@ offered() {
   no_release
   same "the parent" "$1" "$(at main^)"
   same "the files of the commit" bucket/kronidas.json "$(git -C "$origin" diff --name-only main^ main)"
-  same "bucket/kronidas.json" "$(bucket_file 0.2.0 "$(windows_sum "$GH_STATE/assets/v0.2.0")")" "$(bucket)"
+  same "bucket/kronidas.json" "$(bucket_file 0.2.0 "$(windows_sum "$GH_STATE/assets/v0.2.0")" "$(arm_sum "$GH_STATE/assets/v0.2.0")")" "$(bucket)"
   same "the message" 'Offer Kronidas 0.2.0 through Scoop' "$(git -C "$origin" show -s --format=%B main)"
   same "the author" "$bot <$bot_mail> $bot <$bot_mail>" "$(git -C "$origin" show -s --format='%an <%ae> %cn <%ce>' main)"
   same "the tag" "$built" "$(at refs/tags/v0.2.0)"
@@ -808,7 +821,7 @@ case_scoop_refused() {
   scoop
   refused 'five times' "$finish_order"
   same "the pushes" 5 "$(grep -c push "$home/pushes")"
-  add 'Another sum' bucket/kronidas.json "$(bucket_file 0.2.0 "$before_sum")"
+  add 'Another sum' bucket/kronidas.json "$(bucket_file 0.2.0 "$before_sum" "$before_sum")"
   rm "$home/pushes"
   scoop
   refused 'five times' "$finish_order"
@@ -817,7 +830,7 @@ case_scoop_refused() {
 case_scoop_same() {
   tagged
   released
-  add 'Already there' bucket/kronidas.json "$(bucket_file 0.2.0 "$(windows_sum "$packages")")"
+  add 'Already there' bucket/kronidas.json "$(bucket_file 0.2.0 "$(windows_sum "$packages")" "$(arm_sum "$packages")")"
   scoop
   ended 'already offers 0.2.0'
   untouched
@@ -825,7 +838,7 @@ case_scoop_same() {
 case_scoop_newer() {
   tagged
   released
-  add 'A newer one' bucket/kronidas.json "$(bucket_file 0.10.0 "$before_sum")"
+  add 'A newer one' bucket/kronidas.json "$(bucket_file 0.10.0 "$before_sum" "$before_sum")"
   scoop
   ended 'already offers 0.10.0'
   untouched
@@ -858,23 +871,27 @@ case_scoop_sum() {
   sed -i '/windows/d' "$GH_STATE/assets/v0.2.0/SHA256SUMS.txt"
   scoop
   refused 'one sum of kronidas-windows-x64.zip'
+  cp "$packages/SHA256SUMS.txt" "$GH_STATE/assets/v0.2.0/SHA256SUMS.txt"
+  sed -i '/arm64/d' "$GH_STATE/assets/v0.2.0/SHA256SUMS.txt"
+  scoop
+  refused 'one sum of kronidas-windows-arm64.zip'
 }
 case_scoop_mend() {
   local other
   tagged
   released
-  add 'Another sum' bucket/kronidas.json "$(bucket_file 0.2.0 "$before_sum")"
+  add 'Another sum' bucket/kronidas.json "$(bucket_file 0.2.0 "$before_sum" "$before_sum")"
   other=$(at main)
   scoop
   offered "$other"
   tagged
   add 'Another address' bucket/kronidas.json \
-    "$(bucket_file 0.2.0 "$(windows_sum "$packages")" https://github.com/another/kronidas/releases/download/v0.1.0/kronidas-windows-x64.zip)"
+    "$(bucket_file 0.2.0 "$(windows_sum "$packages")" "$(arm_sum "$packages")" https://github.com/another/kronidas/releases/download/v0.1.0/kronidas-windows-x64.zip)"
   other=$(at main)
   scoop
   offered "$other"
   tagged
-  add 'No sum' bucket/kronidas.json "$(bucket_file 0.1.0 "$before_sum" | sed '/"hash"/d')"
+  add 'No sum' bucket/kronidas.json "$(bucket_file 0.1.0 "$before_sum" "$before_sum" | sed '/"hash"/d')"
   scoop
   refused 'bucket/kronidas.json does not have'
 }
@@ -882,11 +899,12 @@ case_scoop_try() {
   local sum changes
   other_packages
   sum=$(windows_sum "$home/other")
+  arm=$(arm_sum "$home/other")
   run scoop 0.2.0 "$home/other"
   ended
   untouched
   called
-  changes=$({ diff <(bucket_file 0.1.0 "$before_sum") <(bucket_file 0.2.0 "$sum") || true; } | sed -n 's/^> /+/p; s/^< /-/p' | sort)
+  changes=$({ diff <(bucket_file 0.1.0 "$before_sum" "$before_sum") <(bucket_file 0.2.0 "$sum" "$arm") || true; } | sed -n 's/^> /+/p; s/^< /-/p' | sort)
   same "the change" "$changes" "$(grep '^[-+] ' <<< "$out" | sort)"
   same "the change in the summary" "$changes" "$(grep '^[-+] ' "$GITHUB_STEP_SUMMARY" | sort)"
   same "the changes of the folder" '' "$(git -C "$clone" status --porcelain)"
@@ -931,11 +949,11 @@ case_report_all() {
   take --depth 1
   git -C "$clone" fetch -q --depth 1 "$origin" "$start"
   git -C "$clone" checkout -q --detach "$start"
-  add 'Scoop' bucket/kronidas.json "$(bucket_file 0.2.0 "$(windows_sum "$packages")")"
+  add 'Scoop' bucket/kronidas.json "$(bucket_file 0.2.0 "$(windows_sum "$packages")" "$(arm_sum "$packages")")"
   run report 0.2.0
   reports 'Done: all'
   silent 'Left:' "$finish_order"
-  add 'A newer one' bucket/kronidas.json "$(bucket_file 0.10.0 "$before_sum")"
+  add 'A newer one' bucket/kronidas.json "$(bucket_file 0.10.0 "$before_sum" "$before_sum")"
   run report 0.2.0
   reports 'Done: all'
   silent 'Left:' "$finish_order"
@@ -945,8 +963,9 @@ case_report_wrong_scoop() {
   tagged
   released
   sum=$(windows_sum "$packages")
-  for file in "$(bucket_file 0.2.0 "$before_sum")" "$(bucket_file 0.2.0 "$sum" https://example.com/kronidas-windows-x64.zip)" \
-    "$(bucket_file 0.2.0 "$sum" | sed '/"hash"/d')"; do
+  arm=$(arm_sum "$packages")
+  for file in "$(bucket_file 0.2.0 "$before_sum" "$before_sum")" "$(bucket_file 0.2.0 "$sum" "$arm" https://example.com/kronidas-windows-x64.zip)" \
+    "$(bucket_file 0.2.0 "$sum" "$arm" | sed '/"hash"/d')"; do
     add 'Wrong' bucket/kronidas.json "$file"
     run report 0.2.0
     reports 'Done: main, the tag v0.2.0 and the release' 'Left: Scoop' "$finish_order"
@@ -956,7 +975,7 @@ case_report_wrong_scoop() {
 case_report_nosum() {
   tagged
   released
-  add 'Scoop' bucket/kronidas.json "$(bucket_file 0.2.0 "$(windows_sum "$packages")")"
+  add 'Scoop' bucket/kronidas.json "$(bucket_file 0.2.0 "$(windows_sum "$packages")" "$(arm_sum "$packages")")"
   echo 'release download' > "$GH_STATE/fail"
   run report 0.2.0
   refused 'did not give SHA256SUMS.txt'
@@ -1121,6 +1140,7 @@ make_world() {
   place "$work/world"
   mkdir -p "$packages" "$GH_STATE"
   echo 'Windows' > "$packages/kronidas-windows-x64.zip"
+  echo 'Windows ARM64' > "$packages/kronidas-windows-arm64.zip"
   echo 'Linux' > "$packages/kronidas-linux-x64.tar.gz"
   (cd "$packages" && sha256sum kronidas-* > SHA256SUMS.txt)
 
@@ -1130,7 +1150,7 @@ make_world() {
   first=$(git -C "$origin" -c user.name=Somebody -c user.email=somebody@example.com commit-tree -m Empty "$tree")
   set_ref refs/heads/main "$first"
   add 'First (#1)' .gitattributes '* text=auto eol=lf' package.blood "$(package_file 0.1.0)" \
-    src/main.blood "$(main_file 0.1.0)" bucket/kronidas.json "$(bucket_file 0.1.0 "$before_sum")" \
+    src/main.blood "$(main_file 0.1.0)" bucket/kronidas.json "$(bucket_file 0.1.0 "$before_sum" "$before_sum")" \
     tools/release.md "$notes" tools/release.sh "$(cat "$root/tools/release.sh")"
   first=$(at main)
   set_ref refs/tags/v0.1.0 "$first"
