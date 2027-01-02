@@ -6,10 +6,15 @@
     "architecture": {
         "64bit": {
             "url": "https://github.com/waner11/kronidas/releases/download/v0.2.0/kronidas-windows-x64.zip",
+            "extract_dir": "kronidas-windows-x64",
             "hash": "46e4df65d30bced9a5b6e01a65b6e62b84adbfab00b8290a3c8a39192d431c95"
+        },
+        "arm64": {
+            "url": "https://github.com/waner11/kronidas/releases/download/v0.2.0/kronidas-windows-arm64.zip",
+            "extract_dir": "kronidas-windows-arm64",
+            "hash": "0000000000000000000000000000000000000000000000000000000000000000"
         }
     },
-    "extract_dir": "kronidas-windows-x64",
     "bin": "kronidas.exe",
     "shortcuts": [
         [
@@ -22,6 +27,9 @@
         "architecture": {
             "64bit": {
                 "url": "https://github.com/waner11/kronidas/releases/download/v$version/kronidas-windows-x64.zip"
+            },
+            "arm64": {
+                "url": "https://github.com/waner11/kronidas/releases/download/v$version/kronidas-windows-arm64.zip"
             }
         },
         "hash": {

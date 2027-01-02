@@ -1,5 +1,6 @@
-# Tries install.ps1 with the packages in FOLDER, which has kronidas-windows-x64.zip and SHA256SUMS.txt. Each case runs
-# it as a person does, in folders and a registry key of its own, so it changes nothing of who starts it.
+# Tries install.ps1 with the packages in FOLDER, which has kronidas-windows-x64.zip, kronidas-windows-arm64.zip and
+# SHA256SUMS.txt. Each case runs it as a person does, in folders and a registry key of its own, so it changes nothing
+# of who starts it.
 # With -Real it uses the real folders and PATH, and so runs only in GitHub Actions.
 # usage: tools/install_tests.ps1 FOLDER [-Real] [-Case NAME]
 param([Parameter(Mandatory)][string]$Folder, [switch]$Real, [string]$Case = '*')
@@ -242,10 +243,10 @@ if ([Microsoft.Win32.Registry]::CurrentUser.GetValue('Mark') -cne '$($c.Id)') {
         Expect 'no downloads left' '' @(Get-ChildItem -LiteralPath $c.Temp -Filter 'kronidas-*' | Where-Object { $_.Name -ne (Split-Path -Leaf $shared.Work) } | ForEach-Object Name)
     }
 
-    function Expect-Installed($c, [string]$From, [string]$Version, [bool]$PathAdded = $true) {
-        $files = @(Get-PackageFiles "$From\$package")
+    function Expect-Installed($c, [string]$From, [string]$Version, [bool]$PathAdded = $true, [string]$File = $package) {
+        $files = @(Get-PackageFiles "$From\$File")
         Expect 'the files of the package' @($files | Sort-Object) @(Get-Files $c.Folder | Where-Object { $_ -notlike 'installed.txt *' } | Sort-Object)
-        $record = @("version $Version", "sum $((Get-FileHash -LiteralPath "$From\$package").Hash.ToLower())")
+        $record = @("version $Version", "sum $((Get-FileHash -LiteralPath "$From\$File").Hash.ToLower())")
         if ($PathAdded) { $record += 'path added' }
         $lines = @(Get-Content -LiteralPath $c.Record)
         Expect 'the record' ($record + @($files | ForEach-Object { 'file ' + $_.Split(' ')[0] } | Sort-Object) + 'done') (@($lines -notlike 'file *' -ne 'done') + @($lines -like 'file *' | Sort-Object) + $lines[-1])
@@ -851,13 +852,24 @@ while (!(Test-Path -LiteralPath '$($c.Folder).old') -and !`$result.IsCompleted) 
     }
     'arm64' = {
         $before = Get-State $c
+        $arm = 'kronidas-windows-arm64.zip'
         $key = "Software\KronidasTry-$($c.Id)\Machine"
-        [Microsoft.Win32.Registry]::SetValue("HKEY_CURRENT_USER\$key\SYSTEM\CurrentControlSet\Control\Session Manager\Environment", 'PROCESSOR_ARCHITECTURE', 'ARM64')
+        $environment = "HKEY_CURRENT_USER\$key\SYSTEM\CurrentControlSet\Control\Session Manager\Environment"
+        # As an x64 PowerShell sees the computer on Windows ARM64.
+        [Microsoft.Win32.Registry]::SetValue($environment, 'PROCESSOR_ARCHITECTURE', 'AMD64')
+        [Microsoft.Win32.Registry]::SetValue($environment, 'PROCESSOR_ARCHITEW6432', 'ARM64')
         # Windows PowerShell cannot load a module without the real key, so these come first.
         $first = "Import-Module Microsoft.PowerShell.Management, Microsoft.PowerShell.Utility`n`$machine = [Microsoft.Win32.Registry]::CurrentUser.OpenSubKey('Machine')`n`$null = [KronidasTry.Native]::RegOverridePredefKey([IntPtr]-2147483646, `$machine.Handle.DangerousGetHandle())"
-        Expect-Failure (Install $c $shared.NewAddress -First $first) "${notInstalled}there is no package for Windows ARM64. There is one for Windows x64 and one for Linux x86-64"
+        # A release from before Windows ARM64 has only the x64 package.
+        $old = Copy-Package $c
+        Set-Sum $old
+        Expect-Failure (Install $c (Get-Address $old) -First $first) "${notInstalled}this release has no package for Windows ARM64 ($arm)"
         Expect-Same $c $before
-        Install-Old $c
+        # Native ARM64 PowerShell has only PROCESSOR_ARCHITECTURE.
+        [Microsoft.Win32.Registry]::SetValue($environment, 'PROCESSOR_ARCHITECTURE', 'ARM64')
+        [Microsoft.Win32.Registry]::SetValue($environment, 'PROCESSOR_ARCHITEW6432', '')
+        Expect-Done (Install $c $shared.NewAddress -First $first) (Get-InstalledText $c $shared.Version $shared.NewAddress)
+        Expect-Installed $c $shared.New $shared.Version -File $arm
         $null = New-Item -ItemType Directory "$($c.Profile)\scoop\apps\kronidas"
         Expect-Done (Uninstall $c $first) (Get-UninstalledText $c)
         Expect-Gone $c

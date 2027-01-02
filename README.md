@@ -7,9 +7,18 @@ A light terminal with vertical and horizontal tabs, tab groups and split panes, 
 
 ![Kronidas with grouped tabs, split panes, command blocks and the state of each program](docs/kronidas.png)
 
-> **Status: early.** It runs on Windows x64 and on Linux x86-64, under X11 and Wayland. Linux
-> has only been tried on Ubuntu 24.04 in a container without a graphics card. The Blood code compiles
-> for macOS, but nobody has linked or run it there yet.
+> **Status: early.** It runs on Windows x64 and on Linux x86-64, under X11 and Wayland. Linux has only
+> been tried on Ubuntu 24.04 in a container without a graphics card. The Blood code compiles for macOS,
+> but nobody has linked or run it there yet. The Windows x64 package has not been tested on Windows 11
+> on ARM under emulation.
+>
+> Windows ARM64 is not available yet: there is no `kronidas-windows-arm64.zip` release. The native
+> ARM64 build is currently blocked in Blood, which passes `-fno-gnu-inline-asm` to the C code of
+> external packages, while on ARM64 `<windows.h>` includes Clang's `intrin.h`; it fails in Blood's `ui`
+> package at `win/d3d12_win.c` (still in Blood 0.0.30/dev). See
+> [waner11/kronidas#97](https://github.com/waner11/kronidas/issues/97) and
+> [anomalyco/blood#214](https://github.com/anomalyco/blood/issues/214) /
+> [#11273](https://github.com/anomalyco/blood/issues/11273).
 
 ## What it does
 
@@ -93,8 +102,9 @@ curl -fsSL https://raw.githubusercontent.com/waner11/kronidas/main/install.sh | 
 Your settings and your session, `settings.toml` and `session.json`, stay.
 
 You can also download the [latest release](https://github.com/waner11/kronidas/releases/latest): take
-`kronidas-windows-x64.zip` or `kronidas-linux-x64.tar.gz` from *Assets*. Its page says what has changed
-since the one before.
+`kronidas-windows-x64.zip` or `kronidas-linux-x64.tar.gz` from *Assets*. `kronidas-windows-arm64.zip`
+is not published yet; see [waner11/kronidas#97](https://github.com/waner11/kronidas/issues/97). Its page
+says what has changed since the one before.
 
 On Windows you can also install it with [Scoop](https://scoop.sh), which puts it in the Start menu and in
 `PATH`, and needs git for the first line:
@@ -106,13 +116,14 @@ scoop install kronidas/kronidas
 
 `scoop update kronidas` then brings each new release, with Kronidas closed.
 
-- Windows: unpack it and start `kronidas.exe`. It is not signed, so Windows may warn the first time:
-  choose **More info**, then **Run anyway**. Smart App Control in Windows 11, where it is on, can block
-  it with no such choice. Keep the other files beside it. `vcruntime140.dll` is Microsoft's Visual C++
-  runtime, which Kronidas needs to start, and is under [Microsoft's own terms](THIRD_PARTY.md).
+- Windows x64: unpack the package and start `kronidas.exe`. It is not signed, so Windows may warn the
+  first time: choose **More info**, then **Run anyway**. Smart App Control in Windows 11, where it is
+  on, can block it with no such choice. Keep the other files beside it. `vcruntime140.dll` is Microsoft's
+  Visual C++ runtime, which Kronidas needs to start, and is under [Microsoft's own terms](THIRD_PARTY.md).
   `conpty.dll` and `OpenConsole.exe` are Microsoft's newer console. Without them long output is slower,
   Shift+Enter in Claude Code sends the message instead of adding a line, and Claude Code does not report
-  its state to Kronidas, though Codex still does.
+  its state to Kronidas, though Codex still does. The Windows ARM64 package is not published yet; see
+  [waner11/kronidas#97](https://github.com/waner11/kronidas/issues/97).
 - Linux: it is built on Ubuntu 24.04 and needs a system about as new, a monospaced font and a Vulkan
   driver (`mesa-vulkan-drivers` on Ubuntu). Keep `libwgpu_native.so` beside `kronidas`.
 
@@ -123,15 +134,17 @@ and take the same files from *Artifacts*. GitHub asks you to sign in for that an
 
 ### Check a download
 
-`SHA256SUMS.txt`, beside the packages in the same release or Build run, has the SHA-256 sum of both. It
+`SHA256SUMS.txt`, beside the packages in the same release or Build run, has the SHA-256 sum of each. It
 tells you whether what you downloaded is the file that was published, and does not take the warning of
-Windows away. Put it in the folder of your download, which can be one package or both, and check there.
+Windows away. Put it in the folder of your download, which can be one package or more, and check there.
 
 On Windows, in PowerShell, this prints the line of the package, or nothing if the file is not the same:
 
 ```powershell
 Select-String (Get-FileHash kronidas-windows-x64.zip).Hash SHA256SUMS.txt
 ```
+
+There is no `kronidas-windows-arm64.zip` yet; see [waner11/kronidas#97](https://github.com/waner11/kronidas/issues/97).
 
 On Linux, this says `OK` beside the name of each package that is there:
 
@@ -592,15 +605,22 @@ Then, on any system:
 ```sh
 blood pkg fetch
 blood test
-blood build --release kronidas.main -o kronidas      # kronidas.exe on Windows
+blood build --release kronidas.main -o kronidas      # kronidas.exe on Windows x64
+blood build --release --target aarch64-pc-windows-msvc kronidas.main -o kronidas.exe  # Windows ARM64
 ```
+
+The Windows ARM64 build currently fails in Blood's `ui` package (`intrin.h` inline assembly); see
+[waner11/kronidas#97](https://github.com/waner11/kronidas/issues/97).
 
 On Windows the result works by itself where Microsoft's Visual C++ runtime is installed. If Windows asks
 for `VCRUNTIME140.dll`, as it can when you copy `kronidas.exe` alone to another computer, install the
-[runtime](https://aka.ms/vc14/vc_redist.x64.exe). To print long output as fast as the download does, take
-`runtimes/win-x64/native/conpty.dll` and `build/native/runtimes/x64/OpenConsole.exe` from
+[runtime](https://aka.ms/vc14/vc_redist.x64.exe) (or `vc_redist.arm64.exe` on ARM64). To print long output
+as fast as the download does, take
+`runtimes/win-x64/native/conpty.dll` and `build/native/runtimes/x64/OpenConsole.exe` (or
+`runtimes/win-arm64/native/conpty.dll` and `build/native/runtimes/arm64/OpenConsole.exe` for ARM64) from
 [Microsoft.Windows.Console.ConPTY 1.25.261218001](https://www.nuget.org/packages/Microsoft.Windows.Console.ConPTY/1.25.261218001),
-which is a zip file, and put both beside `kronidas.exe`.
+which is a zip file, and put both beside `kronidas.exe`. For ARM64, put
+`vendor/conpty/arm64/conpty.lib` in place of `vendor/conpty/conpty.lib` before building.
 
 Blood is pre-alpha and changes without notice, so `package.blood` pins the exact version.
 

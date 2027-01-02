@@ -163,7 +163,7 @@
         try {
             Add-Type -AssemblyName System.IO.Compression.FileSystem
             [IO.Compression.ZipFile]::ExtractToDirectory($Zip, $new)
-            $inside = "$new\kronidas-windows-x64"
+            $inside = "$new\$($package -replace '\.zip$', '')"
             if (!(Test-Path -LiteralPath "$inside\kronidas.exe" -PathType Leaf)) { throw 'it has no kronidas.exe' }
             foreach ($file in [IO.Directory]::GetFiles($inside)) {
                 $name = [IO.Path]::GetFileName($file)
@@ -274,12 +274,21 @@
     $placed = $false
     try {
         $system = if ($env:OS -ne 'Windows_NT') { [Environment]::OSVersion.Platform }
-        elseif (!$Uninstall) {
-            # The one of the computer, also in a 32-bit or emulated PowerShell.
-            $processor = [Microsoft.Win32.Registry]::GetValue('HKEY_LOCAL_MACHINE\SYSTEM\CurrentControlSet\Control\Session Manager\Environment', 'PROCESSOR_ARCHITECTURE', '')
-            if ($processor -ne 'AMD64') { "Windows $processor" }
+        if (!$system -and !$Uninstall) {
+            # The one of the computer, also in a 32-bit or emulated PowerShell. Under emulation
+            # PROCESSOR_ARCHITEW6432 is the architecture of the computer and PROCESSOR_ARCHITECTURE is that of
+            # the process; the registry has the computer's own PROCESSOR_ARCHITECTURE.
+            $key = 'HKEY_LOCAL_MACHINE\SYSTEM\CurrentControlSet\Control\Session Manager\Environment'
+            $processor = [Microsoft.Win32.Registry]::GetValue($key, 'PROCESSOR_ARCHITECTURE', '')
+            if (!$processor) { $processor = $env:PROCESSOR_ARCHITECTURE }
+            $under = [Microsoft.Win32.Registry]::GetValue($key, 'PROCESSOR_ARCHITEW6432', '')
+            if (!$under) { $under = $env:PROCESSOR_ARCHITEW6432 }
+            if ($under) { $processor = $under }
+            if ($processor -eq 'AMD64') { $package = 'kronidas-windows-x64.zip' }
+            elseif ($processor -eq 'ARM64') { $package = 'kronidas-windows-arm64.zip' }
+            else { $system = "Windows $processor" }
         }
-        if ($system) { throw "there is no package for $system. There is one for Windows x64 and one for Linux x86-64" }
+        if ($system) { throw "there is no package for $system. There is one for Windows x64, Windows ARM64 and Linux x86-64" }
         if (!$env:LOCALAPPDATA -or !$env:APPDATA) { throw 'LOCALAPPDATA or APPDATA is empty' }
         if ($Uninstall) { Uninstall-Kronidas; return }
 
@@ -300,8 +309,13 @@
         $work = [IO.Path]::Combine([IO.Path]::GetTempPath(), "kronidas-$([guid]::NewGuid())")
         $null = [IO.Directory]::CreateDirectory($work)
         Get-Download "$from/SHA256SUMS.txt" "$work\SHA256SUMS.txt"
-        $sums = @([IO.File]::ReadAllLines("$work\SHA256SUMS.txt") -cmatch '^[0-9a-f]{64} [ *]kronidas-windows-x64\.zip$')
-        if ($sums.Count -ne 1) { throw "SHA256SUMS.txt does not have one sum for $package" }
+        $sums = @([IO.File]::ReadAllLines("$work\SHA256SUMS.txt") -cmatch ('^[0-9a-f]{64} [ *]' + [regex]::Escape($package) + '$'))
+        if ($sums.Count -ne 1) {
+            if ($package -eq 'kronidas-windows-arm64.zip' -and $sums.Count -eq 0) {
+                throw "this release has no package for Windows ARM64 ($package)"
+            }
+            throw "SHA256SUMS.txt does not have one sum for $package"
+        }
         $sum = $sums[0].Substring(0, 64)
 
         $installed = if ((Get-Kind $folder) -eq 'ours') { Read-Record $folder }

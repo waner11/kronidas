@@ -1,19 +1,24 @@
 # Puts beside the programs in FOLDER the files of Microsoft's Visual C++ runtime that they import, taken
 # unchanged from Visual Studio. Fails if one is missing, is a preview or is not signed by Microsoft.
-# usage: tools/vcruntime.ps1 FOLDER [VISUAL_STUDIO]
-param([Parameter(Mandatory)][string]$Folder, [string]$VisualStudio)
+# usage: tools/vcruntime.ps1 FOLDER [-Arch x64|arm64] [VISUAL_STUDIO]
+param(
+    [Parameter(Mandatory)][string]$Folder,
+    [ValidateSet('x64', 'arm64')][string]$Arch = 'x64',
+    [string]$VisualStudio
+)
 $ErrorActionPreference = 'Stop'
 if (!(Test-Path -LiteralPath $Folder -PathType Container)) { throw "$Folder is not a folder" }
 if (!$VisualStudio) {
     # Without -prerelease, vswhere leaves out the previews of Visual Studio.
-    $VisualStudio = & "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe" -latest -products * -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath
-    if (!$VisualStudio) { throw 'no Visual Studio with the C++ tools' }
+    $component = if ($Arch -eq 'arm64') { 'Microsoft.VisualStudio.Component.VC.Tools.ARM64' } else { 'Microsoft.VisualStudio.Component.VC.Tools.x86.x64' }
+    $VisualStudio = & "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe" -latest -products * -requires $component -property installationPath
+    if (!$VisualStudio) { throw "no Visual Studio with the C++ tools for $Arch" }
 }
 # There can be several versions. This is the one that goes with the libraries the program is linked with.
 $version = (Get-Content "$VisualStudio\VC\Auxiliary\Build\Microsoft.VCRedistVersion.default.txt" -TotalCount 1).Trim()
 $redist = "$VisualStudio\VC\Redist\MSVC"
-$source = @(Get-Item "$redist\$version\x64\Microsoft.VC*.CRT" -ErrorAction Ignore)
-if ($source.Count -ne 1) { throw "expected one x64 runtime folder of $version in $redist, found $($source.Count); it has $((Get-ChildItem $redist).Name)" }
+$source = @(Get-Item "$redist\$version\$Arch\Microsoft.VC*.CRT" -ErrorAction Ignore)
+if ($source.Count -ne 1) { throw "expected one $Arch runtime folder of $version in $redist, found $($source.Count); it has $((Get-ChildItem $redist).Name)" }
 $added = @()
 do {
     $programs = Get-ChildItem $Folder -File | Where-Object Extension -in '.exe', '.dll'

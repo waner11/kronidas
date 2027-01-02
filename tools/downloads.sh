@@ -7,7 +7,8 @@ blood_linux_sum=e17a873659d8efbc8b772a50fdfda5d4caa34918f03d69b7bbc519028aceda94
 wgpu=https://github.com/gfx-rs/wgpu-native/releases/download/v29.0.1.1
 wgpu_sum=95a4d90c071005a98d03eab348beaa6b07e16eb00d1dcdb9f8348f75eb97ec5a
 
-# The program is linked against vendor/conpty/conpty.lib, so both have to be the same version.
+# The program is linked against vendor/conpty/conpty.lib and vendor/conpty/arm64/conpty.lib, so all have to
+# be the same version.
 console=https://www.nuget.org/api/v2/package/Microsoft.Windows.Console.ConPTY/1.25.261218001
 console_sum=86e2d70f26646b6d717471d31d3c66651de9c2d96fd3e893a798e1682c9054ed
 console_notice=https://raw.githubusercontent.com/microsoft/terminal/v1.25.3521.0/NOTICE.md
