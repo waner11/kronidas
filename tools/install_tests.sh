@@ -1,11 +1,18 @@
 #!/bin/bash
 # Installs, updates and uninstalls Kronidas with install.sh and the packages in FOLDER, in a container of
 # IMAGE that is thrown away. With old-glibc it only checks that install.sh refuses that system.
+# FOLDER has the packages for Linux x86-64 and aarch64, and the processor of IMAGE says which one is tried.
 # usage: tools/install_tests.sh FOLDER IMAGE [old-glibc] (needs Docker)
 set -euo pipefail
 script=/repo/install.sh
 suite=/repo/tools/install_tests.sh
-package=kronidas-linux-x64.tar.gz
+processor=$(uname -m)
+# The one folder in the package of this processor, and what belongs to the other processor.
+case $processor in
+  aarch64) top=kronidas-linux-arm64 other_top=kronidas-linux-x64 other_processor=x86_64 other_ldconfig=x86-64 ;;
+  *) top=kronidas-linux-x64 other_top=kronidas-linux-arm64 other_processor=aarch64 other_ldconfig=AArch64 ;;
+esac
+package=$top.tar.gz
 
 # What the cases use. Each one runs as a process of its own, with a HOME of its own.
 
@@ -76,7 +83,7 @@ installed_from() {
 installed() {
   local version
   version=$(basename "/made/$1"/v*)
-  installed_from "/made/$1/kronidas-linux-x64" "${version#v}" "$(sed "s/ .*//;q" "/made/$1/sum")"
+  installed_from "/made/$1/$top" "${version#v}" "$(sed "s/ .*//;q" "/made/$1/sum")"
 }
 older() {
   from older
@@ -106,21 +113,34 @@ not_ours() { echo "$1 is not from this script. Move it somewhere else and run th
 
 # The cases that start without the packages that Kronidas needs.
 
+published() {
+  curl -fsSL --retry 3 -o /dev/null "https://github.com/waner11/kronidas/releases/tag/v$1" ||
+    fail "the version of a release" "$1"
+}
 case_no_terminal() {
   unset KRONIDAS_INSTALL_FROM
+  local site=https://github.com/waner11/kronidas/releases/latest/download version
+  curl -fsSL --retry 3 -o "$HOME/sums" "$site/SHA256SUMS.txt"
   install
+  # Releases up to 0.2.0 have no package for aarch64, and there the installer has to say so.
+  if [ "$processor" = aarch64 ] && ! grep -q "$package\$" "$HOME/sums"; then
+    version=$(sed -n "s/^${refused}Kronidas \(.*\) has no package for .*/\1/p" <<< "$out")
+    ended 1 "${refused}Kronidas $version has no package for Linux aarch64"
+    published "$version"
+    nothing_installed
+    no_apt
+    return
+  fi
   # The published release can need other libraries than the package that the rest of the cases try.
   ended 0
   says "$needs" 'sudo apt-get update && sudo apt-get install -y '
   silent "$question" 'Taking the packages'
   no_apt
-  local site=https://github.com/waner11/kronidas/releases/latest/download version
   curl -fsSL --retry 3 -o "$HOME/$package" "$site/$package"
   tar -xzf "$HOME/$package" -C "$HOME"
   version=$(sed -n 's/^Kronidas \(.*\) is installed in .*/\1/p' <<< "$out")
-  curl -fsSL --retry 3 -o /dev/null "https://github.com/waner11/kronidas/releases/tag/v$version" ||
-    fail "the version of a release" "$version"
-  installed_from "$HOME/kronidas-linux-x64" "$version" "$(sha256sum < "$HOME/$package" | sed 's/ .*//')"
+  published "$version"
+  installed_from "$HOME/$top" "$version" "$(sha256sum < "$HOME/$package" | sed 's/ .*//')"
 }
 case_says_no() {
   from older
@@ -287,6 +307,12 @@ case_unknown_library() {
   silent apt-get "$question"
   installed unknown
 }
+case_other_vulkan() {
+  front ldconfig "echo 'libvulkan.so.1 (libc6,$other_ldconfig) => /lib/libvulkan.so.1'"
+  install
+  ended 0 "${needs}libvulkan.so.1" 'sudo apt-get update && sudo apt-get install -y libvulkan1'
+  installed new
+}
 case_again() {
   install
   installed new
@@ -339,7 +365,28 @@ case_sum() {
   nothing_installed
   refuses sum "the sum of $package is not the one in SHA256SUMS.txt"
 }
-case_no_sum() { refuses no-sum "SHA256SUMS.txt does not have one sum for $package"; }
+case_no_sum() {
+  local sums=/made/no-sum/v9.9.9/SHA256SUMS.txt why="Kronidas 9.9.9 has no package for Linux $processor"
+  grep -q " $other_top.tar.gz\$" "$sums" || fail "the line of the other package" "$(cat "$sums")"
+  from no-sum
+  install
+  ended 1 "$refused$why"
+  nothing_installed
+  refuses no-sum "$why"
+}
+case_bad_sum() {
+  refuses bad-sum "SHA256SUMS.txt does not have one sum for $package"
+  from two-bad-sums
+  install
+  ended 1 "${kept}SHA256SUMS.txt does not have one sum for $package"
+  unchanged
+}
+case_spare_line() {
+  from spare-line
+  install
+  ended 0 "Kronidas 9.9.9 is installed in $folder."
+  installed new
+}
 case_two_sums() { refuses two-sums "SHA256SUMS.txt does not have one sum for $package"; }
 case_no_package() { refuses no-package "file:///made/no-package/v9.9.9/$package did not download ("; }
 case_broken_tar() { refuses broken-tar "$package did not unpack ("; }
@@ -614,17 +661,24 @@ case_no_release() {
 }
 
 case_system() {
-  local more='There is one for Windows x64 and one for Linux x86-64'
+  local more='There is one for Windows x64, one for Linux x86-64 and one for Linux aarch64'
   front uname 'case $1 in -s) echo Darwin;; *) echo x86_64;; esac'
   install
   ended 1 "${refused}there is no package for Darwin x86_64. $more"
-  front uname 'case $1 in -s) echo Linux;; *) echo aarch64;; esac'
+  front uname 'case $1 in -s) echo Linux;; *) echo armv7l;; esac'
   install
-  ended 1 "${refused}there is no package for Linux aarch64. $more"
+  ended 1 "${refused}there is no package for Linux armv7l. $more"
   rm "$HOME/front/uname"
   front getconf 'exit 1'
   install
   ended 1 "${refused}this system does not use glibc, and the package needs it"
+  nothing_installed
+}
+case_other_processor() {
+  front uname "case \$1 in -s) echo Linux;; *) echo $other_processor;; esac"
+  install
+  ended 1
+  says "${refused}ldd cannot read the program ("
   nothing_installed
 }
 case_tool() {
@@ -804,7 +858,7 @@ case_cut() {
 case_old_glibc() {
   local there needed
   there=$(getconf GNU_LIBC_VERSION)
-  needed=$(cat /made/new/kronidas-linux-x64/* | grep -aoE 'GLIBC_[0-9.]+' | sort -Vu | tail -n 1)
+  needed=$(cat "/made/new/$top"/* | grep -aoE 'GLIBC_[0-9.]+' | sort -Vu | tail -n 1)
   answer y
   ended 1 "${refused}this system has glibc ${there#glibc } and Kronidas needs ${needed#GLIBC_}"
   echo "$out"
@@ -859,37 +913,40 @@ finish() {
   exit 0
 }
 
-# Packs the folder /made/NAME/kronidas-linux-x64 as the version VERSION.
+# Packs the folder of the program in /made/NAME as the version VERSION.
 pack() {
   mkdir "/made/$1/$2"
-  tar --sort=name -I 'gzip -1' -cf "/made/$1/$2/$package" -C "/made/$1" kronidas-linux-x64
+  tar --sort=name -I 'gzip -1' -cf "/made/$1/$2/$package" -C "/made/$1" "$top"
   (cd "/made/$1/$2" && sha256sum "$package" > SHA256SUMS.txt)
   cp "/made/$1/$2/SHA256SUMS.txt" "/made/$1/sum"
 }
 make_packages() {
-  local files=kronidas-linux-x64 changed
+  local changed
   mkdir -p /made/new/v9.9.9 /made/results
   cp "$1"/* /made/new/v9.9.9
   tar -xzf "/made/new/v9.9.9/$package" -C /made/new --no-same-owner
   grep -F "$package" /made/new/v9.9.9/SHA256SUMS.txt > /made/new/sum
   for changed in older no-icon no-program text-program unknown big; do
     mkdir "/made/$changed"
-    cp -r "/made/new/$files" "/made/$changed"
+    cp -r "/made/new/$top" "/made/$changed"
   done
-  rm -f "/made/older/$files/kronidas.svg" "/made/no-icon/$files/kronidas.svg" "/made/no-program/$files/kronidas"
-  printf '#!/bin/sh\n' > "/made/text-program/$files/kronidas"
-  echo older > "/made/older/$files/older.txt"
-  patchelf --add-needed libnotknown.so.1 "/made/unknown/$files/kronidas"
-  head -c 400M /dev/zero > "/made/big/$files/zeros"
+  rm -f "/made/older/$top/kronidas.svg" "/made/no-icon/$top/kronidas.svg" "/made/no-program/$top/kronidas"
+  printf '#!/bin/sh\n' > "/made/text-program/$top/kronidas"
+  echo older > "/made/older/$top/older.txt"
+  patchelf --add-needed libnotknown.so.1 "/made/unknown/$top/kronidas"
+  head -c 400M /dev/zero > "/made/big/$top/zeros"
   pack older v9.9.8
   for changed in no-icon no-program text-program unknown big; do pack "$changed" v9.9.9 & done
   wait
-  for changed in sum no-sum two-sums no-package broken-tar; do
+  for changed in sum no-sum bad-sum two-bad-sums spare-line two-sums no-package broken-tar; do
     mkdir "/made/$changed"
     cp -r /made/new/v9.9.9 "/made/$changed"
   done
   cp "/made/no-icon/v9.9.9/$package" /made/sum/v9.9.9
   sed -i "/$package/d" /made/no-sum/v9.9.9/SHA256SUMS.txt
+  # Without its first digit a sum has 63.
+  sed -i "/$package/s/^.//" /made/bad-sum/v9.9.9/SHA256SUMS.txt /made/two-bad-sums/v9.9.9/SHA256SUMS.txt
+  sed 's/^.//' /made/older/sum | tee -a /made/two-bad-sums/v9.9.9/SHA256SUMS.txt >> /made/spare-line/v9.9.9/SHA256SUMS.txt
   cat /made/older/sum >> /made/two-sums/v9.9.9/SHA256SUMS.txt
   rm "/made/no-package/v9.9.9/$package"
   truncate -s 2M "/made/broken-tar/v9.9.9/$package"
@@ -941,16 +998,20 @@ inside() {
   cases says-yes
 
   add xvfb openbox xdotool x11-utils libglib2.0-bin desktop-file-utils
-  cases open update stopped-kill stopped-int unknown-library again again-gone icon sum no-sum two-sums no-package \
-    broken-tar no-program full-disk foreign-folder foreign-file foreign-link foreign-entry leftovers-new \
-    leftovers-new-foreign leftovers-old-empty leftovers-old-foreign leftovers-back leftovers-old \
-    leftovers-old-bad-record leftovers-undone leftovers-unfinished leftovers-uninstall leftovers-swap \
-    bad-record no-release system tool folders shared-folder usage root-by-sudo spaces path-advice uninstall uninstall-foreign uninstall-none cut
+  cases open update stopped-kill stopped-int unknown-library other-vulkan again again-gone icon sum no-sum \
+    bad-sum spare-line two-sums no-package broken-tar no-program full-disk foreign-folder foreign-file \
+    foreign-link foreign-entry leftovers-new leftovers-new-foreign leftovers-old-empty leftovers-old-foreign \
+    leftovers-back leftovers-old leftovers-old-bad-record leftovers-undone leftovers-unfinished \
+    leftovers-uninstall leftovers-swap bad-record no-release system other-processor tool folders shared-folder usage \
+    root-by-sudo spaces path-advice uninstall uninstall-foreign uninstall-none cut
   finish
 }
 
 outside() {
-  [ $# -ge 2 ] || { echo "usage: tools/install_tests.sh FOLDER IMAGE [old-glibc]"; exit 1; }
+  [ $# -ge 2 ] || {
+    echo "usage: tools/install_tests.sh FOLDER IMAGE [old-glibc], with the packages of both processors in FOLDER"
+    exit 1
+  }
   docker info > /dev/null 2>&1 || { echo "FAILED: it needs Docker, which does not answer"; exit 1; }
   local repo folder
   repo=$(realpath "$(dirname "$0")/..")
