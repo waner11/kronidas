@@ -223,7 +223,7 @@ check_packages() {
   (cd "$1" && sha256sum -c --strict SHA256SUMS.txt) || fail "the packages do not match SHA256SUMS.txt"
   # The check above says nothing of a package that is not in the file.
   names=$(sed 's/^[^ ]* [ *]//' "$1/SHA256SUMS.txt" | LC_ALL=C sort)
-  [ "$names" = $'kronidas-linux-x64.tar.gz\nkronidas-windows-x64.zip' ] ||
+  [ "$names" = $'kronidas-linux-arm64.tar.gz\nkronidas-linux-x64.tar.gz\nkronidas-windows-x64.zip' ] ||
     fail "SHA256SUMS.txt does not have one sum for each package and nothing else"
 }
 
@@ -293,7 +293,8 @@ publish() {
   push=(git push --atomic origin "$commit:refs/heads/main" "$commit:refs/tags/v$version")
   # Without --latest, GitHub goes by the date of the commit, and the installers take the latest release.
   create=(gh release create "v$version" --repo "$GH_REPO" --verify-tag --latest --title "Kronidas $version"
-    --notes-file "$text" "$folder/kronidas-windows-x64.zip" "$folder/kronidas-linux-x64.tar.gz" "$folder/SHA256SUMS.txt")
+    --notes-file "$text" "$folder/kronidas-windows-x64.zip" "$folder/kronidas-linux-x64.tar.gz"
+    "$folder/kronidas-linux-arm64.tar.gz" "$folder/SHA256SUMS.txt")
   if [ "$writes" = no ]; then
     tell < "$text"
     echo

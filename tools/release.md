@@ -1,4 +1,4 @@
-Kronidas for Windows x64 (`kronidas-windows-x64.zip`) and for Linux x86-64 (`kronidas-linux-x64.tar.gz`).
+Kronidas for Windows x64 (`kronidas-windows-x64.zip`), for Linux x86-64 (`kronidas-linux-x64.tar.gz`) and for Linux aarch64 (`kronidas-linux-arm64.tar.gz`).
 
 ### Windows may warn the first time
 
@@ -14,7 +14,7 @@ On Windows, in PowerShell, this prints the line of the package, or nothing if th
 Select-String (Get-FileHash kronidas-windows-x64.zip).Hash SHA256SUMS.txt
 ```
 
-On Linux, this says `kronidas-linux-x64.tar.gz: OK`:
+On Linux, with either package, this prints its name and `OK`:
 
 ```sh
 sha256sum -c --ignore-missing SHA256SUMS.txt
