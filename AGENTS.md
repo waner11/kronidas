@@ -9,8 +9,9 @@ does.
 - `.github/workflows/build.yml` repeats the check, tests and release build on Windows and Linux, then
   `tools/smoke.*` opens the packaged program and runs a command in it. It also asks each packaged program
   for its version and runs `tools/release_tests.sh`. Every run also makes `SHA256SUMS.txt` with the sums of
-  both packages. The run then installs both packages with `install.ps1` and `install.sh`, and a release waits
-  for that. `release.yml` calls this workflow. Lint is left out because its accepted warnings make it fail.
+  all three packages. The run then installs the Windows package and the Linux package with `install.ps1`
+  and `install.sh`, and a release waits for that. `release.yml` calls this workflow. Lint is left out because
+  its accepted warnings make it fail.
   What it downloads is in `tools/downloads.sh`: update the versions and SHA-256 sums there when Blood is
   upgraded. They stay out of `build.yml` so that finishing a version gets those of its own commit.
 - A version comes out with `gh workflow run release.yml -f version=0.2.0`, from `main`, and nothing else.
@@ -36,16 +37,20 @@ does.
   add its package to `install.sh`. Never run them on the computer of a person: `tools/install_tests.ps1`
   uses scratch folders and a registry key of its own, and `tools/install_tests.sh` uses containers. Both
   take the packages from `KRONIDAS_INSTALL_FROM`. Only the Build workflow runs the first one with `-Real`.
-- On Windows, `vendor/conpty/conpty.lib` puts Microsoft's newer console under Blood's `pty`, and
-  `src/conpty.c` falls back to the one in Windows. To upgrade it, take the `.lib` from the same package
-  as the version in `tools/downloads.sh`, and update `THIRD_PARTY.md`. Try it with and without the two files.
+- On Windows, `vendor/conpty/conpty.lib` (x64) and `vendor/conpty/arm64/conpty.lib` (ARM64) put Microsoft's
+  newer console under Blood's `pty`, and `src/conpty.c` falls back to the one in Windows. To upgrade them,
+  take both `.lib` files from the same package as the version in `tools/downloads.sh`, and update
+  `THIRD_PARTY.md`. The Windows ARM64 job copies `vendor/conpty/arm64/conpty.lib` over
+  `vendor/conpty/conpty.lib` before `blood test` and `blood build`, because `package.blood` links
+  `-Lvendor/conpty`. Try it with and without the two files.
 - The logo is drawn by `tools/icon.py`, which writes the three files in `assets`; do not edit them by hand.
   Blood refuses a `.res` in `ld_flags`, so `src/icon.c` asks the linker for it. Linux and macOS get no icon,
   because Blood has no way to set one there.
 - `tools/vcruntime.ps1` puts Microsoft's Visual C++ runtime in the Windows package, from the Visual Studio
-  on the runner. Never commit the file: it is not under MIT. The log of the Package step has the folder it
-  came from, where `18` is Visual Studio 2026. When that number changes, read the terms of the new one
-  and update `THIRD_PARTY.md`.
+  on the runner; `-Arch arm64` takes the ARM64 CRT from the Visual Studio with the ARM64 build tools.
+  Never commit the file: it is not under MIT. The log of the Package step has the folder it came from,
+  where `18` is Visual Studio 2026. When that number changes, read the terms of the new one and update
+  `THIRD_PARTY.md`.
 - Rules about tabs, groups and panes go in `workspace.blood`, positions in `layout.blood`. Both stay
   free of drawing, clocks and shells so tests can call them directly.
 - Calls to `ui.terminal` and `pty` stay in `main.blood`, `shell.blood` and `draw_rows`, because
