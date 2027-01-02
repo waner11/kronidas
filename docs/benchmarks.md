@@ -19,6 +19,34 @@ is there so you can check.
 
 Kronidas is much lighter and starts sooner. It is not reliably faster at long output.
 
+## Ten tabs with Claude Code
+
+Somebody asked what ten tabs with Claude Code in each would take, so this was measured on the same day. It is
+the memory of the terminal alone:
+
+| | Kronidas 0.2.0 | Warp 2026.11.18 | |
+|---|---:|---:|---|
+| One tab, from the table above | **95 MB** | 423 MB | 4.5 times less |
+| Ten tabs | **115 MB** | 562 MB | 4.9 times less |
+| Ten tabs, after 30 MB of output in each | **130 MB** | 714 MB | 5.5 times less |
+
+The rows of ten tabs are the mean of two runs, which were never more than 12 MB apart. Graphics memory was the
+same with ten tabs as with one.
+
+That leaves out Claude Code itself, which took about 85 MB in each tab in both terminals, so some 850 MB for
+the ten. The ten PowerShells took 0.3 to 0.4 GB in Kronidas and 0.5 GB in Warp. All together that is around
+1.3 GB and 2 GB.
+
+- Claude Code 2.1.358 was open in every tab and had nothing to do. At work it may take more.
+- The 30 MB of colored text went through each tab before Claude Code started, to stand in for a long day. It
+  is not a day of use.
+- Kronidas keeps 10,000 lines of history in each pane. How many Warp keeps was not checked. If it keeps more,
+  that is part of the difference in the last row.
+- The window had 1280 x 800 pixels, on the laptop screen at 150 %. In one of 2560 x 1500, Kronidas took 147 MB
+  after the output, in a single run. Warp was not tried at that size.
+- A game was open meanwhile, which would spoil a speed. These are amounts of memory, and with one tab and only
+  its shell both terminals came within 10 MB of the first row.
+
 ## Output varies a lot
 
 Every other number hardly moved from round to round. The speed of output in Kronidas did, and that of Warp
@@ -86,7 +114,7 @@ difference is the cost of that.
 
 MB is 1,048,576 bytes, as in Task Manager.
 
-Not measured: typing delay, scrolling smoothness, battery use, many tabs, and Linux.
+Not measured: typing delay, scrolling smoothness, battery use, a whole day of work, and Linux.
 
 ## What changed in the method
 
