@@ -107,6 +107,7 @@ jobs:
           if-no-files-found: error
 
   linux:
+    name: linux (${{ matrix.processor }})
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 30
     strategy:
