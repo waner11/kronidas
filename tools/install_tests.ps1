@@ -855,7 +855,7 @@ while (!(Test-Path -LiteralPath '$($c.Folder).old') -and !`$result.IsCompleted) 
         [Microsoft.Win32.Registry]::SetValue("HKEY_CURRENT_USER\$key\SYSTEM\CurrentControlSet\Control\Session Manager\Environment", 'PROCESSOR_ARCHITECTURE', 'ARM64')
         # Windows PowerShell cannot load a module without the real key, so these come first.
         $first = "Import-Module Microsoft.PowerShell.Management, Microsoft.PowerShell.Utility`n`$machine = [Microsoft.Win32.Registry]::CurrentUser.OpenSubKey('Machine')`n`$null = [KronidasTry.Native]::RegOverridePredefKey([IntPtr]-2147483646, `$machine.Handle.DangerousGetHandle())"
-        Expect-Failure (Install $c $shared.NewAddress -First $first) "${notInstalled}there is no package for Windows ARM64. There is one for Windows x64 and one for Linux x86-64"
+        Expect-Failure (Install $c $shared.NewAddress -First $first) "${notInstalled}there is no package for Windows ARM64. There is one for Windows x64, one for Linux x86-64 and one for Linux aarch64"
         Expect-Same $c $before
         Install-Old $c
         $null = New-Item -ItemType Directory "$($c.Profile)\scoop\apps\kronidas"

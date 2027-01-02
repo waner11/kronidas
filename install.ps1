@@ -279,7 +279,7 @@
             $processor = [Microsoft.Win32.Registry]::GetValue('HKEY_LOCAL_MACHINE\SYSTEM\CurrentControlSet\Control\Session Manager\Environment', 'PROCESSOR_ARCHITECTURE', '')
             if ($processor -ne 'AMD64') { "Windows $processor" }
         }
-        if ($system) { throw "there is no package for $system. There is one for Windows x64 and one for Linux x86-64" }
+        if ($system) { throw "there is no package for $system. There is one for Windows x64, one for Linux x86-64 and one for Linux aarch64" }
         if (!$env:LOCALAPPDATA -or !$env:APPDATA) { throw 'LOCALAPPDATA or APPDATA is empty' }
         if ($Uninstall) { Uninstall-Kronidas; return }
 

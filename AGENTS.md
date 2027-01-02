@@ -6,11 +6,12 @@ does.
 - Before finishing: `blood test`, `blood check`, `blood lint`, then
   `blood build --release kronidas.main -o kronidas.exe` and use the window. Tests do not cover drawing or
   real shells.
-- `.github/workflows/build.yml` repeats the check, tests and release build on Windows and Linux, then
-  `tools/smoke.*` opens the packaged program and runs a command in it. It also asks each packaged program
-  for its version and runs `tools/release_tests.sh`. Every run also makes `SHA256SUMS.txt` with the sums of
-  both packages. The run then installs both packages with `install.ps1` and `install.sh`, and a release waits
-  for that. `release.yml` calls this workflow. Lint is left out because its accepted warnings make it fail.
+- `.github/workflows/build.yml` repeats the check, tests and release build on Windows and on Linux x86-64
+  and aarch64, then `tools/smoke.*` opens the packaged program and runs a command in it. It also asks each
+  packaged program for its version and runs `tools/release_tests.sh`. Every run also makes `SHA256SUMS.txt`
+  with the sums of the packages. The run then installs the packages with `install.ps1` and `install.sh`, and
+  a release waits for that. `release.yml` calls this workflow. Lint is left out because its accepted warnings
+  make it fail.
   What it downloads is in `tools/downloads.sh`: update the versions and SHA-256 sums there when Blood is
   upgraded. They stay out of `build.yml` so that finishing a version gets those of its own commit.
 - A version comes out with `gh workflow run release.yml -f version=0.2.0`, from `main`, and nothing else.
@@ -36,6 +37,10 @@ does.
   add its package to `install.sh`. Never run them on the computer of a person: `tools/install_tests.ps1`
   uses scratch folders and a registry key of its own, and `tools/install_tests.sh` uses containers. Both
   take the packages from `KRONIDAS_INSTALL_FROM`. Only the Build workflow runs the first one with `-Real`.
+  `install.sh` takes the package of the processor, and its suite needs the packages of x86-64 and of aarch64
+  in the folder. On a computer with another processor, `DOCKER_DEFAULT_PLATFORM=linux/arm64` with the
+  `arm64v8/` images runs the suite emulated, in about 4 minutes.
+  When Blood asks for a newer ARM processor, change `check_arm` in `install.sh` and the README.
 - On Windows, `vendor/conpty/conpty.lib` puts Microsoft's newer console under Blood's `pty`, and
   `src/conpty.c` falls back to the one in Windows. To upgrade it, take the `.lib` from the same package
   as the version in `tools/downloads.sh`, and update `THIRD_PARTY.md`. Try it with and without the two files.

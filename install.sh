@@ -108,12 +108,31 @@ check_person() {
   if [ "$(id -u)" = 0 ] && [ "${SUDO_USER:-}" ]; then fail "run it without sudo"; fi
 }
 
+# Without these two instructions the program ends as soon as it starts. Where Linux does not list what the
+# processor can do, this goes on.
+check_arm() {
+  able=$(sed -n '/^Features/{s/^[^:]*: *//p;q;}' /proc/cpuinfo 2> /dev/null) || able=
+  for feature in atomics asimddp; do
+    case " $able " in
+      '  ' | *" $feature "*) ;;
+      *)
+        fail "this processor is too old for the package, which needs one like that of a Raspberry Pi 5 or an AWS Graviton2, or newer"
+        ;;
+    esac
+  done
+}
+
 check_system() {
   system=$(uname -s)
   processor=$(uname -m)
-  if [ "$system $processor" != "Linux x86_64" ]; then
-    fail "there is no package for $system $processor. There is one for Windows x64 and one for Linux x86-64"
-  fi
+  case "$system $processor" in
+    'Linux x86_64') package=kronidas-linux-x64 ldconfig_name=x86-64 ;;
+    'Linux aarch64') package=kronidas-linux-arm64 ldconfig_name=AArch64 ;;
+    *)
+      fail "there is no package for $system $processor. There is one for Windows x64, one for Linux x86-64 and one for Linux aarch64"
+      ;;
+  esac
+  if [ "$processor" = aarch64 ]; then check_arm; fi
   glibc=$(getconf GNU_LIBC_VERSION 2> /dev/null) || glibc=
   case $glibc in
     'glibc '*) glibc=${glibc#glibc } ;;
@@ -197,6 +216,8 @@ find_release() {
 
 find_sum() {
   download "$from/SHA256SUMS.txt" "$work/SHA256SUMS.txt"
+  grep -q "$package\.tar\.gz\$" "$work/SHA256SUMS.txt" ||
+    fail "Kronidas $version has no package for $system $processor"
   sum=$(grep -E "^[0-9a-f]{64} [ *]$package\.tar\.gz\$" "$work/SHA256SUMS.txt" || true)
   case $sum in
     '' | *'
@@ -287,7 +308,7 @@ find_missing() {
     fi
   done
   # Kronidas opens Vulkan by itself while it runs, so ldd does not name it.
-  PATH=$PATH:/usr/sbin:/sbin ldconfig -p 2> /dev/null | grep -q 'libvulkan\.so\.1 (.*x86-64' ||
+  PATH=$PATH:/usr/sbin:/sbin ldconfig -p 2> /dev/null | grep -q "libvulkan\.so\.1 (.*$ldconfig_name" ||
     lacks libvulkan.so.1 libvulkan1
   has_driver || lacks "a Vulkan driver" mesa-vulkan-drivers
   has_font || lacks "a font with letters of one width" fonts-dejavu-core
@@ -443,7 +464,6 @@ below() {
 main() {
   export LC_ALL=C
   site=https://github.com/waner11/kronidas
-  package=kronidas-linux-x64
   home=${HOME:-}
   home=${home%/}
   data=$(below "${XDG_DATA_HOME:-}" "$home/.local/share")

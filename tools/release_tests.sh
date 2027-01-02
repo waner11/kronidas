@@ -10,6 +10,8 @@ bot='github-actions[bot]'
 bot_mail='41898282+github-actions[bot]@users.noreply.github.com'
 before_sum=$(printf '%064d' 0)
 notes='Packages for two systems.'
+# What a release has to have, each with its sum.
+all_packages=(kronidas-linux-arm64.tar.gz kronidas-linux-x64.tar.gz kronidas-windows-x64.zip)
 
 # What the cases use. Each one runs in a shell of its own.
 
@@ -460,7 +462,7 @@ is_out() {
   local file
   ended
   grep -q '^v0.2.0 false ' "$GH_STATE/releases" || fail "a release" "$(cat "$GH_STATE/releases")"
-  same "the files" $'SHA256SUMS.txt\nkronidas-linux-x64.tar.gz\nkronidas-windows-x64.zip' "$(cd "$GH_STATE/assets/v0.2.0" && printf '%s\n' * | LC_ALL=C sort)"
+  same "the files" "$(printf '%s\n' SHA256SUMS.txt "${all_packages[@]}")" "$(cd "$GH_STATE/assets/v0.2.0" && printf '%s\n' * | LC_ALL=C sort)"
   for file in "$packages"/*; do cmp "$file" "$GH_STATE/assets/v0.2.0/${file##*/}" || fail "the file $file" "another"; done
 }
 case_publish_good() {
@@ -507,11 +509,19 @@ case_publish_changed() {
   refused 'do not match'
   called
 }
+fresh_packages() {
+  rm -rf "$packages"
+  cp -r "$work/world/packages" "$packages"
+}
 case_publish_nosum() {
-  sed -i '/linux/d' "$packages/SHA256SUMS.txt"
-  publish
-  refused 'one sum for each package'
-  called
+  local package
+  for package in "${all_packages[@]}"; do
+    fresh_packages
+    sed -i "/[ *]$package\$/d" "$packages/SHA256SUMS.txt"
+    publish
+    refused 'one sum for each package'
+    called
+  done
 }
 case_publish_extra() {
   echo more > "$packages/more.txt"
@@ -521,9 +531,14 @@ case_publish_extra() {
   called
 }
 case_publish_absent() {
-  rm "$packages/kronidas-linux-x64.tar.gz"
-  publish
-  refused 'do not match'
+  local package
+  for package in "${all_packages[@]}"; do
+    fresh_packages
+    rm "$packages/$package"
+    publish
+    refused 'do not match'
+    called
+  done
   rm "$packages/SHA256SUMS.txt"
   publish
   refused 'do not match'
@@ -1122,6 +1137,7 @@ make_world() {
   mkdir -p "$packages" "$GH_STATE"
   echo 'Windows' > "$packages/kronidas-windows-x64.zip"
   echo 'Linux' > "$packages/kronidas-linux-x64.tar.gz"
+  echo 'Linux on ARM' > "$packages/kronidas-linux-arm64.tar.gz"
   (cd "$packages" && sha256sum kronidas-* > SHA256SUMS.txt)
 
   git init -q --bare --object-format=sha1 "$origin"

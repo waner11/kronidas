@@ -28,7 +28,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ```
 
-The Linux download also carries `libwgpu_native.so` from
+Each Linux download also carries `libwgpu_native.so` from
 [wgpu-native](https://github.com/gfx-rs/wgpu-native) v29.0.1.1, unchanged, under its MIT license:
 
 ```text

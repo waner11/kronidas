@@ -1,6 +1,7 @@
-# Builds and tests Kronidas on Windows and Linux, and keeps the packages and their SHA-256 sums as downloads
-# of the run. It tries install.ps1 and install.sh with those packages, and the rules of a release. It publishes
-# nothing: release.yml calls it with the version and the commit of a release, and publishes its packages.
+# Builds and tests Kronidas on Windows and on Linux, for x86-64 and aarch64, and keeps the packages and their
+# SHA-256 sums as downloads of the run. It tries install.ps1 and install.sh with those packages, and the rules
+# of a release. It publishes nothing: release.yml calls it with the version and the commit of a release, and
+# publishes its packages.
 name: Build
 
 on:
@@ -106,8 +107,23 @@ jobs:
           if-no-files-found: error
 
   linux:
-    runs-on: ubuntu-24.04
+    name: linux (${{ matrix.processor }})
+    runs-on: ${{ matrix.runner }}
     timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - processor: x64
+            runner: ubuntu-24.04
+            blood: x86_64
+            wgpu: x86_64
+          - processor: arm64
+            runner: ubuntu-24.04-arm
+            blood: arm64
+            wgpu: aarch64
+    env:
+      PACKAGE: kronidas-linux-${{ matrix.processor }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -129,14 +145,21 @@ jobs:
           for tool in clang ld.lld llvm-ar; do sudo ln -sf "/usr/bin/$tool-19" "/usr/local/bin/$tool"; done
 
       - name: Install Blood and wgpu-native
+        env:
+          PROCESSOR: ${{ matrix.processor }}
+          BLOOD_PROCESSOR: ${{ matrix.blood }}
+          WGPU_PROCESSOR: ${{ matrix.wgpu }}
         run: |
           . tools/downloads.sh
           cd "$RUNNER_TEMP"
-          curl -fsSL --retry 3 -o blood.tar.gz "$blood-linux-x86_64.tar.gz"
-          curl -fsSL --retry 3 -o wgpu.zip "$wgpu/wgpu-linux-x86_64-release.zip"
-          sha256sum -c <<SUMS
-          $blood_linux_sum  blood.tar.gz
-          $wgpu_sum  wgpu.zip
+          curl -fsSL --retry 3 -o blood.tar.gz "$blood-linux-$BLOOD_PROCESSOR.tar.gz"
+          curl -fsSL --retry 3 -o wgpu.zip "$wgpu/wgpu-linux-$WGPU_PROCESSOR-release.zip"
+          blood_sum=blood_linux_${PROCESSOR}_sum
+          wgpu_sum=wgpu_${PROCESSOR}_sum
+          # Without --strict an empty sum is only a warning, and its file would get in unchecked.
+          sha256sum -c --strict <<SUMS
+          ${!blood_sum}  blood.tar.gz
+          ${!wgpu_sum}  wgpu.zip
           SUMS
           mkdir blood && tar -xzf blood.tar.gz -C blood
           unzip -q wgpu.zip -d wgpu
@@ -153,26 +176,26 @@ jobs:
 
       - name: Package
         run: |
-          mkdir kronidas-linux-x64
-          cp kronidas LICENSE THIRD_PARTY.md assets/kronidas.svg kronidas-linux-x64
-          cp "$RUNNER_TEMP/blood/THIRD-PARTY-NOTICES.md" kronidas-linux-x64/BLOOD-NOTICES.md
+          mkdir "$PACKAGE"
+          cp kronidas LICENSE THIRD_PARTY.md assets/kronidas.svg "$PACKAGE"
+          cp "$RUNNER_TEMP/blood/THIRD-PARTY-NOTICES.md" "$PACKAGE/BLOOD-NOTICES.md"
           # Kronidas looks for this library beside itself, so nobody has to install it.
-          cp /usr/local/lib/libwgpu_native.so kronidas-linux-x64
-          patchelf --set-rpath '$ORIGIN' kronidas-linux-x64/kronidas
-          tar -czf kronidas-linux-x64.tar.gz kronidas-linux-x64
+          cp /usr/local/lib/libwgpu_native.so "$PACKAGE"
+          patchelf --set-rpath '$ORIGIN' "$PACKAGE/kronidas"
+          tar -czf "$PACKAGE.tar.gz" "$PACKAGE"
 
       - name: Say the version
-        run: tools/release.sh says kronidas-linux-x64/kronidas
+        run: tools/release.sh says "$PACKAGE/kronidas"
 
       - name: Use the window
         run: |
           sudo rm /usr/local/lib/libwgpu_native.so && sudo ldconfig
-          ldd kronidas-linux-x64/kronidas
-          tools/smoke.sh kronidas-linux-x64/kronidas
+          ldd "$PACKAGE/kronidas"
+          tools/smoke.sh "$PACKAGE/kronidas"
 
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          path: kronidas-linux-x64.tar.gz
+          path: kronidas-linux-${{ matrix.processor }}.tar.gz
           archive: false
           if-no-files-found: error
 
@@ -198,7 +221,7 @@ jobs:
 
       - name: Make the sums
         run: |
-          sha256sum kronidas-linux-x64.tar.gz kronidas-windows-x64.zip > SHA256SUMS.txt
+          sha256sum kronidas-linux-arm64.tar.gz kronidas-linux-x64.tar.gz kronidas-windows-x64.zip > SHA256SUMS.txt
           sha256sum -c SHA256SUMS.txt
 
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -238,14 +261,14 @@ jobs:
 
   install-linux:
     needs: sums
-    runs-on: ubuntu-24.04
+    runs-on: ${{ matrix.runner }}
     timeout-minutes: 15
     strategy:
       fail-fast: false
       matrix:
+        runner: [ubuntu-24.04, ubuntu-24.04-arm]
+        image: [ubuntu:24.04, debian:13, ubuntu:22.04]
         include:
-          - image: ubuntu:24.04
-          - image: debian:13
           - image: ubuntu:22.04
             expect: old-glibc # too old for the program, so the installer has to refuse it
     steps:
