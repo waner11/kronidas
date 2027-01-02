@@ -120,10 +120,11 @@ scoop install kronidas/kronidas
 - Linux: it is built on Ubuntu 24.04 and needs a system about as new, a monospaced font and a Vulkan
   driver (`mesa-vulkan-drivers` on Ubuntu). Keep `libwgpu_native.so` beside `kronidas`. On aarch64 it also
   needs a 64-bit system and a processor like that of a Raspberry Pi 5 or an AWS Graviton2, or newer. On an
-  older one, such as that of a Raspberry Pi 4, it does not start. Raspberry Pi OS has to be the one based
-  on Debian 13 or newer, because Debian 12 has glibc 2.36 and the package needs 2.38. Kronidas has not been
-  tried on a kernel with memory pages of 16 KB, which a Raspberry Pi 5 uses unless told otherwise and Linux
-  on Apple Silicon usually has; `getconf PAGESIZE` tells the size.
+  older one, such as that of a Raspberry Pi 4, it does not start, and `install.sh` says so and installs
+  nothing. Raspberry Pi OS has to be the one based on Debian 13 or newer, because Debian 12 has glibc 2.36
+  and the package needs 2.38. Kronidas has not been tried on a kernel with memory pages of 16 KB, which a
+  Raspberry Pi 5 uses unless told otherwise and Linux on Apple Silicon usually has; `getconf PAGESIZE` tells
+  the size.
 
 This page describes the latest code, which can have more than the latest release. To try what is not in the
 release yet, open the latest green run of

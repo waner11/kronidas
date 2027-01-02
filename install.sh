@@ -108,6 +108,20 @@ check_person() {
   if [ "$(id -u)" = 0 ] && [ "${SUDO_USER:-}" ]; then fail "run it without sudo"; fi
 }
 
+# Without these two instructions the program ends as soon as it starts. Where Linux does not list what the
+# processor can do, this goes on.
+check_arm() {
+  able=$(sed -n '/^Features/{s/^[^:]*: *//p;q;}' /proc/cpuinfo 2> /dev/null) || able=
+  for feature in atomics asimddp; do
+    case " $able " in
+      '  ' | *" $feature "*) ;;
+      *)
+        fail "this processor is too old for the package, which needs one like that of a Raspberry Pi 5 or an AWS Graviton2, or newer"
+        ;;
+    esac
+  done
+}
+
 check_system() {
   system=$(uname -s)
   processor=$(uname -m)
@@ -118,6 +132,7 @@ check_system() {
       fail "there is no package for $system $processor. There is one for Windows x64, one for Linux x86-64 and one for Linux aarch64"
       ;;
   esac
+  if [ "$processor" = aarch64 ]; then check_arm; fi
   glibc=$(getconf GNU_LIBC_VERSION 2> /dev/null) || glibc=
   case $glibc in
     'glibc '*) glibc=${glibc#glibc } ;;

@@ -681,6 +681,35 @@ case_other_processor() {
   says "${refused}ldd cannot read the program ("
   nothing_installed
 }
+# Linux lists what an ARM processor can do in /proc/cpuinfo, and here that list is the one given.
+arm_processor() {
+  printf 'processor\t: 0\n%b\nCPU part\t: 0xd08\n' "$1" > "$HOME/cpuinfo"
+  front uname 'case $1 in -s) echo Linux;; *) echo aarch64;; esac'
+  front sed "case \"\$*\" in *' /proc/cpuinfo') exec $real_sed -n \"\$2\" '$HOME/cpuinfo';; *) exec $real_sed \"\$@\";; esac"
+}
+case_old_arm() {
+  local real_sed features why='this processor is too old for the package, which needs one like that of a Raspberry Pi 5 or an AWS Graviton2, or newer'
+  real_sed=$(command -v sed)
+  # A Raspberry Pi 4, and processors with only one of the two that the program uses.
+  for features in 'fp asimd evtstrm crc32 cpuid' 'fp asimd crc32 atomics cpuid asimdrdm' 'fp asimd crc32 cpuid asimddp'; do
+    arm_processor "Features\t: $features"
+    install
+    ended 1 "$refused$why"
+    silent "$needs"
+    nothing_installed
+  done
+  # A Raspberry Pi 5, and a system that does not list them.
+  for features in 'Features\t: fp asimd aes crc32 atomics fphp asimdhp asimdrdm lrcpc asimddp' 'BogoMIPS\t: 108.00'; do
+    arm_processor "$features"
+    install
+    if [ "$processor" = aarch64 ]; then
+      ended 0 "Kronidas 9.9.9 is installed in $folder."
+    else
+      ended 1
+      says "${refused}ldd cannot read the program ("
+    fi
+  done
+}
 case_tool() {
   local tool
   mkdir "$HOME/usr"
@@ -1002,8 +1031,8 @@ inside() {
     bad-sum spare-line two-sums no-package broken-tar no-program full-disk foreign-folder foreign-file \
     foreign-link foreign-entry leftovers-new leftovers-new-foreign leftovers-old-empty leftovers-old-foreign \
     leftovers-back leftovers-old leftovers-old-bad-record leftovers-undone leftovers-unfinished \
-    leftovers-uninstall leftovers-swap bad-record no-release system other-processor tool folders shared-folder usage \
-    root-by-sudo spaces path-advice uninstall uninstall-foreign uninstall-none cut
+    leftovers-uninstall leftovers-swap bad-record no-release system other-processor old-arm tool folders shared-folder \
+    usage root-by-sudo spaces path-advice uninstall uninstall-foreign uninstall-none cut
   finish
 }
 

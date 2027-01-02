@@ -40,6 +40,7 @@ does.
   `install.sh` takes the package of the processor, and its suite needs the packages of x86-64 and of aarch64
   in the folder. On a computer with another processor, `DOCKER_DEFAULT_PLATFORM=linux/arm64` with the
   `arm64v8/` images runs the suite emulated, in about 4 minutes.
+  When Blood asks for a newer ARM processor, change `check_arm` in `install.sh` and the README.
 - On Windows, `vendor/conpty/conpty.lib` puts Microsoft's newer console under Blood's `pty`, and
   `src/conpty.c` falls back to the one in Windows. To upgrade it, take the `.lib` from the same package
   as the version in `tools/downloads.sh`, and update `THIRD_PARTY.md`. Try it with and without the two files.
